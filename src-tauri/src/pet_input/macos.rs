@@ -1,7 +1,9 @@
 use std::{
     cell::{Cell, RefCell},
     ffi::{c_void, CStr},
+    process::Command,
     ptr::NonNull,
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
@@ -63,8 +65,17 @@ fn listen_api(name: &CStr) -> Option<bool> {
 }
 
 pub fn request_permission() {
+    static REQUESTED: AtomicBool = AtomicBool::new(false);
     if listen_api(c"CGPreflightListenEventAccess") == Some(false) {
+        let already_requested = REQUESTED.swap(true, Ordering::Relaxed);
         let _ = listen_api(c"CGRequestListenEventAccess");
+        // macOS only displays the system consent sheet once per app; on repeat clicks,
+        // take the user directly to Privacy & Security -> Input Monitoring.
+        if already_requested {
+            let _ = Command::new("open")
+                .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")
+                .spawn();
+        }
     }
 }
 
