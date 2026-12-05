@@ -25,9 +25,11 @@ export interface PetSettings {
   inputEnabled: boolean;
   autostart: boolean;
   macosInput?: MacosInputStatus;
+  linuxInput?: LinuxInputStatus;
 }
 
 export type MacosInputStatus = 'running' | 'paused' | 'needsPermission' | 'unavailable' | 'unsupported';
+export type LinuxInputStatus = 'running' | 'wayland' | 'unavailable';
 
 declare global {
   interface Window {

@@ -4978,6 +4978,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tokio",
  "windows",
+ "x11-dl",
 ]
 
 [[package]]
