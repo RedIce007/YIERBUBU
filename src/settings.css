@@ -183,7 +183,8 @@ h2 {
   font: inherit;
 }
 
-#macos-input-status {
+#macos-input-status,
+#linux-input-status {
   margin: 0 0 8px;
   color: #725347;
   font-size: 13px;
