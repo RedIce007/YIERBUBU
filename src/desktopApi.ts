@@ -27,9 +27,11 @@ export interface PetSettings {
   gameMode?: boolean;
   macosInput?: MacosInputStatus;
   overFullscreen?: boolean;
+  linuxInput?: LinuxInputStatus;
 }
 
 export type MacosInputStatus = 'running' | 'paused' | 'needsPermission' | 'unavailable' | 'unsupported';
+export type LinuxInputStatus = 'running' | 'wayland' | 'unavailable';
 
 declare global {
   interface Window {

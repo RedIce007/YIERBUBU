@@ -7,7 +7,7 @@ mod desktop;
 mod dock_menu;
 #[cfg(windows)]
 mod game_mode;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod pet_input;
 
 fn main() {
@@ -37,9 +37,9 @@ fn main() {
             desktop::open_pet_menu,
             #[cfg(windows)]
             game_mode::restart_in_game_mode,
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             desktop::pet_menu_paused,
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             desktop::close_pet_menu,
             #[cfg(target_os = "macos")]
             desktop::set_macos_input,
@@ -66,7 +66,7 @@ fn main() {
                     _ => {}
                 }
             }
-            #[cfg(any(windows, target_os = "macos"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             if window.label() == "settings" {
                 match event {
                     tauri::WindowEvent::Focused(focused) => {
@@ -101,6 +101,10 @@ fn main() {
             }
             #[cfg(target_os = "macos")]
             pet_input::macos::stop();
+            #[cfg(target_os = "linux")]
+            if let Some(input) = app.try_state::<pet_input::linux::PetInput>() {
+                input.stop();
+            }
             desktop::flush_settings(app);
         }
     });
