@@ -3,7 +3,6 @@ use std::{
     ffi::{c_void, CStr},
     process::Command,
     ptr::NonNull,
-    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
@@ -21,6 +20,10 @@ use super::PetAction;
 use crate::desktop::Desktop;
 
 const MOUSE_INTERVAL: Duration = Duration::from_millis(16);
+const HID_REQUEST_LISTEN_EVENT: u32 = 1;
+const HID_ACCESS_DENIED: u32 = 1;
+const INPUT_MONITORING_SETTINGS: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent";
 const OBSERVED_EVENTS: [CGEventType; 14] = [
     CGEventType::KeyDown,
     CGEventType::KeyUp,
@@ -64,18 +67,25 @@ fn listen_api(name: &CStr) -> Option<bool> {
     Some(unsafe { call() })
 }
 
+fn listen_access_denied() -> bool {
+    let address = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"IOHIDCheckAccess".as_ptr()) };
+    if address.is_null() {
+        return false;
+    }
+    let check: unsafe extern "C" fn(u32) -> u32 = unsafe { std::mem::transmute(address) };
+    unsafe { check(HID_REQUEST_LISTEN_EVENT) == HID_ACCESS_DENIED }
+}
+
 pub fn request_permission() {
-    static REQUESTED: AtomicBool = AtomicBool::new(false);
-    if listen_api(c"CGPreflightListenEventAccess") == Some(false) {
-        let already_requested = REQUESTED.swap(true, Ordering::Relaxed);
+    if listen_api(c"CGPreflightListenEventAccess") != Some(false) {
+        return;
+    }
+    // macOS only displays the system consent sheet once per app; once it has been answered,
+    // take the user directly to Privacy & Security -> Input Monitoring.
+    if listen_access_denied() {
+        std::thread::spawn(|| Command::new("open").arg(INPUT_MONITORING_SETTINGS).status());
+    } else {
         let _ = listen_api(c"CGRequestListenEventAccess");
-        // macOS only displays the system consent sheet once per app; on repeat clicks,
-        // take the user directly to Privacy & Security -> Input Monitoring.
-        if already_requested {
-            let _ = Command::new("open")
-                .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")
-                .spawn();
-        }
     }
 }
 

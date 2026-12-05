@@ -24,6 +24,8 @@ use crate::pet_input::macos::{self, InputStatus};
 
 const SCALE_RANGE: std::ops::RangeInclusive<u16> = 25..=150;
 const OPACITY_RANGE: std::ops::RangeInclusive<u16> = 10..=100;
+#[cfg(target_os = "macos")]
+const MACOS_SETTINGS_HEIGHT: f64 = 680.0;
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
 pub enum Character {
@@ -317,20 +319,16 @@ fn show_settings(app: &AppHandle) -> tauri::Result<()> {
         return window.set_focus();
     }
 
-    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
-    let mut config = app
+    let config = app
         .config()
         .app
         .windows
         .iter()
         .find(|window| window.label == "settings")
-        .expect("desktop settings window is configured")
-        .clone();
+        .expect("desktop settings window is configured");
+    let builder = WebviewWindowBuilder::from_config(app, config)?;
     #[cfg(target_os = "macos")]
-    {
-        config.height = 680.0;
-    }
-    let builder = WebviewWindowBuilder::from_config(app, &config)?;
+    let builder = builder.inner_size(config.width, MACOS_SETTINGS_HEIGHT);
     #[cfg(windows)]
     let builder = {
         let tray = app
@@ -394,6 +392,8 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     config.always_on_top = initial.always_on_top;
     config.visible = false;
     let builder = WebviewWindowBuilder::from_config(app, &config)?;
+    #[cfg(target_os = "macos")]
+    let builder = builder.visible_on_all_workspaces(true);
     #[cfg(windows)]
     let (builder, tray) = {
         let tray = app
@@ -420,8 +420,6 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
             )
         };
     }
-    #[cfg(target_os = "macos")]
-    let _ = window.set_visible_on_all_workspaces(true);
     let result = match position {
         Some(position) if position_is_reachable(&window, position, size) => {
             window.set_position(PhysicalPosition::new(position.x, position.y))
@@ -449,9 +447,9 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         let builder = WebviewWindowBuilder::from_config(app, config)?;
         #[cfg(windows)]
         let builder = builder.owner(&window)?;
-        let _menu_window = builder.build()?;
         #[cfg(target_os = "macos")]
-        let _ = _menu_window.set_visible_on_all_workspaces(true);
+        let builder = builder.visible_on_all_workspaces(true);
+        builder.build()?;
     }
     #[cfg(target_os = "macos")]
     crate::dock_menu::install(app.handle());

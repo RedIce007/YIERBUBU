@@ -113,7 +113,7 @@
 | **右键点击角色（Windows / macOS）** | 打开快捷菜单，可进入设置、隐藏桌宠、暂停键鼠响应、开启鼠标穿透、重置位置或退出 |
 | **右键点击 macOS 程序坞中的桌宠图标** | 打开设置、显示已隐藏的桌宠、关闭鼠标穿透或重置位置 |
 | **桌宠已隐藏或开启穿透时点按 macOS 程序坞图标** | 重新显示桌宠并恢复鼠标点击 |
-| **点击系统托盘 / macOS 菜单栏图标** | 呼出托盘快捷菜单（设置、显示/隐藏、暂停、穿透、重置、退出） |
+| **右键点击 Windows 托盘图标 / 点击 macOS 菜单栏图标** | 呼出托盘快捷菜单（设置、显示/隐藏、暂停、穿透、重置、退出） |
 
 ### 生态待机时间轴
 
@@ -188,11 +188,15 @@ npm run tauri:build
 
 ```text
 src-tauri/target/release/bundle/macos/YIERBUBU.app
-src-tauri/target/release/bundle/dmg/YIERBUBU_<版本>_aarch64.dmg
+src-tauri/target/release/bundle/dmg/YIERBUBU_<版本>_<架构>.dmg
 ```
+
+其中 `<架构>` 在 Apple Silicon 上为 `aarch64`，在 Intel Mac 上为 `x64`。
 
 - 将 `YIERBUBU.app` 拖入「应用程序」文件夹即可使用。
 - 首次开启后台全局键鼠同步时，请从菜单栏或右键桌宠打开「设置…」，在「全局键鼠同步」中点击「请求授权」，并在系统设置的 **隐私与安全性 → 输入监控** 中允许 `YIERBUBU`（如系统提示请重新打开应用）。
+- 本地构建使用临时（ad-hoc）签名且未经 Apple 公证，适合在本机使用；直接分发给其他 Mac 会被 Gatekeeper 拦截。
+- 临时签名下，每次重新构建或升级后「输入监控」授权都会失效：请在系统设置中移除旧的 `YIERBUBU` 条目后重新授权，或执行 `tccutil reset ListenEvent local.yierbubu.desktop`。
 
 ### 打包 Windows 标准安装程序
 

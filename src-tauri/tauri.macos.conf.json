@@ -12,24 +12,8 @@
     "targets": ["app", "dmg"],
     "icon": ["icons/icon.icns", "icons/icon.png"],
     "macOS": {
-      "minimumSystemVersion": "10.15",
-      "infoPlist": "Info.plist",
       "signingIdentity": "-",
-      "hardenedRuntime": false,
-      "dmg": {
-        "windowSize": {
-          "width": 660,
-          "height": 400
-        },
-        "appPosition": {
-          "x": 180,
-          "y": 170
-        },
-        "applicationFolderPosition": {
-          "x": 480,
-          "y": 170
-        }
-      }
+      "hardenedRuntime": false
     }
   }
 }
