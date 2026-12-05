@@ -23,6 +23,7 @@ const changeKeySeconds = 0.06;
 const mouseIdleDelayMs = 350;
 const keyReleaseForMouse = 0.38;
 const headRubRadius = 78;
+const keyboardDragDelayMs = 240;
 const windowDragThreshold = 4;
 const rapidKeyGapMs = 300;
 const sweatDelayMs = 3_000;
@@ -69,6 +70,7 @@ interface PendingKeyTap {
   pointerId: number;
   start: MousePosition;
   key: KeyPlacement;
+  longPressTimer: number;
 }
 
 interface FishingMotion {
@@ -211,7 +213,7 @@ async function startBearScene(
       console.error('读取桌宠设置失败', error);
     }
     canvas.tabIndex = 0;
-    canvas.title = '按住头部揉一揉，拖动身体或键盘移动桌宠，右键打开桌宠菜单';
+    canvas.title = '按住头部揉一揉；长按键盘或拖动身体、空白处移动桌宠；右键打开菜单';
     canvas.addEventListener('contextmenu', (event) => {
       event.preventDefault();
       void core.invoke('open_pet_menu', { x: event.clientX, y: event.clientY }).catch((error: unknown) => {
@@ -804,6 +806,14 @@ async function startBearScene(
     scheduleMotion();
   }
 
+  function beginWindowDrag(): void {
+    if (!petWindow) return;
+    void petWindow.startDragging().catch((error: unknown) => {
+      console.error('拖动桌宠失败', error);
+      status.textContent = '拖动桌宠失败';
+    });
+  }
+
   window.addEventListener('pointermove', (event) => {
     if (event.pointerType !== 'mouse' || !inputEnabled) return;
     recordActivity();
@@ -825,9 +835,6 @@ async function startBearScene(
     if (pendingKeyTap?.pointerId === event.pointerId) {
       if ((event.buttons & 1) === 0) {
         finishKeyTap(false);
-      } else if (movedPastTap(event, pendingKeyTap.start)) {
-        finishKeyTap(false);
-        void petWindow?.startDragging();
       }
       return;
     }
@@ -880,8 +887,9 @@ async function startBearScene(
 
   function finishKeyTap(tapped: boolean): void {
     if (!pendingKeyTap) return;
-    const { pointerId, key } = pendingKeyTap;
+    const { pointerId, key, longPressTimer } = pendingKeyTap;
     pendingKeyTap = null;
+    window.clearTimeout(longPressTimer);
     if (canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
     if (tapped) {
       const source = `pointer:${pointerId}`;
@@ -895,7 +903,7 @@ async function startBearScene(
   canvas.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || (event.ctrlKey && navigator.platform.startsWith('Mac')) || exitStartedAt !== null) return;
     if (!inputEnabled) {
-      if (event.isPrimary) void petWindow?.startDragging();
+      if (event.isPrimary) beginWindowDrag();
       return;
     }
     const point = scenePoint(event);
@@ -904,18 +912,33 @@ async function startBearScene(
     if (!key) {
       if (event.isPrimary && event.pointerType === 'mouse' && isOnHead(point)) {
         canvas.setPointerCapture(event.pointerId);
-        headRubGesture = { pointerId: event.pointerId, start: point, offset: { x: 0, y: 0 } };
+        headRubGesture = {
+          pointerId: event.pointerId,
+          start: point,
+          offset: { x: 0, y: 0 },
+        };
         resetPointer();
         canvas.classList.remove('head-rub-hover');
         canvas.classList.add('head-rubbing');
         status.textContent = `正在揉${character}的头`;
         scheduleMotion();
-      } else if (petWindow && event.isPrimary) void petWindow.startDragging();
+      } else if (petWindow && event.isPrimary) beginWindowDrag();
       return;
     }
     canvas.setPointerCapture(event.pointerId);
     if (petWindow && event.isPrimary && event.pointerType === 'mouse') {
-      pendingKeyTap = { pointerId: event.pointerId, start: { x: event.clientX, y: event.clientY }, key };
+      const pointerId = event.pointerId;
+      const longPressTimer = window.setTimeout(() => {
+        if (pendingKeyTap?.pointerId !== pointerId) return;
+        finishKeyTap(false);
+        beginWindowDrag();
+      }, keyboardDragDelayMs);
+      pendingKeyTap = {
+        pointerId,
+        start: { x: event.clientX, y: event.clientY },
+        key,
+        longPressTimer,
+      };
     } else {
       hold(`pointer:${event.pointerId}`, key);
     }
