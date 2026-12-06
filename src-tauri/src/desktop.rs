@@ -407,6 +407,8 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         (builder.owner_raw(tray_owner(&tray)?), tray)
     };
     let window = builder.build()?;
+    #[cfg(target_os = "macos")]
+    crate::dock_menu::configure_overlay(&window)?;
     #[cfg(windows)]
     if let Ok(hwnd) = window.hwnd() {
         use windows::Win32::Graphics::Dwm::{
@@ -453,7 +455,9 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         let builder = builder.owner(&window)?;
         #[cfg(target_os = "macos")]
         let builder = builder.visible_on_all_workspaces(true);
-        builder.build()?;
+        let _menu = builder.build()?;
+        #[cfg(target_os = "macos")]
+        crate::dock_menu::configure_overlay(&_menu)?;
     }
     #[cfg(target_os = "macos")]
     crate::dock_menu::install(app.handle());
