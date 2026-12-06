@@ -37,6 +37,9 @@ const gameModeAction = document.querySelector<HTMLButtonElement>('#game-mode-act
 const gameModeActive = document.querySelector<HTMLSpanElement>('#game-mode-active')!;
 const gameModeStatus = document.querySelector<HTMLParagraphElement>('#game-mode-status')!;
 const gameModeDialog = document.querySelector<HTMLDialogElement>('#game-mode-dialog')!;
+const appStatus = document.querySelector<HTMLParagraphElement>('#double-click-app-status')!;
+const chooseApp = document.querySelector<HTMLButtonElement>('#choose-double-click-app')!;
+const clearApp = document.querySelector<HTMLButtonElement>('#clear-double-click-app')!;
 const macosInput = document.querySelector<HTMLDivElement>('#macos-input')!;
 const macosInputAction = document.querySelector<HTMLButtonElement>('#macos-input-action')!;
 const macosInputStatus = document.querySelector<HTMLParagraphElement>('#macos-input-status')!;
@@ -179,6 +182,7 @@ async function loadSettings(): Promise<void> {
   }
   try {
     const {
+      doubleClickApp,
       appVersion,
       preferences,
       autostart,
@@ -192,6 +196,7 @@ async function loadSettings(): Promise<void> {
     currentGameMode = gameModeEnabled === true;
     displayPreferences(preferences, overFullscreen);
     displayAutostart(autostart, autostartGameModeEnabled);
+    appStatus.textContent = doubleClickApp ?? '不打开任何应用';
     displayMacosInput(macosInput);
     gameMode.hidden = gameModeEnabled === undefined;
     gameModeAction.hidden = gameModeEnabled === true;
@@ -223,6 +228,26 @@ gameModeDialog.addEventListener('submit', async (event) => {
     fields.disabled = false;
     gameModeAction.focus();
   }
+});
+
+chooseApp.addEventListener('click', async () => {
+  if (!tauri) return;
+  chooseApp.disabled = true;
+  try {
+    const selected = await tauri.core.invoke<string | null>('choose_double_click_app');
+    if (selected !== null) appStatus.textContent = selected;
+    status.hidden = true;
+  } catch (error) { showError('选择应用失败。', error); }
+  finally { chooseApp.disabled = false; }
+});
+
+clearApp.addEventListener('click', async () => {
+  if (!tauri) return;
+  try {
+    await tauri.core.invoke('clear_double_click_app');
+    appStatus.textContent = '不打开任何应用';
+    status.hidden = true;
+  } catch (error) { showError('保存设置失败。', error); }
 });
 
 function displayMacosInput(state: MacosInputStatus | undefined): void {

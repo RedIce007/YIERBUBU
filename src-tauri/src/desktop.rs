@@ -21,6 +21,7 @@ use tauri::{
 use tauri::menu::SubmenuBuilder;
 #[cfg(not(windows))]
 use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_dialog::DialogExt;
 
 #[cfg(target_os = "macos")]
 use crate::pet_input::macos::{self, InputStatus};
@@ -133,6 +134,7 @@ struct SavedSettings {
     position: Option<Position>,
     click_through: bool,
     ignored_update_version: Option<String>,
+    double_click_app: Option<PathBuf>,
     #[cfg(target_os = "macos")]
     macos_input_paused: bool,
     #[cfg(target_os = "macos")]
@@ -313,6 +315,7 @@ pub struct AutostartState {
 pub struct PetSettings {
     app_version: String,
     preferences: Preferences,
+    double_click_app: Option<PathBuf>,
     input_enabled: bool,
     autostart: bool,
     #[cfg(windows)]
@@ -344,9 +347,14 @@ pub fn get_pet_settings(app: AppHandle, desktop: State<'_, Desktop>) -> PetSetti
     };
     #[cfg(target_os = "macos")]
     let over_fullscreen = desktop.file.lock().unwrap().saved.macos_over_fullscreen;
+    let (preferences, double_click_app) = {
+        let file = desktop.file.lock().unwrap();
+        (file.saved.preferences, file.saved.double_click_app.clone())
+    };
     PetSettings {
         app_version: app.package_info().version.to_string(),
-        preferences: desktop.file.lock().unwrap().saved.preferences,
+        preferences,
+        double_click_app,
         input_enabled: desktop.input_enabled(),
         #[cfg(windows)]
         autostart: autostart_state.enabled,
@@ -421,6 +429,90 @@ pub async fn set_autostart(
             enabled: manager.is_enabled().unwrap_or(enabled),
         })
     }
+}
+
+fn save_double_click_app(app: &AppHandle, path: Option<PathBuf>) -> Result<(), String> {
+    let desktop = app.state::<Desktop>();
+    let mut file = desktop.file.lock().unwrap();
+    let previous = std::mem::replace(&mut file.saved.double_click_app, path);
+    if let Err(error) = file.save() {
+        file.saved.double_click_app = previous;
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn choose_double_click_app(window: WebviewWindow) -> Result<Option<PathBuf>, String> {
+    if window.label() != "settings" {
+        return Err("请从设置选择应用".into());
+    }
+    let app = window.app_handle().clone();
+    let picker_app = app.clone();
+    let selected = async_runtime::spawn_blocking(move || {
+        let dialog = picker_app.dialog().file().set_title("选择双击打开的应用");
+        #[cfg(target_os = "macos")]
+        let dialog = dialog
+            .set_directory("/Applications")
+            .add_filter("应用程序", &["app"]);
+        #[cfg(windows)]
+        let dialog = dialog.add_filter("应用程序", &["exe"]);
+        dialog.blocking_pick_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(selected) = selected else {
+        return Ok(None);
+    };
+    let path = selected.into_path().map_err(|e| e.to_string())?;
+    if !path.is_absolute() || !path.exists() {
+        return Err("请选择有效的应用程序".into());
+    }
+    #[cfg(target_os = "macos")]
+    if !path.extension().is_some_and(|s| s.eq_ignore_ascii_case("app")) {
+        return Err("请选择 .app 应用程序".into());
+    }
+    #[cfg(windows)]
+    if !path.is_file() || !path.extension().is_some_and(|s| s.eq_ignore_ascii_case("exe")) {
+        return Err("请选择 .exe 应用程序".into());
+    }
+    save_double_click_app(&app, Some(path.clone()))?;
+    Ok(Some(path))
+}
+
+#[tauri::command]
+pub fn clear_double_click_app(window: WebviewWindow) -> Result<(), String> {
+    if window.label() != "settings" {
+        return Err("请从设置更改应用".into());
+    }
+    save_double_click_app(window.app_handle(), None)
+}
+
+#[tauri::command]
+pub fn launch_double_click_app(
+    window: WebviewWindow,
+    desktop: State<'_, Desktop>,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("请从桌宠打开应用".into());
+    }
+    let path = desktop.file.lock().unwrap().saved.double_click_app.clone();
+    let Some(path) = path else {
+        return Ok(());
+    };
+    if !path.exists() {
+        return Err("应用不存在，请在设置中重新选择".into());
+    }
+    #[cfg(target_os = "macos")]
+    let result = std::process::Command::new("/usr/bin/open")
+        .arg("-a")
+        .arg(path)
+        .spawn();
+    #[cfg(windows)]
+    let result = std::process::Command::new(path).spawn();
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let result = std::process::Command::new(path).spawn();
+    result.map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[cfg(target_os = "macos")]

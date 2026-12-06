@@ -92,6 +92,12 @@
               </select>
             </label>
             <label class="switch-row">音效<input type="checkbox" name="soundEnabled"></label>
+            <div class="switch-row app-choice-row">
+              <span>双击打开应用</span>
+              <button type="button" id="choose-double-click-app">选择应用…</button>
+              <button type="button" id="clear-double-click-app">不打开</button>
+            </div>
+            <p id="double-click-app-status" role="status">不打开任何应用</p>
             <div id="macos-input" hidden>
               <div class="switch-row">
                 <span>全局键鼠同步</span>

@@ -1476,6 +1476,13 @@ async function startBearScene(
     if (button === 'middle' && event.target === canvas) event.preventDefault();
     setMouseButton(button, true);
   });
+  canvas.addEventListener('dblclick', (event) => {
+    if (event.button !== 0 || !petWindow) return;
+    void tauri?.core.invoke('launch_double_click_app').catch((error: unknown) => {
+      status.textContent = '无法打开应用，请在设置中重新选择';
+      console.error('无法打开所选应用', error);
+    });
+  });
   window.addEventListener('pointerup', recordActivity);
   window.addEventListener('wheel', recordActivity, { passive: true });
   canvas.addEventListener('lostpointercapture', (event) => {

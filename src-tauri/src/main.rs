@@ -24,6 +24,7 @@ fn main() {
 
     let builder = tauri::Builder::default()
         .manage(updater::UpdaterManager::default())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             desktop::focus_existing(app);
         }))
@@ -40,6 +41,9 @@ fn main() {
         .setup(desktop::setup)
         .invoke_handler(tauri::generate_handler![
             desktop::get_pet_settings,
+            desktop::choose_double_click_app,
+            desktop::clear_double_click_app,
+            desktop::launch_double_click_app,
             desktop::set_pet_preference,
             desktop::set_autostart,
             desktop::open_pet_settings,
