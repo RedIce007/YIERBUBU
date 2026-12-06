@@ -110,6 +110,7 @@ export interface PetSettings {
   characterSelection?: CharacterSelection;
   selectionVersion?: number;
   selectionFallbackReason?: string;
+  doubleClickApp: string | null;
   inputEnabled: boolean;
   autostart: boolean;
   autostartGameMode?: boolean;

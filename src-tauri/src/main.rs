@@ -52,6 +52,7 @@ fn main() {
     let builder = tauri::Builder::default()
         .manage(ai::Monitor::default())
         .manage(updater::UpdaterManager::default())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             desktop::focus_existing(app);
         }))
@@ -90,6 +91,9 @@ fn main() {
             ai::set_ai_preferences,
             ai::clear_ai_sessions,
             desktop::get_pet_settings,
+            desktop::choose_double_click_app,
+            desktop::clear_double_click_app,
+            desktop::launch_double_click_app,
             desktop::set_pet_preference,
             desktop::request_character_selection,
             desktop::set_character_selection,
