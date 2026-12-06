@@ -168,6 +168,7 @@ struct Preferences {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     accessories: BTreeMap<String, SavedAccessoryState>,
     devices_face_pet: bool,
+    sound_enabled: bool,
     keyboard_layout: KeyboardLayout,
     update_mode: UpdateMode,
     rest_reminder: RestReminder,
@@ -184,6 +185,7 @@ impl Default for Preferences {
             headphones: false,
             accessories: BTreeMap::new(),
             devices_face_pet: false,
+            sound_enabled: true,
             keyboard_layout: KeyboardLayout::default(),
             update_mode: UpdateMode::Manual,
             rest_reminder: RestReminder::default(),
@@ -201,6 +203,7 @@ pub enum PreferenceChange {
     KeyProjection(bool),
     Accessory(AccessoryPreferenceChange),
     DevicesFacePet(bool),
+    SoundEnabled(bool),
     KeyboardLayout(KeyboardLayout),
     UpdateMode(UpdateMode),
     RestReminder(RestReminder),
@@ -828,6 +831,7 @@ pub fn set_pet_preference(
             }
         }
         PreferenceChange::DevicesFacePet(value) => file.saved.preferences.devices_face_pet = value,
+        PreferenceChange::SoundEnabled(value) => file.saved.preferences.sound_enabled = value,
         PreferenceChange::KeyboardLayout(value) => file.saved.preferences.keyboard_layout = value,
         PreferenceChange::UpdateMode(value) => file.saved.preferences.update_mode = value,
         PreferenceChange::RestReminder(value) => {
@@ -872,6 +876,7 @@ pub fn set_pet_preference(
             | PreferenceChange::KeyProjection(_)
             | PreferenceChange::Accessory(_)
             | PreferenceChange::DevicesFacePet(_)
+            | PreferenceChange::SoundEnabled(_)
             | PreferenceChange::KeyboardLayout(_)
     ) {
         app.emit("pet-preferences", preferences)
