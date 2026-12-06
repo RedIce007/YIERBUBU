@@ -714,6 +714,9 @@ function preferenceFor(input: EventTarget | null): PreferenceChange | undefined 
     case 'alwaysOnTop':
     case 'keyProjection':
     case 'powerSaving':
+      return { kind: 'keyProjection', value: input.checked };
+    case 'soundEnabled':
+      return { kind: 'soundEnabled', value: input.checked };
     case 'overFullscreen':
       return { kind: input.name, value: input.checked };
   }

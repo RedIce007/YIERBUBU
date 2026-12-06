@@ -32,6 +32,7 @@ export interface PetPreferences {
   headphones?: boolean;
   accessories?: Readonly<Record<string, SavedAccessoryState>>;
   devicesFacePet: boolean;
+  soundEnabled: boolean;
   keyboardLayout: KeyboardLayout;
   updateMode: UpdateMode;
   restReminder: RestReminderPreferences;

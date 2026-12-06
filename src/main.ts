@@ -1,3 +1,4 @@
+import { PetSounds } from './sound';
 import './style.css';
 import { AiReminders } from './aiReminders';
 import { idleInterval, MotionCadence } from './renderCadence';
@@ -334,6 +335,7 @@ async function startBearScene(
     () => !isInteractionBlocked() && !isHidden() && !headRub.amount && !typingReady);
   let paceMotion = false;
   let macWindow = false;
+  const sounds = new PetSounds();
   const displayContext = ctx;
   let frameBuffer: HTMLCanvasElement | undefined;
   let baseOpacity = 100;
@@ -524,6 +526,7 @@ async function startBearScene(
       paceMotion = macWindow || settings.preferences.powerSaving !== undefined;
       if (!powerEvent) lowPowerMode = settings.lowPowerMode ?? settings.preferences.powerSaving ?? false;
       inputEnabled = settings.inputEnabled;
+      sounds.setEnabled(settings.preferences.soundEnabled);
       if (settings.linuxInput !== undefined && settings.linuxInput !== 'wayland') {
         const buffer = document.createElement('canvas');
         const drawingContext = buffer.getContext('2d');
@@ -596,6 +599,7 @@ async function startBearScene(
     startupHeadphones.color,
     startupHeadphones.model,
   );
+  let entranceSoundPlayed = false;
   const inputs = new Map<string, KeyMotion>();
   const motions = new Map<KeyPlacement, KeyMotion>();
   const mouseButtons: Record<MouseButton, MouseButtonMotion> = {
@@ -949,6 +953,8 @@ async function startBearScene(
   }
 
   function startIdle(kind: IdleKind, now: number, manual = false, aiRequest?: ShortIdleKind): void {
+  function startIdle(kind: IdleKind, now: number, manual = false, aiRequest?: ShortIdleKind): void {
+    if (kind !== 'sleep') sounds.speak('tatala');
     const locked = !restReminder && isShortIdle(kind) && requiresCompletion(actionRegistry.getAction(kind));
     // 不可打断的随机动作会屏蔽松键事件，先清空此前按住的键和鼠标。
     if (locked && !manual) {
@@ -1206,6 +1212,10 @@ async function startBearScene(
     }
     if (entranceStartedAt !== null) {
       const elapsed = now - entranceStartedAt;
+      if (elapsed >= 950 && !entranceSoundPlayed) {
+        entranceSoundPlayed = true;
+        sounds.entrance();
+      }
       if (elapsed < actionRegistry.planEntrance().durationMs) {
         fishingFrameVisible = false;
         const transition = { kind: 'entrance' as const, elapsedMs: elapsed, memberId: runtimeHost.memberId };
@@ -1746,6 +1756,7 @@ async function startBearScene(
     if (reason === 'handoff' && interactionMode() === 'locked') return;
     pendingSleep = false;
     if (activeIdle !== null) {
+      sounds.speak('atata');
       beginIdleExit(now, false, false);
       scheduleIdleTick(now);
       scheduleMotion();
@@ -1758,6 +1769,7 @@ async function startBearScene(
 
   function selectCharacter(next: Character): void {
     if (selectedCharacter === next) return;
+    sounds.speak(next === '布布' ? 'atata' : 'tatala');
     endEntrance();
     finishRestReminder(performance.now());
     wakeFromIdle('handoff');
@@ -2137,6 +2149,7 @@ async function startBearScene(
   function hold(source: string, key: KeyPlacement, fromKeyboard = false): void {
     if (inputs.has(source)) return;
     cadence.input();
+    sounds.key();
     if (fromKeyboard) recordKeyPress();
     const motion = motions.get(key) ?? { key, holds: 0, progress: 0, completingTap: false, lifting: false };
     inputs.set(source, motion);
@@ -2535,6 +2548,7 @@ async function startBearScene(
         scheduleMotion();
       } else if (event.isPrimary && event.pointerType === 'mouse' && canRub && isOnHead(point)) {
         cadence.input();
+        sounds.speak('atata');
         canvas.setPointerCapture(event.pointerId);
         headRubGesture = { pointerId: event.pointerId, start: point, offset: { x: 0, y: 0 } };
         resetPointer();
@@ -2755,6 +2769,7 @@ async function startBearScene(
         }
         if (activeIdle) scheduleIdleTick(performance.now());
       }
+      sounds.setEnabled(payload.soundEnabled);
       setBaseOpacity(payload.opacity);
       if (workstation.devicesFacePet !== payload.devicesFacePet) {
         workstation.devicesFacePet = payload.devicesFacePet;
