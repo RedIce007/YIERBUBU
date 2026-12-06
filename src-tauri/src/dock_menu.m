@@ -41,14 +41,13 @@ bool install_pet_dock_menu(void) {
     return class_addMethod([delegate class], @selector(applicationDockMenu:), (IMP)petDockMenu, "@@:@");
 }
 
-void configure_pet_overlay(NSWindow *window) {
-    [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+void set_pet_overlay(NSWindow *window, bool enabled) {
     NSWindowCollectionBehavior behavior = window.collectionBehavior;
-    behavior &= ~(NSWindowCollectionBehaviorFullScreenPrimary | NSWindowCollectionBehaviorFullScreenNone);
-    behavior |= NSWindowCollectionBehaviorFullScreenAuxiliary;
+    behavior &= ~(NSWindowCollectionBehaviorFullScreenPrimary | NSWindowCollectionBehaviorFullScreenNone | NSWindowCollectionBehaviorFullScreenAuxiliary);
+    if (enabled) behavior |= NSWindowCollectionBehaviorFullScreenAuxiliary;
     if (@available(macOS 13.0, *)) {
-        behavior &= ~(NSWindowCollectionBehaviorPrimary | NSWindowCollectionBehaviorAuxiliary);
-        behavior |= NSWindowCollectionBehaviorCanJoinAllApplications;
+        behavior &= ~(NSWindowCollectionBehaviorPrimary | NSWindowCollectionBehaviorAuxiliary | NSWindowCollectionBehaviorCanJoinAllApplications);
+        if (enabled) behavior |= NSWindowCollectionBehaviorCanJoinAllApplications;
     }
     window.collectionBehavior = behavior;
 }
