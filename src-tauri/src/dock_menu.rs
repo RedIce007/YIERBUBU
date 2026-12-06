@@ -6,7 +6,15 @@ use crate::desktop::{run_menu_action, MenuAction};
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
 extern "C" {
+    fn configure_pet_overlay(window: *mut std::ffi::c_void);
     fn install_pet_dock_menu() -> bool;
+}
+
+pub fn configure_overlay(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    let native = window.ns_window()?;
+    // SAFETY: Both callers run in main-thread setup and retain the live window.
+    unsafe { configure_pet_overlay(native) };
+    Ok(())
 }
 
 pub fn install(app: &AppHandle) {

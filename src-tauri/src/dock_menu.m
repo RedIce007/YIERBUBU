@@ -40,3 +40,15 @@ bool install_pet_dock_menu(void) {
     if (!delegate || [delegate respondsToSelector:@selector(applicationDockMenu:)]) return false;
     return class_addMethod([delegate class], @selector(applicationDockMenu:), (IMP)petDockMenu, "@@:@");
 }
+
+void configure_pet_overlay(NSWindow *window) {
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    NSWindowCollectionBehavior behavior = window.collectionBehavior;
+    behavior &= ~(NSWindowCollectionBehaviorFullScreenPrimary | NSWindowCollectionBehaviorFullScreenNone);
+    behavior |= NSWindowCollectionBehaviorFullScreenAuxiliary;
+    if (@available(macOS 13.0, *)) {
+        behavior &= ~(NSWindowCollectionBehaviorPrimary | NSWindowCollectionBehaviorAuxiliary);
+        behavior |= NSWindowCollectionBehaviorCanJoinAllApplications;
+    }
+    window.collectionBehavior = behavior;
+}
