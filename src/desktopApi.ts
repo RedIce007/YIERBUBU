@@ -14,6 +14,7 @@ export interface PetPreferences {
   alwaysOnTop: boolean;
   keyProjection: boolean;
   devicesFacePet: boolean;
+  soundEnabled: boolean;
   keyboardLayout: KeyboardLayout;
   updateMode: UpdateMode;
 }

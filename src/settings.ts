@@ -288,6 +288,8 @@ function preferenceFor(input: EventTarget | null): PreferenceChange | undefined 
       return { kind: 'alwaysOnTop', value: input.checked };
     case 'keyProjection':
       return { kind: 'keyProjection', value: input.checked };
+    case 'soundEnabled':
+      return { kind: 'soundEnabled', value: input.checked };
     case 'overFullscreen':
       return { kind: input.name, value: input.checked };
   }

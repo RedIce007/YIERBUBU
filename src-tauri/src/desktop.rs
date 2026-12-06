@@ -83,6 +83,7 @@ struct Preferences {
     always_on_top: bool,
     key_projection: bool,
     devices_face_pet: bool,
+    sound_enabled: bool,
     keyboard_layout: KeyboardLayout,
     update_mode: UpdateMode,
 }
@@ -96,6 +97,7 @@ impl Default for Preferences {
             always_on_top: true,
             key_projection: false,
             devices_face_pet: false,
+            sound_enabled: true,
             keyboard_layout: KeyboardLayout::default(),
             update_mode: UpdateMode::Manual,
         }
@@ -111,6 +113,7 @@ pub enum PreferenceChange {
     AlwaysOnTop(bool),
     KeyProjection(bool),
     DevicesFacePet(bool),
+    SoundEnabled(bool),
     KeyboardLayout(KeyboardLayout),
     UpdateMode(UpdateMode),
     #[cfg(target_os = "macos")]
@@ -508,6 +511,7 @@ pub fn set_pet_preference(
         PreferenceChange::AlwaysOnTop(value) => file.saved.preferences.always_on_top = value,
         PreferenceChange::KeyProjection(value) => file.saved.preferences.key_projection = value,
         PreferenceChange::DevicesFacePet(value) => file.saved.preferences.devices_face_pet = value,
+        PreferenceChange::SoundEnabled(value) => file.saved.preferences.sound_enabled = value,
         PreferenceChange::KeyboardLayout(value) => file.saved.preferences.keyboard_layout = value,
         PreferenceChange::UpdateMode(value) => file.saved.preferences.update_mode = value,
         #[cfg(target_os = "macos")]
@@ -541,6 +545,7 @@ pub fn set_pet_preference(
             | PreferenceChange::Opacity(_)
             | PreferenceChange::KeyProjection(_)
             | PreferenceChange::DevicesFacePet(_)
+            | PreferenceChange::SoundEnabled(_)
             | PreferenceChange::KeyboardLayout(_)
     ) {
         app.emit("pet-preferences", preferences)
