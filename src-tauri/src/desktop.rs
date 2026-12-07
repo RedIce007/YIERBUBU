@@ -25,7 +25,7 @@ use crate::pet_input::macos::{self, InputStatus};
 const SCALE_RANGE: std::ops::RangeInclusive<u16> = 25..=150;
 const OPACITY_RANGE: std::ops::RangeInclusive<u16> = 10..=100;
 #[cfg(target_os = "macos")]
-const MACOS_SETTINGS_HEIGHT: f64 = 722.0;
+const MACOS_SETTINGS_HEIGHT: f64 = 900.0;
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
 pub enum Character {
@@ -87,6 +87,7 @@ struct SavedSettings {
     macos_input_paused: bool,
     #[cfg(target_os = "macos")]
     macos_over_fullscreen: bool,
+    pair: Option<crate::link::SavedPair>,
 }
 
 struct SettingsFile {
@@ -169,6 +170,30 @@ impl Desktop {
     #[cfg(not(any(windows, target_os = "macos")))]
     fn input_enabled(&self) -> bool {
         true
+    }
+
+    pub fn save_pair(&self, pair: crate::link::SavedPair) {
+        let mut file = self.file.lock().unwrap();
+        file.saved.pair = Some(pair);
+        if let Some(task) = file.pending_save.take() {
+            task.abort();
+        }
+        if let Err(error) = file.save() {
+            eprintln!("failed to save pair settings: {error}");
+        }
+    }
+
+    pub fn clear_saved_pair(&self) {
+        let mut file = self.file.lock().unwrap();
+        if file.saved.pair.take().is_none() {
+            return;
+        }
+        if let Some(task) = file.pending_save.take() {
+            task.abort();
+        }
+        if let Err(error) = file.save() {
+            eprintln!("failed to clear pair settings: {error}");
+        }
     }
 }
 
@@ -419,6 +444,7 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let file = SettingsFile::load(app.path().app_config_dir()?.join("desktop.json"));
     let initial = file.saved.preferences;
     let position = file.saved.position;
+    let saved_pair = file.saved.pair.clone();
     #[cfg(target_os = "macos")]
     let macos_input_paused = file.saved.macos_input_paused;
     #[cfg(target_os = "macos")]
@@ -520,6 +546,9 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     }
     #[cfg(target_os = "macos")]
     macos::sync(app.handle(), macos_input_paused);
+    if let Some(pair) = saved_pair {
+        crate::link::resume_saved_host(app.handle(), pair);
+    }
     if let Ok(position) = window.outer_position() {
         remember_position(app.handle(), position);
     }

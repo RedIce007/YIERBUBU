@@ -48,7 +48,7 @@
       "focus": false,
       "skipTaskbar": true,
       "width": 440,
-      "height": 570,
+      "height": 720,
       "minWidth": 340,
       "minHeight": 320,
       "center": true,
@@ -57,7 +57,7 @@
     "security": {
       "capabilities": [{
         "identifier": "desktop-pet",
-        "windows": ["main"],
+        "windows": ["main", "settings", "pet-menu"],
         "permissions": ["core:window:allow-start-dragging", "core:event:allow-listen", "core:event:allow-unlisten"]
       }]
     }

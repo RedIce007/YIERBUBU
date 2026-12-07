@@ -233,3 +233,46 @@ h2 {
   margin: 12px 0 0;
   color: #9c322e;
 }
+
+.pair-help,
+#pair-status {
+  margin: 8px 0;
+  color: #725347;
+  font-size: 13px;
+}
+
+.pair-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 0 8px;
+}
+
+.pair-actions button,
+#pair-join {
+  padding: 4px 10px;
+  border: 1px solid #e3d4cd;
+  border-radius: 7px;
+  background: #f3e8e0;
+  color: #432c25;
+  font: inherit;
+}
+
+.pair-join-row {
+  display: grid;
+  gap: 6px;
+  padding: 6px 0;
+  color: #725347;
+  font-size: 13px;
+}
+
+#pair-code {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #e3d4cd;
+  border-radius: 7px;
+  background: #fff;
+  color: inherit;
+  font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+}

@@ -1,0 +1,1087 @@
+use std::{
+    net::{Ipv6Addr, SocketAddr, SocketAddrV6, UdpSocket},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, State};
+
+const MAGIC: &[u8; 2] = b"YB";
+const VERSION: u8 = 1;
+const MSG_HELLO: u8 = 1;
+const MSG_WELCOME: u8 = 2;
+const MSG_STATE: u8 = 3;
+const MSG_KEEP: u8 = 4;
+const MSG_BYE: u8 = 5;
+const MSG_HOST_CHARACTER: u8 = 6;
+const TOKEN_LEN: usize = 8;
+const HEADER_LEN: usize = 2 + 1 + 1 + TOKEN_LEN;
+const KEEP_INTERVAL: Duration = Duration::from_secs(20);
+const PEER_TIMEOUT: Duration = Duration::from_secs(60);
+const SESSION_TTL: Duration = Duration::from_secs(48 * 60 * 60);
+const RECV_TIMEOUT: Duration = Duration::from_millis(500);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CoarseState {
+    Idle,
+    Typing,
+    Playing,
+}
+
+impl CoarseState {
+    fn from_byte(value: u8) -> Option<Self> {
+        match value {
+            0 => Some(Self::Idle),
+            1 => Some(Self::Typing),
+            2 => Some(Self::Playing),
+            _ => None,
+        }
+    }
+
+    fn as_byte(self) -> u8 {
+        match self {
+            Self::Idle => 0,
+            Self::Typing => 1,
+            Self::Playing => 2,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PairRole {
+    Host,
+    Guest,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PairPhase {
+    Idle,
+    Waiting,
+    Connected,
+    AddressChanged,
+    Failed,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairStatus {
+    pub phase: PairRolePhase,
+    pub role: Option<PairRole>,
+    pub code: Option<String>,
+    pub detail: String,
+    pub peer_state: Option<CoarseState>,
+    pub host_character: Option<&'static str>,
+    pub remaining_secs: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PairRolePhase {
+    Idle,
+    Waiting,
+    Connected,
+    AddressChanged,
+    Failed,
+}
+
+impl From<PairPhase> for PairRolePhase {
+    fn from(value: PairPhase) -> Self {
+        match value {
+            PairPhase::Idle => Self::Idle,
+            PairPhase::Waiting => Self::Waiting,
+            PairPhase::Connected => Self::Connected,
+            PairPhase::AddressChanged => Self::AddressChanged,
+            PairPhase::Failed => Self::Failed,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SavedPair {
+    pub token_hex: String,
+    pub port: u16,
+    pub started_unix: u64,
+    pub host_character: String,
+}
+
+struct LiveSession {
+    role: PairRole,
+    token: [u8; TOKEN_LEN],
+    socket: UdpSocket,
+    bound_ip: Ipv6Addr,
+    port: u16,
+    code: String,
+    started: Instant,
+    started_unix: u64,
+    stop: Arc<AtomicBool>,
+    worker: Option<JoinHandle<()>>,
+    peer: Arc<Mutex<Option<SocketAddr>>>,
+    phase: Arc<Mutex<PairPhase>>,
+    detail: Arc<Mutex<String>>,
+    local_state: Arc<Mutex<CoarseState>>,
+    peer_state: Arc<Mutex<CoarseState>>,
+    host_character: Arc<Mutex<&'static str>>,
+}
+
+pub struct PairLink {
+    session: Mutex<Option<LiveSession>>,
+}
+
+impl Default for PairLink {
+    fn default() -> Self {
+        Self {
+            session: Mutex::new(None),
+        }
+    }
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PairEvent {
+    phase: PairRolePhase,
+    role: Option<PairRole>,
+    code: Option<String>,
+    detail: String,
+    peer_state: Option<CoarseState>,
+    host_character: Option<&'static str>,
+    remaining_secs: Option<u64>,
+}
+
+fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn random_token() -> [u8; TOKEN_LEN] {
+    let mut token = [0u8; TOKEN_LEN];
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    token.copy_from_slice(&nanos.to_le_bytes()[..8]);
+    // Mix in a second sample so two creates in the same nanosecond still differ.
+    let mix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos().rotate_left(17))
+        .unwrap_or(1);
+    for (i, byte) in token.iter_mut().enumerate() {
+        *byte ^= mix.to_le_bytes()[i];
+        *byte ^= (i as u8).wrapping_mul(37);
+    }
+    token
+}
+
+fn token_hex(token: &[u8; TOKEN_LEN]) -> String {
+    token.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn parse_token_hex(value: &str) -> Option<[u8; TOKEN_LEN]> {
+    if value.len() != TOKEN_LEN * 2 {
+        return None;
+    }
+    let mut token = [0u8; TOKEN_LEN];
+    for i in 0..TOKEN_LEN {
+        token[i] = u8::from_str_radix(&value[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    Some(token)
+}
+
+fn encode_code(ip: Ipv6Addr, port: u16, token: &[u8; TOKEN_LEN]) -> String {
+    format!("yb1-[{ip}]:{port}/{}", token_hex(token))
+}
+
+fn parse_code(code: &str) -> Result<(Ipv6Addr, u16, [u8; TOKEN_LEN]), String> {
+    let trimmed = code.trim();
+    let rest = trimmed
+        .strip_prefix("yb1-")
+        .ok_or("连接码格式不对，应以 yb1- 开头")?;
+    let (addr_part, token_part) = rest
+        .rsplit_once('/')
+        .ok_or("连接码缺少口令")?;
+    let (host, port_text) = addr_part
+        .rsplit_once(':')
+        .ok_or("连接码缺少端口")?;
+    let ip_text = host
+        .strip_prefix('[')
+        .and_then(|value| value.strip_suffix(']'))
+        .ok_or("连接码地址需写成 [IPv6] 形式")?;
+    let ip: Ipv6Addr = ip_text
+        .parse()
+        .map_err(|_| "无法解析 IPv6 地址".to_string())?;
+    if ip.is_loopback() || ip.is_unicast_link_local() || ip.is_multicast() || ip.is_unspecified() {
+        return Err("连接码里的地址不是可用的全球 IPv6".into());
+    }
+    let port: u16 = port_text
+        .parse()
+        .map_err(|_| "无法解析端口".to_string())?;
+    if port == 0 {
+        return Err("端口无效".into());
+    }
+    let token = parse_token_hex(token_part).ok_or("口令格式不对")?;
+    Ok((ip, port, token))
+}
+
+fn character_byte(name: &str) -> u8 {
+    if name == "布布" {
+        1
+    } else {
+        0
+    }
+}
+
+fn character_name(byte: u8) -> &'static str {
+    if byte == 1 {
+        "布布"
+    } else {
+        "一二"
+    }
+}
+
+fn other_character(name: &str) -> &'static str {
+    if name == "布布" {
+        "一二"
+    } else {
+        "布布"
+    }
+}
+
+fn packet(msg: u8, token: &[u8; TOKEN_LEN], payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(HEADER_LEN + payload.len());
+    out.extend_from_slice(MAGIC);
+    out.push(VERSION);
+    out.push(msg);
+    out.extend_from_slice(token);
+    out.extend_from_slice(payload);
+    out
+}
+
+fn parse_packet(buf: &[u8]) -> Option<(u8, [u8; TOKEN_LEN], &[u8])> {
+    if buf.len() < HEADER_LEN || &buf[0..2] != MAGIC || buf[2] != VERSION {
+        return None;
+    }
+    let mut token = [0u8; TOKEN_LEN];
+    token.copy_from_slice(&buf[4..HEADER_LEN]);
+    Some((buf[3], token, &buf[HEADER_LEN..]))
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn stable_global_ipv6() -> Result<Ipv6Addr, String> {
+    collect_global_ipv6().ok_or_else(|| {
+        "找不到稳定的全球 IPv6 地址。请确认本机已获得全球 IPv6，且不是仅链路本地地址。"
+            .into()
+    })
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn collect_global_ipv6() -> Option<Ipv6Addr> {
+    use std::ffi::CStr;
+    use std::ptr;
+
+    unsafe {
+        let mut list: *mut libc::ifaddrs = ptr::null_mut();
+        if libc::getifaddrs(&mut list) != 0 {
+            return None;
+        }
+        let mut preferred = Vec::new();
+        let mut fallback = Vec::new();
+        let mut cursor = list;
+        while !cursor.is_null() {
+            let entry = &*cursor;
+            cursor = entry.ifa_next;
+            if entry.ifa_addr.is_null() {
+                continue;
+            }
+            if (*entry.ifa_addr).sa_family as i32 != libc::AF_INET6 {
+                continue;
+            }
+            let sockaddr = &*(entry.ifa_addr as *const libc::sockaddr_in6);
+            let ip = Ipv6Addr::from(sockaddr.sin6_addr.s6_addr);
+            if ip.is_loopback()
+                || ip.is_unicast_link_local()
+                || ip.is_multicast()
+                || ip.is_unspecified()
+                || (ip.segments()[0] & 0xfe00) == 0xfc00
+            {
+                continue;
+            }
+            let name = if entry.ifa_name.is_null() {
+                String::new()
+            } else {
+                CStr::from_ptr(entry.ifa_name)
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            if name.starts_with("en") || name.starts_with("eth") || name.starts_with("wlan") {
+                preferred.push(ip);
+            } else if !name.starts_with("utun") && !name.starts_with("awdl") && !name.starts_with("llw")
+            {
+                fallback.push(ip);
+            }
+        }
+        libc::freeifaddrs(list);
+        // ifconfig on macOS lists the secured/stable address before the temporary one.
+        preferred.into_iter().next().or_else(|| fallback.into_iter().next())
+    }
+}
+
+#[cfg(windows)]
+fn stable_global_ipv6() -> Result<Ipv6Addr, String> {
+    use std::net::{IpAddr, UdpSocket};
+    // Bind a datagram socket and inspect local addresses via a connected probe.
+    let socket = UdpSocket::bind("[::]:0").map_err(|e| format!("无法打开 IPv6 套接字：{e}"))?;
+    // Connecting to a documentation address does not send packets but selects a route.
+    let _ = socket.connect("[2001:db8::1]:1");
+    match socket.local_addr().map(|addr| addr.ip()) {
+        Ok(IpAddr::V6(ip))
+            if !(ip.is_loopback()
+                || ip.is_unicast_link_local()
+                || ip.is_multicast()
+                || ip.is_unspecified()
+                || (ip.segments()[0] & 0xfe00) == 0xfc00) =>
+        {
+            Ok(ip)
+        }
+        _ => Err(
+            "找不到稳定的全球 IPv6 地址。请确认本机已获得全球 IPv6，且不是仅链路本地地址。"
+                .into(),
+        ),
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+fn stable_global_ipv6() -> Result<Ipv6Addr, String> {
+    Err("当前平台暂不支持 IPv6 结伴".into())
+}
+
+fn emit_status(app: &AppHandle, event: PairEvent) {
+    let _ = app.emit("pair-status", &event);
+    if let Some(settings) = app.get_webview_window("settings") {
+        let _ = settings.emit("pair-status", &event);
+    }
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.emit("pair-status", &event);
+    }
+}
+
+fn status_from_session(session: &LiveSession) -> PairEvent {
+    let phase = *session.phase.lock().unwrap();
+    let remaining = SESSION_TTL
+        .checked_sub(session.started.elapsed())
+        .map(|d| d.as_secs());
+    PairEvent {
+        phase: phase.into(),
+        role: Some(session.role),
+        code: Some(session.code.clone()),
+        detail: session.detail.lock().unwrap().clone(),
+        peer_state: if phase == PairPhase::Connected {
+            Some(*session.peer_state.lock().unwrap())
+        } else {
+            None
+        },
+        host_character: Some(*session.host_character.lock().unwrap()),
+        remaining_secs: remaining,
+    }
+}
+
+fn stop_session(session: &mut LiveSession) {
+    session.stop.store(true, Ordering::Relaxed);
+    if let Some(handle) = session.worker.take() {
+        let _ = handle.join();
+    }
+}
+
+fn bind_host(ip: Ipv6Addr) -> Result<(UdpSocket, u16), String> {
+    let socket = UdpSocket::bind(SocketAddrV6::new(ip, 0, 0, 0))
+        .map_err(|error| format!("无法在本机 IPv6 上监听：{error}"))?;
+    socket
+        .set_read_timeout(Some(RECV_TIMEOUT))
+        .map_err(|error| error.to_string())?;
+    let port = socket
+        .local_addr()
+        .map_err(|error| error.to_string())?
+        .port();
+    Ok((socket, port))
+}
+
+fn bind_guest() -> Result<UdpSocket, String> {
+    let socket = UdpSocket::bind(SocketAddrV6::new(Ipv6Addr::UNSPECIFIED, 0, 0, 0))
+        .map_err(|error| format!("无法打开 IPv6 套接字：{error}"))?;
+    socket
+        .set_read_timeout(Some(RECV_TIMEOUT))
+        .map_err(|error| error.to_string())?;
+    Ok(socket)
+}
+
+fn spawn_worker(app: AppHandle, session_bits: WorkerBits) -> JoinHandle<()> {
+    thread::Builder::new()
+        .name("yierbubu-pair".into())
+        .spawn(move || worker_loop(app, session_bits))
+        .expect("failed to start pair worker")
+}
+
+struct WorkerBits {
+    role: PairRole,
+    token: [u8; TOKEN_LEN],
+    socket: UdpSocket,
+    bound_ip: Ipv6Addr,
+    started: Instant,
+    stop: Arc<AtomicBool>,
+    peer: Arc<Mutex<Option<SocketAddr>>>,
+    phase: Arc<Mutex<PairPhase>>,
+    detail: Arc<Mutex<String>>,
+    local_state: Arc<Mutex<CoarseState>>,
+    peer_state: Arc<Mutex<CoarseState>>,
+    host_character: Arc<Mutex<&'static str>>,
+    initial_peer: Option<SocketAddr>,
+}
+
+fn worker_loop(app: AppHandle, bits: WorkerBits) {
+    let mut last_send = Instant::now() - KEEP_INTERVAL;
+    let mut last_peer = Instant::now();
+    let mut last_emitted_peer = CoarseState::Idle;
+    let mut buf = [0u8; 256];
+
+    if let Some(peer) = bits.initial_peer {
+        *bits.peer.lock().unwrap() = Some(peer);
+        let hello = packet(MSG_HELLO, &bits.token, &[]);
+        let _ = bits.socket.send_to(&hello, peer);
+        last_send = Instant::now();
+    }
+
+    while !bits.stop.load(Ordering::Relaxed) {
+        if bits.started.elapsed() >= SESSION_TTL {
+            *bits.phase.lock().unwrap() = PairPhase::Failed;
+            *bits.detail.lock().unwrap() = "结伴已满约 48 小时，请重新生成连接码。".into();
+            emit_status(
+                &app,
+                PairEvent {
+                    phase: PairRolePhase::Failed,
+                    role: Some(bits.role),
+                    code: None,
+                    detail: bits.detail.lock().unwrap().clone(),
+                    peer_state: None,
+                    host_character: Some(*bits.host_character.lock().unwrap()),
+                    remaining_secs: Some(0),
+                },
+            );
+            break;
+        }
+
+        if bits.role == PairRole::Host {
+            if let Ok(current) = stable_global_ipv6() {
+                if current != bits.bound_ip {
+                    *bits.phase.lock().unwrap() = PairPhase::AddressChanged;
+                    *bits.detail.lock().unwrap() =
+                        "本机 IPv6 地址已变化，请重新生成连接码发给对方。".into();
+                    emit_status(
+                        &app,
+                        PairEvent {
+                            phase: PairRolePhase::AddressChanged,
+                            role: Some(bits.role),
+                            code: None,
+                            detail: bits.detail.lock().unwrap().clone(),
+                            peer_state: None,
+                            host_character: Some(*bits.host_character.lock().unwrap()),
+                            remaining_secs: None,
+                        },
+                    );
+                    break;
+                }
+            }
+        }
+
+        match bits.socket.recv_from(&mut buf) {
+            Ok((len, from)) => {
+                if let Some((msg, token, payload)) = parse_packet(&buf[..len]) {
+                    if token != bits.token {
+                        continue;
+                    }
+                    last_peer = Instant::now();
+                    match msg {
+                        MSG_HELLO if bits.role == PairRole::Host => {
+                            *bits.peer.lock().unwrap() = Some(from);
+                            let character = character_byte(*bits.host_character.lock().unwrap());
+                            let _ = bits.socket.send_to(
+                                &packet(MSG_WELCOME, &bits.token, &[character]),
+                                from,
+                            );
+                            let state = bits.local_state.lock().unwrap().as_byte();
+                            let _ = bits
+                                .socket
+                                .send_to(&packet(MSG_STATE, &bits.token, &[state]), from);
+                            let changed = {
+                                let mut phase = bits.phase.lock().unwrap();
+                                let changed = *phase != PairPhase::Connected;
+                                *phase = PairPhase::Connected;
+                                *bits.detail.lock().unwrap() = "已与对方结伴。".into();
+                                changed
+                            };
+                            if changed {
+                                emit_pair_snapshot(&app, &bits);
+                            }
+                        }
+                        MSG_WELCOME if bits.role == PairRole::Guest => {
+                            if let Some(byte) = payload.first().copied() {
+                                *bits.host_character.lock().unwrap() = character_name(byte);
+                            }
+                            *bits.peer.lock().unwrap() = Some(from);
+                            *bits.phase.lock().unwrap() = PairPhase::Connected;
+                            *bits.detail.lock().unwrap() = "已与对方结伴。".into();
+                            let state = bits.local_state.lock().unwrap().as_byte();
+                            let _ = bits
+                                .socket
+                                .send_to(&packet(MSG_STATE, &bits.token, &[state]), from);
+                            emit_pair_snapshot(&app, &bits);
+                            let _ = app.emit(
+                                "pair-host-character",
+                                other_character(*bits.host_character.lock().unwrap()),
+                            );
+                        }
+                        MSG_STATE | MSG_KEEP => {
+                            if let Some(state) = payload.first().copied().and_then(CoarseState::from_byte)
+                            {
+                                *bits.peer_state.lock().unwrap() = state;
+                                if *bits.phase.lock().unwrap() != PairPhase::Connected {
+                                    *bits.phase.lock().unwrap() = PairPhase::Connected;
+                                    *bits.detail.lock().unwrap() = "已与对方结伴。".into();
+                                    *bits.peer.lock().unwrap() = Some(from);
+                                    emit_pair_snapshot(&app, &bits);
+                                } else if state != last_emitted_peer {
+                                    last_emitted_peer = state;
+                                    let _ = app.emit("pair-peer-state", state);
+                                    emit_pair_snapshot(&app, &bits);
+                                }
+                            }
+                        }
+                        MSG_HOST_CHARACTER if bits.role == PairRole::Guest => {
+                            if let Some(byte) = payload.first().copied() {
+                                let host = character_name(byte);
+                                *bits.host_character.lock().unwrap() = host;
+                                let _ = app.emit("pair-host-character", other_character(host));
+                                emit_pair_snapshot(&app, &bits);
+                            }
+                        }
+                        MSG_BYE => {
+                            *bits.phase.lock().unwrap() = PairPhase::Idle;
+                            *bits.detail.lock().unwrap() = "对方已断开结伴。".into();
+                            *bits.peer.lock().unwrap() = None;
+                            emit_status(
+                                &app,
+                                PairEvent {
+                                    phase: PairRolePhase::Idle,
+                                    role: None,
+                                    code: None,
+                                    detail: "对方已断开结伴。".into(),
+                                    peer_state: None,
+                                    host_character: None,
+                                    remaining_secs: None,
+                                },
+                            );
+                            bits.stop.store(true, Ordering::Relaxed);
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
+                || error.kind() == std::io::ErrorKind::TimedOut => {}
+            Err(_) => {
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
+
+        let phase = *bits.phase.lock().unwrap();
+        if bits.role == PairRole::Guest && phase == PairPhase::Waiting {
+            if let Some(peer) = bits.initial_peer {
+                if last_send.elapsed() >= Duration::from_secs(2) {
+                    let _ = bits
+                        .socket
+                        .send_to(&packet(MSG_HELLO, &bits.token, &[]), peer);
+                    last_send = Instant::now();
+                }
+            }
+        } else if phase == PairPhase::Connected {
+            if let Some(peer) = *bits.peer.lock().unwrap() {
+                if last_send.elapsed() >= KEEP_INTERVAL {
+                    let state = bits.local_state.lock().unwrap().as_byte();
+                    let _ = bits
+                        .socket
+                        .send_to(&packet(MSG_KEEP, &bits.token, &[state]), peer);
+                    last_send = Instant::now();
+                }
+            }
+        }
+
+        if phase == PairPhase::Connected && last_peer.elapsed() >= PEER_TIMEOUT {
+            *bits.phase.lock().unwrap() = PairPhase::Failed;
+            *bits.detail.lock().unwrap() =
+                "对方已失联。若刚连不上，多半是入站被防火墙丢掉，请改由对方生成连接码。".into();
+            emit_pair_snapshot(&app, &bits);
+            bits.stop.store(true, Ordering::Relaxed);
+            break;
+        }
+
+        if bits.role == PairRole::Guest
+            && phase == PairPhase::Waiting
+            && bits.started.elapsed() >= Duration::from_secs(20)
+        {
+            *bits.phase.lock().unwrap() = PairPhase::Failed;
+            *bits.detail.lock().unwrap() =
+                "连不上对方。多半是入站被防火墙丢掉，请改由对方生成连接码。".into();
+            emit_pair_snapshot(&app, &bits);
+            bits.stop.store(true, Ordering::Relaxed);
+            break;
+        }
+    }
+}
+
+fn emit_pair_snapshot(app: &AppHandle, bits: &WorkerBits) {
+    let phase = *bits.phase.lock().unwrap();
+    let remaining = SESSION_TTL
+        .checked_sub(bits.started.elapsed())
+        .map(|d| d.as_secs());
+    emit_status(
+        app,
+        PairEvent {
+            phase: phase.into(),
+            role: Some(bits.role),
+            code: None,
+            detail: bits.detail.lock().unwrap().clone(),
+            peer_state: if phase == PairPhase::Connected {
+                Some(*bits.peer_state.lock().unwrap())
+            } else {
+                None
+            },
+            host_character: Some(*bits.host_character.lock().unwrap()),
+            remaining_secs: remaining,
+        },
+    );
+}
+
+fn clear_saved_pair(app: &AppHandle) {
+    if let Some(desktop) = app.try_state::<crate::desktop::Desktop>() {
+        desktop.clear_saved_pair();
+    }
+}
+
+fn persist_host_pair(app: &AppHandle, token: &[u8; TOKEN_LEN], port: u16, started_unix: u64, host_character: &str) {
+    if let Some(desktop) = app.try_state::<crate::desktop::Desktop>() {
+        desktop.save_pair(SavedPair {
+            token_hex: token_hex(token),
+            port,
+            started_unix,
+            host_character: host_character.to_string(),
+        });
+    }
+}
+
+#[tauri::command]
+pub fn get_pair_status(link: State<'_, PairLink>) -> PairStatus {
+    let guard = link.session.lock().unwrap();
+    if let Some(session) = guard.as_ref() {
+        let event = status_from_session(session);
+        return PairStatus {
+            phase: event.phase,
+            role: event.role,
+            code: event.code,
+            detail: event.detail,
+            peer_state: event.peer_state,
+            host_character: event.host_character,
+            remaining_secs: event.remaining_secs,
+        };
+    }
+    PairStatus {
+        phase: PairRolePhase::Idle,
+        role: None,
+        code: None,
+        detail: "尚未结伴。".into(),
+        peer_state: None,
+        host_character: None,
+        remaining_secs: None,
+    }
+}
+
+#[tauri::command]
+pub fn pair_create(app: AppHandle, link: State<'_, PairLink>, character: String) -> Result<PairStatus, String> {
+    let ip = stable_global_ipv6()?;
+    let (socket, port) = bind_host(ip)?;
+    let token = random_token();
+    let code = encode_code(ip, port, &token);
+    let started_unix = now_unix();
+    let host_character = if character == "布布" { "布布" } else { "一二" };
+
+    let mut guard = link.session.lock().unwrap();
+    if let Some(mut previous) = guard.take() {
+        if let Some(peer) = *previous.peer.lock().unwrap() {
+            let _ = previous
+                .socket
+                .send_to(&packet(MSG_BYE, &previous.token, &[]), peer);
+        }
+        stop_session(&mut previous);
+    }
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let peer = Arc::new(Mutex::new(None));
+    let phase = Arc::new(Mutex::new(PairPhase::Waiting));
+    let detail = Arc::new(Mutex::new(
+        "已生成连接码，等待对方粘贴连接。若对方连不上，多半是入站被防火墙丢掉，可改由对方生成。"
+            .into(),
+    ));
+    let local_state = Arc::new(Mutex::new(CoarseState::Idle));
+    let peer_state = Arc::new(Mutex::new(CoarseState::Idle));
+    let host_character_state = Arc::new(Mutex::new(host_character));
+    let started = Instant::now();
+    let worker = spawn_worker(
+        app.clone(),
+        WorkerBits {
+            role: PairRole::Host,
+            token,
+            socket: socket.try_clone().map_err(|e| e.to_string())?,
+            bound_ip: ip,
+            started,
+            stop: stop.clone(),
+            peer: peer.clone(),
+            phase: phase.clone(),
+            detail: detail.clone(),
+            local_state: local_state.clone(),
+            peer_state: peer_state.clone(),
+            host_character: host_character_state.clone(),
+            initial_peer: None,
+        },
+    );
+
+    *guard = Some(LiveSession {
+        role: PairRole::Host,
+        token,
+        socket,
+        bound_ip: ip,
+        port,
+        code: code.clone(),
+        started,
+        started_unix,
+        stop,
+        worker: Some(worker),
+        peer,
+        phase,
+        detail,
+        local_state,
+        peer_state,
+        host_character: host_character_state,
+    });
+    drop(guard);
+
+    persist_host_pair(&app, &token, port, started_unix, host_character);
+    let status = get_pair_status_inner(&link);
+    emit_status(
+        &app,
+        PairEvent {
+            phase: status.phase,
+            role: status.role,
+            code: status.code.clone(),
+            detail: status.detail.clone(),
+            peer_state: status.peer_state,
+            host_character: status.host_character,
+            remaining_secs: status.remaining_secs,
+        },
+    );
+    Ok(status)
+}
+
+fn get_pair_status_inner(link: &PairLink) -> PairStatus {
+    let guard = link.session.lock().unwrap();
+    if let Some(session) = guard.as_ref() {
+        let event = status_from_session(session);
+        return PairStatus {
+            phase: event.phase,
+            role: event.role,
+            code: event.code,
+            detail: event.detail,
+            peer_state: event.peer_state,
+            host_character: event.host_character,
+            remaining_secs: event.remaining_secs,
+        };
+    }
+    PairStatus {
+        phase: PairRolePhase::Idle,
+        role: None,
+        code: None,
+        detail: "尚未结伴。".into(),
+        peer_state: None,
+        host_character: None,
+        remaining_secs: None,
+    }
+}
+
+#[tauri::command]
+pub fn pair_join(app: AppHandle, link: State<'_, PairLink>, code: String) -> Result<PairStatus, String> {
+    let (ip, port, token) = parse_code(&code)?;
+    let socket = bind_guest()?;
+    let peer = SocketAddr::V6(SocketAddrV6::new(ip, port, 0, 0));
+    let started_unix = now_unix();
+
+    let mut guard = link.session.lock().unwrap();
+    if let Some(mut previous) = guard.take() {
+        if let Some(peer) = *previous.peer.lock().unwrap() {
+            let _ = previous
+                .socket
+                .send_to(&packet(MSG_BYE, &previous.token, &[]), peer);
+        }
+        stop_session(&mut previous);
+    }
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let peer_slot = Arc::new(Mutex::new(None));
+    let phase = Arc::new(Mutex::new(PairPhase::Waiting));
+    let detail = Arc::new(Mutex::new("正在连接对方…".into()));
+    let local_state = Arc::new(Mutex::new(CoarseState::Idle));
+    let peer_state = Arc::new(Mutex::new(CoarseState::Idle));
+    let host_character_state = Arc::new(Mutex::new("一二"));
+    let started = Instant::now();
+    let bound_ip = match socket.local_addr() {
+        Ok(SocketAddr::V6(addr)) => *addr.ip(),
+        _ => Ipv6Addr::UNSPECIFIED,
+    };
+    let local_port = socket.local_addr().map(|a| a.port()).unwrap_or(0);
+    let worker = spawn_worker(
+        app.clone(),
+        WorkerBits {
+            role: PairRole::Guest,
+            token,
+            socket: socket.try_clone().map_err(|e| e.to_string())?,
+            bound_ip,
+            started,
+            stop: stop.clone(),
+            peer: peer_slot.clone(),
+            phase: phase.clone(),
+            detail: detail.clone(),
+            local_state: local_state.clone(),
+            peer_state: peer_state.clone(),
+            host_character: host_character_state.clone(),
+            initial_peer: Some(peer),
+        },
+    );
+
+    *guard = Some(LiveSession {
+        role: PairRole::Guest,
+        token,
+        socket,
+        bound_ip,
+        port: local_port,
+        code: code.trim().to_string(),
+        started,
+        started_unix,
+        stop,
+        worker: Some(worker),
+        peer: peer_slot,
+        phase,
+        detail,
+        local_state,
+        peer_state,
+        host_character: host_character_state,
+    });
+    drop(guard);
+    clear_saved_pair(&app);
+
+    let status = get_pair_status_inner(&link);
+    emit_status(
+        &app,
+        PairEvent {
+            phase: status.phase,
+            role: status.role,
+            code: status.code.clone(),
+            detail: status.detail.clone(),
+            peer_state: status.peer_state,
+            host_character: status.host_character,
+            remaining_secs: status.remaining_secs,
+        },
+    );
+    Ok(status)
+}
+
+#[tauri::command]
+pub fn pair_disconnect(app: AppHandle, link: State<'_, PairLink>) -> Result<PairStatus, String> {
+    let mut guard = link.session.lock().unwrap();
+    if let Some(mut session) = guard.take() {
+        if let Some(peer) = *session.peer.lock().unwrap() {
+            let _ = session
+                .socket
+                .send_to(&packet(MSG_BYE, &session.token, &[]), peer);
+        }
+        stop_session(&mut session);
+    }
+    drop(guard);
+    clear_saved_pair(&app);
+    let status = PairStatus {
+        phase: PairRolePhase::Idle,
+        role: None,
+        code: None,
+        detail: "已断开结伴。".into(),
+        peer_state: None,
+        host_character: None,
+        remaining_secs: None,
+    };
+    emit_status(
+        &app,
+        PairEvent {
+            phase: status.phase,
+            role: None,
+            code: None,
+            detail: status.detail.clone(),
+            peer_state: None,
+            host_character: None,
+            remaining_secs: None,
+        },
+    );
+    Ok(status)
+}
+
+#[tauri::command]
+pub fn pair_set_local_state(
+    app: AppHandle,
+    link: State<'_, PairLink>,
+    state: CoarseState,
+) -> Result<(), String> {
+    let guard = link.session.lock().unwrap();
+    let Some(session) = guard.as_ref() else {
+        return Ok(());
+    };
+    let previous = *session.local_state.lock().unwrap();
+    if previous == state {
+        return Ok(());
+    }
+    *session.local_state.lock().unwrap() = state;
+    if let Some(peer) = *session.peer.lock().unwrap() {
+        let _ = session
+            .socket
+            .send_to(&packet(MSG_STATE, &session.token, &[state.as_byte()]), peer);
+    }
+    drop(guard);
+    let _ = app;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn pair_set_host_character(
+    app: AppHandle,
+    link: State<'_, PairLink>,
+    character: String,
+) -> Result<(), String> {
+    let guard = link.session.lock().unwrap();
+    let Some(session) = guard.as_ref() else {
+        return Ok(());
+    };
+    if session.role != PairRole::Host {
+        return Ok(());
+    }
+    let name: &'static str = if character == "布布" { "布布" } else { "一二" };
+    *session.host_character.lock().unwrap() = name;
+    if let Some(peer) = *session.peer.lock().unwrap() {
+        let _ = session.socket.send_to(
+            &packet(MSG_HOST_CHARACTER, &session.token, &[character_byte(name)]),
+            peer,
+        );
+    }
+    if let Some(desktop) = app.try_state::<crate::desktop::Desktop>() {
+        desktop.save_pair(SavedPair {
+            token_hex: token_hex(&session.token),
+            port: session.port,
+            started_unix: session.started_unix,
+            host_character: name.to_string(),
+        });
+    }
+    Ok(())
+}
+
+pub fn resume_saved_host(app: &AppHandle, saved: SavedPair) {
+    let Ok(token) = parse_token_hex(&saved.token_hex).ok_or(()) else {
+        return;
+    };
+    let Ok(ip) = stable_global_ipv6() else {
+        return;
+    };
+    let elapsed = now_unix().saturating_sub(saved.started_unix);
+    if elapsed >= SESSION_TTL.as_secs() {
+        clear_saved_pair(app);
+        return;
+    }
+    let socket = match UdpSocket::bind(SocketAddrV6::new(ip, saved.port, 0, 0)) {
+        Ok(socket) => socket,
+        Err(_) => match bind_host(ip) {
+            Ok((socket, _port)) => socket,
+            Err(_) => return,
+        },
+    };
+    let _ = socket.set_read_timeout(Some(RECV_TIMEOUT));
+    let port = socket.local_addr().map(|a| a.port()).unwrap_or(saved.port);
+    let code = encode_code(ip, port, &token);
+    let host_character = if saved.host_character == "布布" {
+        "布布"
+    } else {
+        "一二"
+    };
+    let started = Instant::now()
+        .checked_sub(Duration::from_secs(elapsed))
+        .unwrap_or_else(Instant::now);
+
+    let link = app.state::<PairLink>();
+    let mut guard = link.session.lock().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let peer = Arc::new(Mutex::new(None));
+    let phase = Arc::new(Mutex::new(PairPhase::Waiting));
+    let detail = Arc::new(Mutex::new(
+        "已恢复上次结伴监听，可继续把连接码发给对方。".into(),
+    ));
+    let local_state = Arc::new(Mutex::new(CoarseState::Idle));
+    let peer_state = Arc::new(Mutex::new(CoarseState::Idle));
+    let host_character_state = Arc::new(Mutex::new(host_character));
+    let worker = spawn_worker(
+        app.clone(),
+        WorkerBits {
+            role: PairRole::Host,
+            token,
+            socket: socket.try_clone().expect("clone pair socket"),
+            bound_ip: ip,
+            started,
+            stop: stop.clone(),
+            peer: peer.clone(),
+            phase: phase.clone(),
+            detail: detail.clone(),
+            local_state: local_state.clone(),
+            peer_state: peer_state.clone(),
+            host_character: host_character_state.clone(),
+            initial_peer: None,
+        },
+    );
+    *guard = Some(LiveSession {
+        role: PairRole::Host,
+        token,
+        socket,
+        bound_ip: ip,
+        port,
+        code: code.clone(),
+        started,
+        started_unix: saved.started_unix,
+        stop,
+        worker: Some(worker),
+        peer,
+        phase,
+        detail,
+        local_state,
+        peer_state,
+        host_character: host_character_state,
+    });
+    drop(guard);
+    persist_host_pair(app, &token, port, saved.started_unix, host_character);
+}

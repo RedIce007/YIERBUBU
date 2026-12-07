@@ -7,6 +7,7 @@ mod desktop;
 mod dock_menu;
 #[cfg(windows)]
 mod game_mode;
+mod link;
 #[cfg(any(windows, target_os = "macos"))]
 mod pet_input;
 
@@ -29,12 +30,19 @@ fn main() {
     let builder = builder.device_event_filter(tauri::DeviceEventFilter::Always);
 
     let app = builder
+        .manage(link::PairLink::default())
         .setup(desktop::setup)
         .invoke_handler(tauri::generate_handler![
             desktop::get_pet_settings,
             desktop::set_pet_preference,
             desktop::open_pet_settings,
             desktop::open_pet_menu,
+            link::get_pair_status,
+            link::pair_create,
+            link::pair_join,
+            link::pair_disconnect,
+            link::pair_set_local_state,
+            link::pair_set_host_character,
             #[cfg(windows)]
             game_mode::restart_in_game_mode,
             #[cfg(any(windows, target_os = "macos"))]

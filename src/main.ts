@@ -23,7 +23,8 @@ import { makeupDurationMs, makeupNextFrameIn } from './makeupMotion';
 import { nosePickDurationMs, nosePickNextFrameIn } from './nosePick';
 import { drawCheekPinchFrame, pinchFramesReady, type CheekPinchMotion } from './cheekPinch';
 import { showKeyProjection } from './keyProjection';
-import { tauri, type PetPreferences, type PetSettings } from './desktopApi';
+import { drawCompanion, type CompanionState } from './companion';
+import { tauri, type CoarseState, type PairStatus, type PetPreferences, type PetSettings } from './desktopApi';
 
 const contactProgress = 0.75;
 const minTapProgress = 0.94;
@@ -291,10 +292,65 @@ async function startBearScene(
   let idleTimer: number | undefined;
   let idleTimerAt = Infinity;
   let fishingFrameVisible = false;
+  let pairConnected = false;
+  let pairRole: 'host' | 'guest' | null = null;
+  let peerCompanionState: CompanionState = 'idle';
+  let companionCharacter: Character = character === '布布' ? '一二' : '布布';
+  let publishedCoarse: CoarseState = 'idle';
+  let pendingCoarse: CoarseState = 'idle';
+  let coarseTimer: number | undefined;
+  const coarseDebounceMs = 2000;
 
   function setProjectionEnabled(enabled: boolean): void {
     projectionEnabled = enabled;
     if (!enabled) projectionLayer.replaceChildren();
+  }
+
+  function localCoarseState(): CoarseState {
+    const typing = [...motions.values()].some((motion) => motion.holds > 0 || motion.completingTap);
+    if (typing) return 'typing';
+    if (headRubGesture || cheekPinchGesture || cheekPinch.amount > 0.2) return 'playing';
+    if (activeIdle && (activeIdle.kind === 'fishing' || activeIdle.kind === 'phone' || activeIdle.kind === 'makeup')) {
+      return 'playing';
+    }
+    return 'idle';
+  }
+
+  function publishCoarseState(next = localCoarseState(), immediate = false): void {
+    if (!tauri || !pairConnected) return;
+    pendingCoarse = next;
+    const send = () => {
+      coarseTimer = undefined;
+      if (publishedCoarse === pendingCoarse) return;
+      publishedCoarse = pendingCoarse;
+      void tauri?.core.invoke('pair_set_local_state', { state: publishedCoarse }).catch(() => {});
+    };
+    if (immediate || next === 'playing') {
+      if (coarseTimer !== undefined) window.clearTimeout(coarseTimer);
+      send();
+      return;
+    }
+    if (coarseTimer !== undefined) return;
+    coarseTimer = window.setTimeout(send, coarseDebounceMs);
+  }
+
+  function applyPairStatus(statusValue: PairStatus): void {
+    const connected = statusValue.phase === 'connected';
+    pairConnected = connected;
+    pairRole = statusValue.role ?? null;
+    if (statusValue.peerState) peerCompanionState = statusValue.peerState;
+    if (statusValue.hostCharacter) {
+      companionCharacter = pairRole === 'guest'
+        ? statusValue.hostCharacter
+        : statusValue.hostCharacter === '布布' ? '一二' : '布布';
+    }
+    if (!connected) {
+      peerCompanionState = 'idle';
+      publishedCoarse = 'idle';
+      pendingCoarse = 'idle';
+      if (coarseTimer !== undefined) window.clearTimeout(coarseTimer);
+    }
+    render();
   }
 
   function fishingMotionAt(now: number): FishingMotion | null {
@@ -512,6 +568,7 @@ async function startBearScene(
       return;
     }
     if (!fishing || amount === 0) {
+      if (pairConnected) drawCompanion(ctx, companionCharacter, peerCompanionState);
       headHitArea = drawBearScene(ctx, left.pose, right.pose, workstation, character, facing, headRub, sweatMotion,
         undefined, 1, deskIdle);
       return;
@@ -622,6 +679,7 @@ async function startBearScene(
 
   function recordActivity(): void {
     if (inputEnabled) wakeFromIdle();
+    publishCoarseState(localCoarseState());
   }
 
   function wakeFromIdle(): void {
@@ -639,7 +697,7 @@ async function startBearScene(
     }
   }
 
-  function selectCharacter(next: Character): void {
+  function selectCharacter(next: Character, fromPair = false): void {
     if (selectedCharacter === next) return;
     endEntrance();
     wakeFromIdle();
@@ -648,9 +706,15 @@ async function startBearScene(
     finishKeyTap(false);
     canvas.classList.remove('head-rub-hover');
     selectedCharacter = next;
+    companionCharacter = next === '布布' ? '一二' : '布布';
+    const radio = characters.querySelector<HTMLInputElement>(`input[value="${next}"]`);
+    if (radio) radio.checked = true;
     projectionLayer.replaceChildren();
     render();
     if (characterSwitch) scheduleMotion();
+    if (!fromPair && pairRole === 'host' && tauri) {
+      void tauri.core.invoke('pair_set_host_character', { character: next }).catch(() => {});
+    }
   }
 
   function resizeCanvas(): void {
@@ -748,9 +812,10 @@ async function startBearScene(
     }
 
     const handsMoving = updateScene(seconds);
+    publishCoarseState(localCoarseState());
     const idleEntering = !document.hidden && activeIdle !== null
       && time - activeIdle.startedAt < idleEnterDuration(activeIdle.kind);
-    if (keysMoving || handsMoving || sweat || idleExit || idleEntering || pendingSleep || characterSwitch || entranceStartedAt !== null || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs)) {
+    if (keysMoving || handsMoving || sweat || idleExit || idleEntering || pendingSleep || characterSwitch || entranceStartedAt !== null || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs) || pairConnected) {
       frameId = requestAnimationFrame(animate);
     }
     else {
@@ -1150,6 +1215,22 @@ async function startBearScene(
       updateSceneLabel();
       scheduleMotion();
     });
+    void petWindow.listen<PairStatus>('pair-status', ({ payload }) => {
+      applyPairStatus(payload);
+    });
+    void petWindow.listen<CompanionState>('pair-peer-state', ({ payload }) => {
+      peerCompanionState = payload;
+      render();
+    });
+    void petWindow.listen<Character>('pair-host-character', ({ payload }) => {
+      if (pairRole !== 'guest') return;
+      companionCharacter = payload === '布布' ? '一二' : '布布';
+      selectCharacter(payload, true);
+      void tauri?.core.invoke('set_pet_preference', {
+        change: { kind: 'character', value: payload },
+      }).catch(() => {});
+    });
+    void tauri?.core.invoke<PairStatus>('get_pair_status').then(applyPairStatus).catch(() => {});
     window.addEventListener('focus', () => resetInput(false));
   }
   document.addEventListener('visibilitychange', () => {

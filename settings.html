@@ -70,6 +70,23 @@
               <p id="macos-input-status" role="status"></p>
             </div>
           </section>
+          <section aria-labelledby="pair-title">
+            <h2 id="pair-title">结伴</h2>
+            <p class="pair-help">用本机稳定 IPv6 生成连接码，自己发给对方。只同步停手 / 打字 / 在玩，不发送具体按键。</p>
+            <div class="pair-actions">
+              <button type="button" id="pair-create">生成并复制连接码</button>
+              <button type="button" id="pair-disconnect" hidden>断开结伴</button>
+            </div>
+            <label class="pair-join-row" for="pair-code">
+              <span>粘贴对方连接码</span>
+              <input id="pair-code" type="text" spellcheck="false" autocomplete="off" placeholder="yb1-[IPv6]:端口/口令">
+            </label>
+            <div class="pair-actions">
+              <button type="button" id="pair-join">连接</button>
+              <button type="button" id="pair-copy" hidden>再复制连接码</button>
+            </div>
+            <p id="pair-status" role="status">尚未结伴。</p>
+          </section>
         </fieldset>
         <p role="status" id="settings-status" hidden></p>
       </form>

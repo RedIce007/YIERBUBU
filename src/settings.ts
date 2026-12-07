@@ -1,5 +1,12 @@
 import './settings.css';
-import { tauri, type MacosInputStatus, type PetPreferences, type PetSettings, type PreferenceChange } from './desktopApi';
+import {
+  tauri,
+  type MacosInputStatus,
+  type PairStatus,
+  type PetPreferences,
+  type PetSettings,
+  type PreferenceChange,
+} from './desktopApi';
 
 const form = document.querySelector<HTMLFormElement>('#settings')!;
 const fields = document.querySelector<HTMLFieldSetElement>('#settings-fields')!;
@@ -19,6 +26,12 @@ const macosInput = document.querySelector<HTMLDivElement>('#macos-input')!;
 const macosInputAction = document.querySelector<HTMLButtonElement>('#macos-input-action')!;
 const macosInputStatus = document.querySelector<HTMLParagraphElement>('#macos-input-status')!;
 const macosOverFullscreen = document.querySelector<HTMLDivElement>('#macos-over-fullscreen')!;
+const pairCreate = document.querySelector<HTMLButtonElement>('#pair-create')!;
+const pairJoin = document.querySelector<HTMLButtonElement>('#pair-join')!;
+const pairDisconnect = document.querySelector<HTMLButtonElement>('#pair-disconnect')!;
+const pairCopy = document.querySelector<HTMLButtonElement>('#pair-copy')!;
+const pairCode = document.querySelector<HTMLInputElement>('#pair-code')!;
+const pairStatus = document.querySelector<HTMLParagraphElement>('#pair-status')!;
 const macosInputLabels: Record<MacosInputStatus, { action?: string; detail: string }> = {
   running: { action: '暂停', detail: '桌宠可在后台响应键鼠。' },
   paused: { action: '恢复', detail: '全局键鼠同步已暂停。' },
@@ -33,6 +46,7 @@ let macosInputState: MacosInputStatus | undefined;
 let macosInputUpdating = false;
 let macosInputRefreshPending = false;
 let saving = Promise.resolve();
+let currentPair: PairStatus | undefined;
 
 function displayPercentage(input: HTMLInputElement, output: HTMLOutputElement): void {
   const label = `${input.value}%`;
@@ -63,6 +77,45 @@ function showError(message: string, error?: unknown): void {
   status.hidden = false;
 }
 
+function displayPair(statusValue: PairStatus): void {
+  currentPair = statusValue;
+  const remaining =
+    statusValue.remainingSecs != null
+      ? `剩余约 ${Math.max(1, Math.round(statusValue.remainingSecs / 3600))} 小时。`
+      : '';
+  const codeHint = statusValue.code ? `连接码已就绪。${remaining}` : remaining;
+  pairStatus.textContent = [statusValue.detail, codeHint].filter(Boolean).join(' ');
+  const active =
+    statusValue.phase === 'waiting' ||
+    statusValue.phase === 'connected' ||
+    statusValue.phase === 'addressChanged' ||
+    statusValue.phase === 'failed';
+  pairDisconnect.hidden = !active || statusValue.phase === 'idle';
+  pairCopy.hidden = !statusValue.code;
+  if (statusValue.code && document.activeElement !== pairCode) {
+    pairCode.value = statusValue.code;
+  }
+}
+
+async function refreshPair(): Promise<void> {
+  if (!tauri) return;
+  try {
+    displayPair(await tauri.core.invoke<PairStatus>('get_pair_status'));
+  } catch (error) {
+    showError('读取结伴状态失败。', error);
+  }
+}
+
+async function copyText(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    pairCode.focus();
+    pairCode.select();
+    document.execCommand('copy');
+  }
+}
+
 async function loadSettings(): Promise<void> {
   if (!tauri) {
     showError('请从桌宠打开设置。');
@@ -77,6 +130,7 @@ async function loadSettings(): Promise<void> {
     gameModeAction.hidden = gameModeEnabled === true;
     gameModeActive.hidden = gameModeEnabled !== true;
     fields.disabled = false;
+    await refreshPair();
   } catch (error) {
     showError('读取设置失败。', error);
   }
@@ -169,10 +223,74 @@ function preferenceFor(input: EventTarget | null): PreferenceChange | undefined 
 async function savePreference(change: PreferenceChange): Promise<void> {
   try {
     await tauri?.core.invoke('set_pet_preference', { change });
+    if (change.kind === 'character') {
+      await tauri?.core.invoke('pair_set_host_character', { character: change.value });
+    }
     status.hidden = true;
   } catch (error) {
     showError('保存设置失败。', error);
   }
+}
+
+pairCreate.addEventListener('click', () => {
+  void (async () => {
+    if (!tauri) return;
+    try {
+      const character =
+        form.querySelector<HTMLInputElement>('input[name="character"]:checked')?.value === '布布'
+          ? '布布'
+          : '一二';
+      const next = await tauri.core.invoke<PairStatus>('pair_create', { character });
+      displayPair(next);
+      if (next.code) {
+        await copyText(next.code);
+        pairStatus.textContent = `${next.detail} 连接码已复制。`;
+      }
+      status.hidden = true;
+    } catch (error) {
+      showError(typeof error === 'string' ? error : '生成连接码失败。', error);
+    }
+  })();
+});
+
+pairJoin.addEventListener('click', () => {
+  void (async () => {
+    if (!tauri) return;
+    try {
+      displayPair(await tauri.core.invoke<PairStatus>('pair_join', { code: pairCode.value }));
+      status.hidden = true;
+    } catch (error) {
+      showError(typeof error === 'string' ? error : '连接失败。', error);
+    }
+  })();
+});
+
+pairDisconnect.addEventListener('click', () => {
+  void (async () => {
+    if (!tauri) return;
+    try {
+      displayPair(await tauri.core.invoke<PairStatus>('pair_disconnect'));
+      status.hidden = true;
+    } catch (error) {
+      showError(typeof error === 'string' ? error : '断开失败。', error);
+    }
+  })();
+});
+
+pairCopy.addEventListener('click', () => {
+  void (async () => {
+    const code = currentPair?.code ?? pairCode.value.trim();
+    if (!code) return;
+    await copyText(code);
+    pairStatus.textContent = `${currentPair?.detail ?? '连接码已就绪。'} 连接码已复制。`;
+  })();
+});
+
+if (tauri) {
+  const petWindow = tauri.window.getCurrentWindow();
+  void petWindow.listen<PairStatus>('pair-status', ({ payload }) => {
+    displayPair(payload);
+  });
 }
 
 for (const { kind, input, output } of ranges) {
