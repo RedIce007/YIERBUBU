@@ -37,7 +37,7 @@ declare global {
   interface Window {
     __TAURI__?: {
       window: { getCurrentWindow(): PetWindow };
-      core: { invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> };
+      core: { invoke<T>(command: string, args?: Record<string, unknown> | ArrayBuffer): Promise<T> };
     };
   }
 }

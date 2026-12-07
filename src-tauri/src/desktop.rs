@@ -479,6 +479,9 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         if let Some(content) = window.gtk_window()?.child() {
             content.set_size_request(1, 1);
         }
+        if !crate::pet_input::linux::is_wayland() {
+            crate::linux_presentation::install(&window)?;
+        }
     }
     #[cfg(windows)]
     if let Ok(hwnd) = window.hwnd() {

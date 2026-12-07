@@ -3,6 +3,8 @@
 use tauri::Manager;
 
 mod desktop;
+#[cfg(target_os = "linux")]
+mod linux_presentation;
 #[cfg(target_os = "macos")]
 mod dock_menu;
 #[cfg(windows)]
@@ -35,6 +37,8 @@ fn main() {
             desktop::set_pet_preference,
             desktop::open_pet_settings,
             desktop::open_pet_menu,
+            #[cfg(target_os = "linux")]
+            linux_presentation::present_pet_frame,
             #[cfg(windows)]
             game_mode::restart_in_game_mode,
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]

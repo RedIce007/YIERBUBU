@@ -4978,6 +4978,7 @@ dependencies = [
  "tauri-plugin-autostart",
  "tauri-plugin-single-instance",
  "tokio",
+ "webkit2gtk",
  "windows",
  "x11-dl",
 ]
