@@ -471,6 +471,15 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         (builder.owner_raw(tray_owner(&tray)?), tray)
     };
     let window = builder.build()?;
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::{BinExt, WidgetExt};
+
+        // GTK falls back to 200×200 if the window's child requests no size.
+        if let Some(content) = window.gtk_window()?.child() {
+            content.set_size_request(1, 1);
+        }
+    }
     #[cfg(windows)]
     if let Ok(hwnd) = window.hwnd() {
         use windows::Win32::Graphics::Dwm::{
@@ -586,6 +595,23 @@ fn reset_position(window: &WebviewWindow, size: LogicalSize<f64>) -> tauri::Resu
 }
 
 fn resize_window(window: &WebviewWindow, size: LogicalSize<f64>) -> tauri::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::GtkWindowExt;
+
+        let handle = window.clone();
+        window.run_on_main_thread(move || match handle.gtk_window() {
+            Ok(native) => {
+                // GTK uses the default size as a floor for non-resizable windows.
+                let width = size.width.round() as i32;
+                let height = size.height.round() as i32;
+                native.set_default_size(width, height);
+                native.resize(width, height);
+            }
+            Err(error) => eprintln!("failed to resize the GTK pet window: {error}"),
+        })?;
+    }
+    #[cfg(not(target_os = "linux"))]
     window.set_size(size)?;
     if let (Ok(Some(monitor)), Ok(position)) = (window.current_monitor(), window.outer_position()) {
         let area = monitor.work_area();

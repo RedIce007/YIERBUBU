@@ -37,6 +37,7 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGEvent", "CGEventTypes"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
 x11-dl = "2.21"
 
 [features]
