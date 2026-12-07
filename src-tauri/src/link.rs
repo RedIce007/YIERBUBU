@@ -337,25 +337,72 @@ fn collect_global_ipv6() -> Option<Ipv6Addr> {
 
 #[cfg(windows)]
 fn stable_global_ipv6() -> Result<Ipv6Addr, String> {
-    use std::net::{IpAddr, UdpSocket};
-    // Bind a datagram socket and inspect local addresses via a connected probe.
-    let socket = UdpSocket::bind("[::]:0").map_err(|e| format!("无法打开 IPv6 套接字：{e}"))?;
-    // Connecting to a documentation address does not send packets but selects a route.
-    let _ = socket.connect("[2001:db8::1]:1");
-    match socket.local_addr().map(|addr| addr.ip()) {
-        Ok(IpAddr::V6(ip))
-            if !(ip.is_loopback()
-                || ip.is_unicast_link_local()
-                || ip.is_multicast()
-                || ip.is_unspecified()
-                || (ip.segments()[0] & 0xfe00) == 0xfc00) =>
-        {
-            Ok(ip)
+    use windows::Win32::{
+        Foundation::ERROR_BUFFER_OVERFLOW,
+        NetworkManagement::IpHelper::{
+            GetAdaptersAddresses, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER,
+            GAA_FLAG_SKIP_MULTICAST, IP_ADAPTER_ADDRESSES_LH,
+        },
+        Networking::WinSock::{
+            AF_INET6, IpDadStatePreferred, IpSuffixOriginRandom, SOCKADDR_IN6,
+        },
+    };
+
+    unsafe {
+        let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+        let mut size = 0u32;
+        let first = GetAdaptersAddresses(AF_INET6.0 as u32, flags, None, None, &mut size);
+        if first != ERROR_BUFFER_OVERFLOW.0 {
+            return Err("无法读取本机 IPv6 地址".into());
         }
-        _ => Err(
-            "找不到稳定的全球 IPv6 地址。请确认本机已获得全球 IPv6，且不是仅链路本地地址。"
-                .into(),
-        ),
+        let mut buffer = vec![0u8; size as usize];
+        let head = buffer.as_mut_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
+        let status = GetAdaptersAddresses(AF_INET6.0 as u32, flags, None, Some(head), &mut size);
+        if status != 0 {
+            return Err("无法读取本机 IPv6 地址".into());
+        }
+
+        let mut preferred = Vec::new();
+        let mut fallback = Vec::new();
+        let mut adapter = head;
+        while !adapter.is_null() {
+            let adapter_ref = &*adapter;
+            let mut unicast = adapter_ref.FirstUnicastAddress;
+            while !unicast.is_null() {
+                let addr = &*unicast;
+                if !addr.Address.lpSockaddr.is_null() {
+                    let sockaddr = &*(addr.Address.lpSockaddr as *const SOCKADDR_IN6);
+                    if sockaddr.sin6_family == AF_INET6 {
+                        let ip = Ipv6Addr::from(sockaddr.sin6_addr.u.Byte);
+                        let usable = !(ip.is_loopback()
+                            || ip.is_unicast_link_local()
+                            || ip.is_multicast()
+                            || ip.is_unspecified()
+                            || (ip.segments()[0] & 0xfe00) == 0xfc00)
+                            && addr.DadState == IpDadStatePreferred;
+                        if usable {
+                            // Prefer stable addresses over Windows temporary privacy addresses.
+                            if addr.SuffixOrigin != IpSuffixOriginRandom {
+                                preferred.push(ip);
+                            } else {
+                                fallback.push(ip);
+                            }
+                        }
+                    }
+                }
+                unicast = addr.Next;
+            }
+            adapter = adapter_ref.Next;
+        }
+
+        preferred
+            .into_iter()
+            .next()
+            .or_else(|| fallback.into_iter().next())
+            .ok_or_else(|| {
+                "找不到稳定的全球 IPv6 地址。请在 Windows「设置 → 网络和 Internet」确认已获得全球 IPv6，并允许应用通过防火墙。"
+                    .into()
+            })
     }
 }
 
@@ -401,8 +448,10 @@ fn stop_session(session: &mut LiveSession) {
     }
 }
 
-fn bind_host(ip: Ipv6Addr) -> Result<(UdpSocket, u16), String> {
-    let socket = UdpSocket::bind(SocketAddrV6::new(ip, 0, 0, 0))
+fn bind_host(_ip: Ipv6Addr) -> Result<(UdpSocket, u16), String> {
+    // Listen on all IPv6 interfaces so Windows Firewall / adapter changes are less brittle.
+    // The connection code still advertises the stable global address for the peer to dial.
+    let socket = UdpSocket::bind(SocketAddrV6::new(Ipv6Addr::UNSPECIFIED, 0, 0, 0))
         .map_err(|error| format!("无法在本机 IPv6 上监听：{error}"))?;
     socket
         .set_read_timeout(Some(RECV_TIMEOUT))
@@ -1016,7 +1065,7 @@ pub fn resume_saved_host(app: &AppHandle, saved: SavedPair) {
         clear_saved_pair(app);
         return;
     }
-    let socket = match UdpSocket::bind(SocketAddrV6::new(ip, saved.port, 0, 0)) {
+    let socket = match UdpSocket::bind(SocketAddrV6::new(Ipv6Addr::UNSPECIFIED, saved.port, 0, 0)) {
         Ok(socket) => socket,
         Err(_) => match bind_host(ip) {
             Ok((socket, _port)) => socket,

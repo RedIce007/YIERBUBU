@@ -204,7 +204,18 @@ src-tauri/target/release/bundle/dmg/YIERBUBU_<版本>_<架构>.dmg
 
 ### 打包 Windows 标准安装程序
 
+在 **Windows 10/11 x64** 上准备：
+
+1. [Node.js 18+](https://nodejs.org/)
+2. [Rust stable](https://rustup.rs/)（安装后执行 `rustup default stable`）
+3. [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)（勾选“使用 C++ 的桌面开发”）
+4. 系统通常已带 [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)；若缺失按提示安装
+
 ```bash
+git clone https://github.com/lancechan00/YIERBUBU.git
+cd YIERBUBU
+git checkout feat/ipv6-pair
+npm install
 npm run tauri:build
 ```
 
@@ -213,6 +224,8 @@ npm run tauri:build
 ```text
 src-tauri/target/release/bundle/nsis/YIERBUBU_<版本>_x64-setup.exe
 ```
+
+运行该安装包即可。开发调试也可用 `npm run tauri:dev`。
 
 <details>
 <summary>📦 <b>安装、卸载与跨版本覆盖升级说明</b></summary>
@@ -224,6 +237,15 @@ src-tauri/target/release/bundle/nsis/YIERBUBU_<版本>_x64-setup.exe
 - 如需校验前端 TypeScript 与 Vite 产物，可单独执行 `npm run build`。
 
 </details>
+
+### IPv6 结伴（macOS ↔ Windows）
+
+设置窗口中的「结伴」可用本机**稳定全球 IPv6**生成连接码，自己发给对方粘贴。双方只同步「停手 / 打字 / 在玩」，不发送具体键位。
+
+- 两边都需要可用的全球 IPv6；运营商或路由器若禁止入站，请改由能入站的那一侧生成连接码。
+- Windows 首次监听时若弹出防火墙提示，请允许 YIERBUBU 通过专用/公用网络。
+- 连接码大约可用 1–2 天；本机 IPv6 前缀变化后需重新生成。
+- 生成方保持自己的角色与完整动作；加入方自动换成另一个角色，并在键盘一侧看到对方的粗状态。
 
 ---
 
