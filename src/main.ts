@@ -23,7 +23,7 @@ import { makeupDurationMs, makeupNextFrameIn } from './makeupMotion';
 import { nosePickDurationMs, nosePickNextFrameIn } from './nosePick';
 import { drawCheekPinchFrame, pinchFramesReady, type CheekPinchMotion } from './cheekPinch';
 import { showKeyProjection } from './keyProjection';
-import { drawCompanion, type CompanionState } from './companion';
+import { drawCompanion, setPairSceneWidth, type CompanionState } from './companion';
 import { tauri, type CoarseState, type PairStatus, type PetPreferences, type PetSettings } from './desktopApi';
 
 const contactProgress = 0.75;
@@ -336,6 +336,7 @@ async function startBearScene(
 
   function applyPairStatus(statusValue: PairStatus): void {
     const connected = statusValue.phase === 'connected';
+    const wasConnected = pairConnected;
     pairConnected = connected;
     pairRole = statusValue.role ?? null;
     if (statusValue.peerState) peerCompanionState = statusValue.peerState;
@@ -349,6 +350,11 @@ async function startBearScene(
       publishedCoarse = 'idle';
       pendingCoarse = 'idle';
       if (coarseTimer !== undefined) window.clearTimeout(coarseTimer);
+    }
+    if (connected !== wasConnected) {
+      setPairSceneWidth(connected);
+      void tauri?.core.invoke('set_pair_side_desk', { enabled: connected }).catch(() => {});
+      resizeCanvas();
     }
     render();
   }
@@ -568,6 +574,7 @@ async function startBearScene(
       return;
     }
     if (!fishing || amount === 0) {
+      // Neighbor desk sits to the right; draw it first so the local desk stays in front if they overlap.
       if (pairConnected) drawCompanion(ctx, companionCharacter, peerCompanionState);
       headHitArea = drawBearScene(ctx, left.pose, right.pose, workstation, character, facing, headRub, sweatMotion,
         undefined, 1, deskIdle);

@@ -1,10 +1,15 @@
-use std::{fs, io, path::PathBuf, sync::Mutex, time::Duration};
+use std::{
+    fs, io,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+    time::Duration,
+};
 
 #[cfg(any(windows, target_os = "macos"))]
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    OnceLock,
-};
+use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -24,6 +29,8 @@ use crate::pet_input::macos::{self, InputStatus};
 
 const SCALE_RANGE: std::ops::RangeInclusive<u16> = 25..=150;
 const OPACITY_RANGE: std::ops::RangeInclusive<u16> = 10..=100;
+/// Wide layout for a neighboring desk while IPv6 pairing is connected.
+const PAIR_WIDTH_FACTOR: f64 = 980.0 / 600.0;
 #[cfg(target_os = "macos")]
 const MACOS_SETTINGS_HEIGHT: f64 = 900.0;
 
@@ -139,6 +146,7 @@ pub struct Desktop {
     file: Mutex<SettingsFile>,
     base_size: LogicalSize<f64>,
     settings_window: Mutex<()>,
+    pair_wide: AtomicBool,
     #[cfg(any(windows, target_os = "macos"))]
     visible: AtomicBool,
     #[cfg(any(windows, target_os = "macos"))]
@@ -154,8 +162,13 @@ pub struct Desktop {
 impl Desktop {
     fn size(&self, scale: u16) -> LogicalSize<f64> {
         let factor = f64::from(scale) / 100.0;
+        let width_factor = if self.pair_wide.load(Ordering::Relaxed) {
+            PAIR_WIDTH_FACTOR
+        } else {
+            1.0
+        };
         LogicalSize::new(
-            self.base_size.width * factor,
+            self.base_size.width * factor * width_factor,
             self.base_size.height * factor,
         )
     }
@@ -263,6 +276,18 @@ pub fn set_macos_input(
         macos::request_permission();
     }
     Ok(macos::sync(app, paused))
+}
+
+#[tauri::command]
+pub fn set_pair_side_desk(
+    app: AppHandle,
+    desktop: State<'_, Desktop>,
+    enabled: bool,
+) -> Result<(), String> {
+    desktop.pair_wide.store(enabled, Ordering::Relaxed);
+    let window = app.get_webview_window("main").ok_or("找不到桌宠窗口")?;
+    let scale = desktop.file.lock().unwrap().saved.preferences.scale;
+    resize_window(&window, desktop.size(scale)).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -453,6 +478,7 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         file: Mutex::new(file),
         base_size: LogicalSize::new(config.width, config.height),
         settings_window: Mutex::new(()),
+        pair_wide: AtomicBool::new(false),
         #[cfg(any(windows, target_os = "macos"))]
         visible: AtomicBool::new(true),
         #[cfg(any(windows, target_os = "macos"))]

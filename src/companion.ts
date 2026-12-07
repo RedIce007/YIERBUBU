@@ -4,24 +4,31 @@ import { aKey, type KeyPlacement } from './keyboard';
 
 export type CompanionState = 'idle' | 'typing' | 'playing';
 
+/** Solo desk canvas width; pairing widens the scene for a neighbor desk. */
+export const soloSceneWidth = 600;
+export const pairedSceneWidth = 980;
+/** Horizontal origin of the neighbor desk in paired scene coordinates. */
+export const neighborDeskX = 520;
+
 const emptyDepths = new Map<KeyPlacement, number>();
 const typingDepths = new Map<KeyPlacement, number>([[aKey, 0.55]]);
 
-function typingPaws(devicesFacePet: boolean): { left: PawMotion | null; right: PawMotion | null } {
-  const left: PawMotion = {
-    aim: { x: scene.width * 0.42, y: scene.height * 0.62 },
-    swing: 0.82,
-    pressDepth: 0.45,
+function typingPaws(): { left: PawMotion | null; right: PawMotion | null } {
+  return {
+    left: {
+      aim: { x: scene.width * 0.42, y: scene.height * 0.62 },
+      swing: 0.82,
+      pressDepth: 0.45,
+    },
+    right: {
+      aim: { x: scene.width * 0.58, y: scene.height * 0.62 },
+      swing: 0.78,
+      pressDepth: 0.4,
+    },
   };
-  const right: PawMotion = {
-    aim: { x: scene.width * 0.58, y: scene.height * 0.62 },
-    swing: 0.78,
-    pressDepth: 0.4,
-  };
-  return devicesFacePet ? { left: right, right: left } : { left, right };
 }
 
-/** Draw the remote partner smaller, behind and to the side of the local desk. */
+/** Draw the remote partner at a neighboring desk to the right of the local one. */
 export function drawCompanion(
   ctx: CanvasRenderingContext2D,
   character: Character,
@@ -34,14 +41,12 @@ export function drawCompanion(
   };
   const rub: HeadRubMotion =
     state === 'playing' ? { x: 10, y: -14, amount: 0.7 } : { x: 0, y: 0, amount: 0 };
-  const paws = state === 'typing' ? typingPaws(false) : { left: null, right: null };
+  const paws = state === 'typing' ? typingPaws() : { left: null, right: null };
 
   ctx.save();
-  ctx.globalAlpha = 0.78;
-  // Sit the guest behind the far edge of the keyboard, slightly to the right.
-  ctx.translate(scene.width * 0.55, scene.height * 0.02);
-  ctx.scale(0.46, 0.46);
-  ctx.translate(-scene.width * 0.55, 0);
+  // Neighbor desk: same ground line, shifted right, slightly smaller so the local desk stays primary.
+  ctx.translate(neighborDeskX, 18);
+  ctx.scale(0.88, 0.88);
   drawBearScene(
     ctx,
     paws.left,
@@ -52,19 +57,19 @@ export function drawCompanion(
     rub,
     null,
     undefined,
-    state === 'idle' ? 0.55 : 0.85,
+    state === 'idle' ? 0.7 : 1,
   );
-  // Soft label so the silhouette is readable as the partner.
   ctx.restore();
+
   ctx.save();
-  ctx.globalAlpha = 0.55;
+  ctx.globalAlpha = 0.7;
   ctx.fillStyle = colors[character].fur;
   ctx.strokeStyle = '#48241c';
   ctx.lineWidth = 1.2;
-  const tagX = scene.width * 0.78;
-  const tagY = scene.height * 0.18;
+  const tagX = neighborDeskX + 168;
+  const tagY = 78;
   ctx.beginPath();
-  ctx.roundRect(tagX - 28, tagY - 10, 56, 18, 8);
+  ctx.roundRect(tagX - 30, tagY - 10, 60, 18, 8);
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = '#48241c';
@@ -73,4 +78,8 @@ export function drawCompanion(
   ctx.textBaseline = 'middle';
   ctx.fillText(state === 'typing' ? '打字中' : state === 'playing' ? '在玩' : '停手', tagX, tagY);
   ctx.restore();
+}
+
+export function setPairSceneWidth(enabled: boolean): void {
+  scene.width = enabled ? pairedSceneWidth : soloSceneWidth;
 }

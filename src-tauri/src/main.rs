@@ -43,6 +43,7 @@ fn main() {
             link::pair_disconnect,
             link::pair_set_local_state,
             link::pair_set_host_character,
+            desktop::set_pair_side_desk,
             #[cfg(windows)]
             game_mode::restart_in_game_mode,
             #[cfg(any(windows, target_os = "macos"))]
