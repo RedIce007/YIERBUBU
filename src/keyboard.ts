@@ -129,7 +129,17 @@ const keysByCode = new Map(positions.map(key => [key.code, key]));
 export const aKey = keysByCode.get('KeyA')!;
 keysByCode.set('ControlRight', keysByCode.get('ControlLeft')!);
 keysByCode.set('MetaRight', keysByCode.get('MetaLeft')!);
-keysByCode.set('NumpadEnter', keysByCode.get('Enter')!);
+// The compact illustrated keyboard has no separate numpad; animate its matching keys.
+for (let digit = 0; digit <= 9; digit++) {
+  keysByCode.set(`Numpad${digit}`, keysByCode.get(`Digit${digit}`)!);
+}
+for (const [numpad, equivalent] of Object.entries({
+  NumpadEnter: 'Enter', NumpadDecimal: 'Period', NumpadDivide: 'Slash',
+  NumpadMultiply: 'Digit8', NumpadSubtract: 'Minus', NumpadAdd: 'Equal',
+  NumpadEqual: 'Equal', NumpadComma: 'Comma', NumLock: 'CapsLock',
+})) {
+  keysByCode.set(numpad, keysByCode.get(equivalent)!);
+}
 
 export function keyForCode(code: string): KeyPlacement | undefined {
   return keysByCode.get(code);
