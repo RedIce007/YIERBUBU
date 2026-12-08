@@ -1,6 +1,6 @@
 import { colors, drawBearScene, scene, type Character, type HeadRubMotion, type PawMotion, type Workstation } from './bearScene';
 import { mouseHome } from './mouse';
-import { aKey, type KeyPlacement } from './keyboard';
+import { keyForCode, keyPoint, type KeyPlacement } from './keyboard';
 
 export type CompanionState = 'idle' | 'typing' | 'playing';
 
@@ -8,24 +8,45 @@ export type CompanionState = 'idle' | 'typing' | 'playing';
 export const soloSceneWidth = 600;
 export const pairedSceneWidth = 980;
 /** Horizontal origin of the neighbor desk in paired scene coordinates. */
-export const neighborDeskX = 520;
+export const neighborDeskX = 400;
 
 const emptyDepths = new Map<KeyPlacement, number>();
-const typingDepths = new Map<KeyPlacement, number>([[aKey, 0.55]]);
+const typingDepths = new Map<KeyPlacement, number>();
+const leftKeys = ['KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyC'].flatMap(code => {
+  const key = keyForCode(code);
+  return key ? [key] : [];
+});
+const rightKeys = ['KeyJ', 'KeyK', 'KeyL', 'KeyH'].flatMap(code => {
+  const key = keyForCode(code);
+  return key ? [key] : [];
+});
 
-function typingPaws(): { left: PawMotion | null; right: PawMotion | null } {
+function wave(now: number, periodMs: number, phase = 0): number {
+  return (Math.sin((now / periodMs) * Math.PI * 2 + phase) + 1) / 2;
+}
+
+function typingPaw(now: number, keys: KeyPlacement[], phase: number): PawMotion | null {
+  if (keys.length === 0) return null;
+  const beat = Math.floor(now / 180 + phase);
+  const key = keys[beat % keys.length];
+  const press = wave(now, 180, phase * Math.PI);
+  const point = keyPoint(key, press);
   return {
-    left: {
-      aim: { x: scene.width * 0.42, y: scene.height * 0.62 },
-      swing: 0.82,
-      pressDepth: 0.45,
-    },
-    right: {
-      aim: { x: scene.width * 0.58, y: scene.height * 0.62 },
-      swing: 0.78,
-      pressDepth: 0.4,
-    },
+    aim: { x: point.x, y: point.y },
+    swing: 0.45 + 0.5 * press,
+    pressDepth: press,
   };
+}
+
+function typingPose(now: number): { left: PawMotion | null; right: PawMotion | null } {
+  typingDepths.clear();
+  const left = typingPaw(now, leftKeys, 0);
+  const right = typingPaw(now, rightKeys, 1);
+  const beat = Math.floor(now / 180);
+  const keys = beat % 2 === 0 ? leftKeys : rightKeys;
+  const key = keys.length > 0 ? keys[beat % keys.length] : undefined;
+  if (key) typingDepths.set(key, 0.35 + 0.65 * wave(now, 180, beat % 2 === 0 ? 0 : Math.PI));
+  return { left, right };
 }
 
 /** Draw the remote partner at a neighboring desk to the right of the local one. */
@@ -33,20 +54,29 @@ export function drawCompanion(
   ctx: CanvasRenderingContext2D,
   character: Character,
   state: CompanionState,
+  now = 0,
 ): void {
+  const paws = state === 'typing' ? typingPose(now) : { left: null, right: null };
   const workstation: Workstation = {
     pressDepths: state === 'typing' ? typingDepths : emptyDepths,
     mouse: mouseHome,
     devicesFacePet: false,
   };
-  const rub: HeadRubMotion =
-    state === 'playing' ? { x: 10, y: -14, amount: 0.7 } : { x: 0, y: 0, amount: 0 };
-  const paws = state === 'typing' ? typingPaws() : { left: null, right: null };
+  const play = wave(now, 700);
+  const rub: HeadRubMotion = state === 'playing'
+    ? {
+      x: Math.cos(now / 280) * 18,
+      y: Math.sin(now / 280) * 12 - 6,
+      amount: 0.45 + 0.5 * play,
+    }
+    : { x: 0, y: 0, amount: 0 };
 
   ctx.save();
-  // Neighbor desk: same ground line, shifted right, slightly smaller so the local desk stays primary.
+  // Neighbor desk faces the local one: flip the whole workstation, then sit it closer.
   ctx.translate(neighborDeskX, 18);
   ctx.scale(0.88, 0.88);
+  ctx.translate(soloSceneWidth, 0);
+  ctx.scale(-1, 1);
   drawBearScene(
     ctx,
     paws.left,
@@ -66,7 +96,7 @@ export function drawCompanion(
   ctx.fillStyle = colors[character].fur;
   ctx.strokeStyle = '#48241c';
   ctx.lineWidth = 1.2;
-  const tagX = neighborDeskX + 168;
+  const tagX = neighborDeskX + soloSceneWidth * 0.44 * 0.88;
   const tagY = 78;
   ctx.beginPath();
   ctx.roundRect(tagX - 30, tagY - 10, 60, 18, 8);

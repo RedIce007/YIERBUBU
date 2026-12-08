@@ -296,6 +296,7 @@ async function startBearScene(
   let pairRole: 'host' | 'guest' | null = null;
   let peerCompanionState: CompanionState = 'idle';
   let companionCharacter: Character = character === '布布' ? '一二' : '布布';
+  let npcCompanion: Character | null = null;
   let publishedCoarse: CoarseState = 'idle';
   let pendingCoarse: CoarseState = 'idle';
   let coarseTimer: number | undefined;
@@ -340,7 +341,11 @@ async function startBearScene(
     pairConnected = connected;
     pairRole = statusValue.role ?? null;
     if (statusValue.peerState) peerCompanionState = statusValue.peerState;
-    if (statusValue.hostCharacter) {
+    const npc = statusValue.code === 'yier' ? '一二' : statusValue.code === 'bubu' ? '布布' : null;
+    npcCompanion = npc;
+    if (npc) {
+      companionCharacter = npc;
+    } else if (statusValue.hostCharacter) {
       companionCharacter = pairRole === 'guest'
         ? statusValue.hostCharacter
         : statusValue.hostCharacter === '布布' ? '一二' : '布布';
@@ -575,7 +580,7 @@ async function startBearScene(
     }
     if (!fishing || amount === 0) {
       // Neighbor desk sits to the right; draw it first so the local desk stays in front if they overlap.
-      if (pairConnected) drawCompanion(ctx, companionCharacter, peerCompanionState);
+      if (pairConnected) drawCompanion(ctx, companionCharacter, peerCompanionState, now);
       headHitArea = drawBearScene(ctx, left.pose, right.pose, workstation, character, facing, headRub, sweatMotion,
         undefined, 1, deskIdle);
       return;
@@ -713,7 +718,7 @@ async function startBearScene(
     finishKeyTap(false);
     canvas.classList.remove('head-rub-hover');
     selectedCharacter = next;
-    companionCharacter = next === '布布' ? '一二' : '布布';
+    companionCharacter = npcCompanion ?? (next === '布布' ? '一二' : '布布');
     const radio = characters.querySelector<HTMLInputElement>(`input[value="${next}"]`);
     if (radio) radio.checked = true;
     projectionLayer.replaceChildren();
@@ -1230,7 +1235,7 @@ async function startBearScene(
       render();
     });
     void petWindow.listen<Character>('pair-host-character', ({ payload }) => {
-      if (pairRole !== 'guest') return;
+      if (pairRole !== 'guest' || npcCompanion) return;
       companionCharacter = payload === '布布' ? '一二' : '布布';
       selectCharacter(payload, true);
       void tauri?.core.invoke('set_pet_preference', {

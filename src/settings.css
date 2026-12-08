@@ -234,13 +234,25 @@ h2 {
   color: #9c322e;
 }
 
-.pair-help,
-#pair-status,
-#pair-check-result {
+.pair-local-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
   margin: 8px 0;
+}
+.pair-label,
+#pair-remote-label,
+#pair-peer {
   color: #725347;
   font-size: 13px;
 }
+#pair-local {
+  max-width: 100%;
+  color: #432c25;
+  font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+#pair-peer { margin: 4px 0 8px; }
 
 .pair-actions {
   display: flex;
@@ -249,8 +261,7 @@ h2 {
   padding: 4px 0 8px;
 }
 
-.pair-actions button,
-#pair-visit {
+.pair-actions button {
   padding: 4px 10px;
   border: 1px solid #e3d4cd;
   border-radius: 7px;

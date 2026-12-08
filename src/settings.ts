@@ -2,7 +2,6 @@ import './settings.css';
 import {
   tauri,
   type MacosInputStatus,
-  type Ipv6Check,
   type PairStatus,
   type PetPreferences,
   type PetSettings,
@@ -27,14 +26,14 @@ const macosInput = document.querySelector<HTMLDivElement>('#macos-input')!;
 const macosInputAction = document.querySelector<HTMLButtonElement>('#macos-input-action')!;
 const macosInputStatus = document.querySelector<HTMLParagraphElement>('#macos-input-status')!;
 const macosOverFullscreen = document.querySelector<HTMLDivElement>('#macos-over-fullscreen')!;
-const pairWait = document.querySelector<HTMLButtonElement>('#pair-wait')!;
-const pairVisit = document.querySelector<HTMLButtonElement>('#pair-visit')!;
-const pairLeave = document.querySelector<HTMLButtonElement>('#pair-leave')!;
+const pairLocal = document.querySelector<HTMLElement>('#pair-local')!;
 const pairCopy = document.querySelector<HTMLButtonElement>('#pair-copy')!;
+const pairReset = document.querySelector<HTMLButtonElement>('#pair-reset')!;
+const pairRemoteLabel = document.querySelector<HTMLLabelElement>('#pair-remote-label')!;
 const pairCode = document.querySelector<HTMLInputElement>('#pair-code')!;
-const pairStatus = document.querySelector<HTMLParagraphElement>('#pair-status')!;
-const pairCheck = document.querySelector<HTMLButtonElement>('#pair-check')!;
-const pairCheckResult = document.querySelector<HTMLParagraphElement>('#pair-check-result')!;
+const pairToggle = document.querySelector<HTMLButtonElement>('#pair-toggle')!;
+const pairRefresh = document.querySelector<HTMLButtonElement>('#pair-refresh')!;
+const pairPeer = document.querySelector<HTMLParagraphElement>('#pair-peer')!;
 const macosInputLabels: Record<MacosInputStatus, { action?: string; detail: string }> = {
   running: { action: '暂停', detail: '桌宠可在后台响应键鼠。' },
   paused: { action: '恢复', detail: '全局键鼠同步已暂停。' },
@@ -80,61 +79,61 @@ function showError(message: string, error?: unknown): void {
   status.hidden = false;
 }
 
-function pairBusy(statusValue: PairStatus): boolean {
-  return (
-    statusValue.phase === 'waiting' ||
-    statusValue.phase === 'connected' ||
-    statusValue.phase === 'addressChanged' ||
-    statusValue.phase === 'failed' ||
-    Boolean(statusValue.code && statusValue.role)
-  );
+let ageBase: number | null = null;
+let ageMarkedAt = 0;
+
+function otherCharacter(): '一二' | '布布' {
+  return selectedCharacter() === '布布' ? '一二' : '布布';
 }
 
-function statusText(statusValue: PairStatus): string {
-  const remaining =
-    statusValue.remainingSecs != null
-      ? `工位号大约还能用 ${Math.max(1, Math.round(statusValue.remainingSecs / 3600))} 小时。`
-      : '';
-  if (statusValue.phase === 'connected') {
-    const peer =
-      statusValue.peerState === 'typing'
-        ? '对方打字中'
-        : statusValue.peerState === 'playing'
-          ? '对方在玩'
-          : '对方停手';
-    return [`对方在旁边 · ${peer}`, remaining].filter(Boolean).join(' ');
-  }
-  if (statusValue.phase === 'waiting' && statusValue.role === 'host') {
-    return [statusValue.detail || '工位号挂着，等对方过来。', remaining].filter(Boolean).join(' ');
-  }
-  if (statusValue.phase === 'waiting' && statusValue.role === 'guest') {
-    return statusValue.detail || '正在去对方工位…';
-  }
-  return [statusValue.detail, remaining].filter(Boolean).join(' ') || '尚未结伴。';
+function paired(statusValue: PairStatus): boolean {
+  return statusValue.phase === 'connected' || statusValue.role === 'guest';
 }
 
-function displayPair(statusValue: PairStatus, note?: string): void {
+function rememberAge(statusValue: PairStatus): void {
+  if (statusValue.phase !== 'connected' || statusValue.peerAgeSecs == null) {
+    ageBase = null;
+    return;
+  }
+  if (ageBase !== statusValue.peerAgeSecs) {
+    ageBase = statusValue.peerAgeSecs;
+    ageMarkedAt = performance.now();
+  }
+}
+
+function peerLine(): string {
+  if (!currentPair || currentPair.phase !== 'connected' || ageBase == null) return '对方状态未知';
+  const name =
+    currentPair.peerState === 'typing' ? '打字' : currentPair.peerState === 'playing' ? '在玩' : '停手';
+  const secs = ageBase + Math.floor((performance.now() - ageMarkedAt) / 1000);
+  return `对方${name} · ${secs}秒前`;
+}
+
+let localDeskCode = '';
+
+function shortenDeskCode(code: string): string {
+  const match = /^yb1-\[([^\]]+)\]:(\d+)\/([0-9a-fA-F]+)$/.exec(code.trim());
+  if (!match) return code;
+  const compact = match[1].replaceAll(':', '');
+  const head = compact.slice(0, 2);
+  const tail = compact.slice(-2);
+  const address = compact.length <= 4 ? compact : `${head}xxxxxxxxxx${tail}`;
+  const token = `${match[3].slice(0, 4)}xx`;
+  return `yb1-[${address}]:${match[2]}/${token}`;
+}
+
+function displayPair(statusValue: PairStatus): void {
   currentPair = statusValue;
-  pairStatus.textContent = note ?? statusText(statusValue);
-  const hosting = statusValue.role === 'host' && Boolean(statusValue.code);
-  const visiting = statusValue.role === 'guest' && pairBusy(statusValue);
-  const canHost = statusValue.canHost !== false;
-
-  pairWait.hidden = hosting;
-  pairWait.disabled = !canHost || visiting;
-  pairWait.textContent = canHost ? '我来等' : '这台不能挂牌';
-  pairCopy.hidden = !hosting;
-  pairLeave.hidden = !pairBusy(statusValue);
-  pairLeave.textContent = hosting ? '摘掉工位号' : '离开';
-  pairVisit.disabled = hosting;
-  pairVisit.textContent = visiting ? '继续去找' : '我去找';
-
-  if (hosting) {
-    pairCode.value = '';
-    pairCode.placeholder = '工位号已挂出，请用「复制工位号」发给对方';
-  } else {
-    pairCode.placeholder = '粘贴整段工位号';
+  rememberAge(statusValue);
+  localDeskCode = statusValue.role === 'host' && statusValue.code ? statusValue.code : '';
+  pairLocal.textContent = localDeskCode ? shortenDeskCode(localDeskCode) : '未挂出';
+  pairCopy.disabled = !localDeskCode;
+  pairRemoteLabel.textContent = `${otherCharacter()}工位号`;
+  if (statusValue.role === 'guest' && statusValue.code && document.activeElement !== pairCode) {
+    pairCode.value = statusValue.code;
   }
+  pairToggle.textContent = paired(statusValue) ? '断开' : '结伴';
+  pairPeer.textContent = peerLine();
 }
 
 async function refreshPair(): Promise<void> {
@@ -163,20 +162,6 @@ function selectedCharacter(): '一二' | '布布' {
   return form.querySelector<HTMLInputElement>('input[name="character"]:checked')?.value === '布布'
     ? '布布'
     : '一二';
-}
-
-async function confirmRoleSwitch(next: 'host' | 'guest'): Promise<boolean> {
-  if (!currentPair || !pairBusy(currentPair)) return true;
-  if (currentPair.role === next) return true;
-  return window.confirm('要改角色吗？你现在这块工位号会摘掉，对方手里的旧号也会失效。');
-}
-
-async function confirmLeave(): Promise<boolean> {
-  if (!currentPair) return true;
-  if (currentPair.role === 'host') {
-    return window.confirm('摘掉工位号后，对方手里的旧号会失效。确定摘掉？');
-  }
-  return window.confirm('离开后需要再粘贴工位号才能继续找对方。确定离开？');
 }
 
 async function loadSettings(): Promise<void> {
@@ -288,6 +273,7 @@ async function savePreference(change: PreferenceChange): Promise<void> {
     await tauri?.core.invoke('set_pet_preference', { change });
     if (change.kind === 'character') {
       await tauri?.core.invoke('pair_set_host_character', { character: change.value });
+      pairRemoteLabel.textContent = `${otherCharacter()}工位号`;
     }
     status.hidden = true;
   } catch (error) {
@@ -295,109 +281,59 @@ async function savePreference(change: PreferenceChange): Promise<void> {
   }
 }
 
-pairCheck.addEventListener('click', () => {
-  void (async () => {
-    if (!tauri) return;
-    pairCheck.disabled = true;
-    pairCheckResult.textContent = '正在检查本机地址和外网 IPv6 出站…';
-    try {
-      const result = await tauri.core.invoke<Ipv6Check>('check_ipv6_connectivity');
-      pairCheckResult.textContent = result.detail;
-      status.hidden = true;
-    } catch (error) {
-      pairCheckResult.textContent = typeof error === 'string' ? error : '检查失败。';
-    } finally {
-      pairCheck.disabled = false;
-    }
-  })();
-});
-
-pairWait.addEventListener('click', () => {
-  void (async () => {
-    if (!tauri) return;
-    if (!(await confirmRoleSwitch('host'))) return;
-    try {
-      if (currentPair?.role === 'guest' && pairBusy(currentPair)) {
-        await tauri.core.invoke('pair_disconnect');
-      }
-      const next = await tauri.core.invoke<PairStatus>('pair_create', {
-        character: selectedCharacter(),
-      });
-      displayPair(next);
-      if (next.code) {
-        await copyText(next.code);
-        displayPair(next, `${next.detail} 工位号已复制。`);
-      }
-      status.hidden = true;
-    } catch (error) {
-      showError(typeof error === 'string' ? error : '挂工位号失败。', error);
-    }
-  })();
-});
-
-pairVisit.addEventListener('click', () => {
-  void (async () => {
-    if (!tauri) return;
-    let code = pairCode.value.trim();
-    if (!code) {
-      try {
-        const clip = (await navigator.clipboard.readText()).trim();
-        if (clip.startsWith('yb1-')) {
-          if (!window.confirm('用刚复制的工位号？')) return;
-          code = clip;
-          pairCode.value = code;
-        }
-      } catch {
-        /* clipboard may be denied */
-      }
-    }
-    if (!code) {
-      showError('请先粘贴对方的工位号。');
-      pairCode.focus();
-      return;
-    }
-    if (!(await confirmRoleSwitch('guest'))) return;
-    try {
-      if (currentPair?.role === 'host' && pairBusy(currentPair)) {
-        await tauri.core.invoke('pair_disconnect');
-      }
-      displayPair(await tauri.core.invoke<PairStatus>('pair_join', { code }));
-      status.hidden = true;
-    } catch (error) {
-      showError(typeof error === 'string' ? error : '去找对方失败。', error);
-    }
-  })();
-});
-
-pairLeave.addEventListener('click', () => {
-  void (async () => {
-    if (!tauri) return;
-    if (!(await confirmLeave())) return;
-    try {
-      displayPair(await tauri.core.invoke<PairStatus>('pair_disconnect'));
-      status.hidden = true;
-    } catch (error) {
-      showError(typeof error === 'string' ? error : '离开失败。', error);
-    }
-  })();
-});
-
 pairCopy.addEventListener('click', () => {
+  if (!localDeskCode.startsWith('yb1-')) return;
+  void copyText(localDeskCode);
+});
+
+pairReset.addEventListener('click', () => {
   void (async () => {
     if (!tauri) return;
     try {
-      const next = currentPair?.role === 'host'
-        ? await tauri.core.invoke<PairStatus>('pair_create', { character: selectedCharacter() })
-        : currentPair;
-      if (!next?.code) return;
-      displayPair(next);
-      await copyText(next.code);
-      displayPair(next, `${next.detail} 工位号已复制。`);
+      displayPair(await tauri.core.invoke<PairStatus>('pair_reset', { character: selectedCharacter() }));
+      status.hidden = true;
     } catch (error) {
-      showError(typeof error === 'string' ? error : '复制失败。', error);
+      showError(typeof error === 'string' ? error : '重置失败。', error);
     }
   })();
 });
+
+pairToggle.addEventListener('click', () => {
+  void (async () => {
+    if (!tauri) return;
+    try {
+      if (pairToggle.textContent === '断开') {
+        displayPair(await tauri.core.invoke<PairStatus>('pair_disconnect'));
+      } else {
+        const code = pairCode.value.trim();
+        if (!code) {
+          showError('请先粘贴对方工位号。');
+          pairCode.focus();
+          return;
+        }
+        displayPair(await tauri.core.invoke<PairStatus>('pair_join', { code }));
+      }
+      status.hidden = true;
+    } catch (error) {
+      showError(typeof error === 'string' ? error : '结伴失败。', error);
+    }
+  })();
+});
+
+pairRefresh.addEventListener('click', () => {
+  void (async () => {
+    if (!tauri) return;
+    try {
+      displayPair(await tauri.core.invoke<PairStatus>('pair_refresh'));
+    } catch (error) {
+      showError(typeof error === 'string' ? error : '刷新失败。', error);
+    }
+  })();
+});
+
+window.setInterval(() => {
+  pairPeer.textContent = peerLine();
+}, 1000);
 
 if (tauri) {
   const petWindow = tauri.window.getCurrentWindow();

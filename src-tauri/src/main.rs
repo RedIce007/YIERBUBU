@@ -40,6 +40,8 @@ fn main() {
             link::get_pair_status,
             link::check_ipv6_connectivity,
             link::pair_create,
+            link::pair_reset,
+            link::pair_refresh,
             link::pair_join,
             link::pair_disconnect,
             link::pair_retry,

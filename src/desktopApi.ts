@@ -51,6 +51,7 @@ export interface PairStatus {
   hostCharacter?: Character | null;
   remainingSecs?: number | null;
   canHost?: boolean;
+  peerAgeSecs?: number | null;
 }
 
 declare global {

@@ -86,6 +86,7 @@ pub struct PairStatus {
     pub host_character: Option<&'static str>,
     pub remaining_secs: Option<u64>,
     pub can_host: bool,
+    pub peer_age_secs: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,6 +141,7 @@ struct LiveSession {
     local_state: Arc<Mutex<CoarseState>>,
     peer_state: Arc<Mutex<CoarseState>>,
     host_character: Arc<Mutex<&'static str>>,
+    peer_seen: Arc<Mutex<Option<Instant>>>,
 }
 
 pub struct PairLink {
@@ -165,6 +167,7 @@ struct PairEvent {
     host_character: Option<&'static str>,
     remaining_secs: Option<u64>,
     can_host: bool,
+    peer_age_secs: Option<u64>,
 }
 
 fn now_unix() -> u64 {
@@ -301,6 +304,26 @@ fn waiting_notice(role: PairRole, elapsed: Duration) -> WaitNotice {
 
 fn saved_is_guest(role: &str) -> bool {
     role == "guest"
+}
+
+fn npc_character(code: &str) -> Option<&'static str> {
+    match code.trim().to_ascii_lowercase().as_str() {
+        "yier" => Some("一二"),
+        "bubu" => Some("布布"),
+        _ => None,
+    }
+}
+
+fn random_coarse() -> CoarseState {
+    match SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.subsec_nanos() % 3)
+        .unwrap_or(0)
+    {
+        0 => CoarseState::Idle,
+        1 => CoarseState::Typing,
+        _ => CoarseState::Playing,
+    }
 }
 
 fn random_token() -> [u8; TOKEN_LEN] {
@@ -656,6 +679,11 @@ fn status_from_session(session: &LiveSession) -> PairEvent {
         host_character: Some(*session.host_character.lock().unwrap()),
         remaining_secs: remaining,
         can_host: can_host_now(),
+        peer_age_secs: session
+            .peer_seen
+            .lock()
+            .unwrap()
+            .map(|seen| seen.elapsed().as_secs()),
     }
 }
 
@@ -689,11 +717,46 @@ struct WorkerBits {
     local_state: Arc<Mutex<CoarseState>>,
     peer_state: Arc<Mutex<CoarseState>>,
     host_character: Arc<Mutex<&'static str>>,
+    peer_seen: Arc<Mutex<Option<Instant>>>,
     random_peer: Option<SocketAddr>,
     fixed_peer: Option<SocketAddr>,
+    npc: bool,
+}
+
+fn npc_worker(app: AppHandle, bits: WorkerBits) {
+    let mut last = *bits.peer_state.lock().unwrap();
+    while !bits.stop.load(Ordering::Relaxed) {
+        let pause = 4 + (SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.subsec_nanos() % 6)
+            .unwrap_or(2));
+        for _ in 0..pause * 10 {
+            if bits.stop.load(Ordering::Relaxed) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        let mut next = random_coarse();
+        if next == last {
+            next = match last {
+                CoarseState::Idle => CoarseState::Typing,
+                CoarseState::Typing => CoarseState::Playing,
+                CoarseState::Playing => CoarseState::Idle,
+            };
+        }
+        last = next;
+        *bits.peer_state.lock().unwrap() = next;
+        *bits.peer_seen.lock().unwrap() = Some(Instant::now());
+        let _ = app.emit("pair-peer-state", next);
+        emit_pair_snapshot(&app, &bits);
+    }
 }
 
 fn worker_loop(app: AppHandle, bits: WorkerBits) {
+    if bits.npc {
+        npc_worker(app, bits);
+        return;
+    }
     let mut last_send = Instant::now() - KEEP_INTERVAL;
     let mut last_peer = Instant::now();
     let mut last_emitted_peer = CoarseState::Idle;
@@ -739,10 +802,11 @@ fn worker_loop(app: AppHandle, bits: WorkerBits) {
             match socket.recv_from(&mut buf) {
                 Ok((len, from)) => {
                     if let Some((msg, token, payload)) = parse_packet(&buf[..len]) {
-                        if token != bits.token {
-                            continue;
-                        }
-                        last_peer = Instant::now();
+                    if token != bits.token {
+                        continue;
+                    }
+                    last_peer = Instant::now();
+                    *bits.peer_seen.lock().unwrap() = Some(Instant::now());
                         match msg {
                             MSG_HELLO if bits.role == PairRole::Host => {
                                 *bits.peer.lock().unwrap() = Some(from);
@@ -835,6 +899,7 @@ fn worker_loop(app: AppHandle, bits: WorkerBits) {
                                             host_character: None,
                                             remaining_secs: None,
                                             can_host: can_host_now(),
+                                            peer_age_secs: None,
                                         },
                                     );
                                     bits.stop.store(true, Ordering::Relaxed);
@@ -936,6 +1001,11 @@ fn emit_pair_snapshot(app: &AppHandle, bits: &WorkerBits) {
             host_character: Some(*bits.host_character.lock().unwrap()),
             remaining_secs: remaining,
             can_host: can_host_now(),
+            peer_age_secs: bits
+                .peer_seen
+                .lock()
+                .unwrap()
+                .map(|seen| seen.elapsed().as_secs()),
         },
     );
 }
@@ -974,6 +1044,20 @@ fn persist_host_pair(
 }
 
 fn persist_guest_pair(app: &AppHandle, code: &str, started_unix: u64) {
+    if let Some(name) = npc_character(code) {
+        persist_pair(
+            app,
+            SavedPair {
+                role: "guest".into(),
+                token_hex: String::new(),
+                port: 0,
+                started_unix,
+                host_character: name.to_string(),
+                code: code.trim().to_ascii_lowercase(),
+            },
+        );
+        return;
+    }
     let Ok((_ip, port, token)) = parse_code(code) else {
         return;
     };
@@ -1000,6 +1084,7 @@ fn idle_status(detail: impl Into<String>) -> PairStatus {
         host_character: None,
         remaining_secs: None,
         can_host: can_host_now(),
+        peer_age_secs: None,
     }
 }
 
@@ -1026,6 +1111,7 @@ fn publish_status(app: &AppHandle, link: &PairLink) -> PairStatus {
             host_character: status.host_character,
             remaining_secs: status.remaining_secs,
             can_host: status.can_host,
+            peer_age_secs: status.peer_age_secs,
         },
     );
     status
@@ -1048,6 +1134,7 @@ fn get_pair_status_inner(link: &PairLink) -> PairStatus {
             host_character: event.host_character,
             remaining_secs: event.remaining_secs,
             can_host: event.can_host,
+            peer_age_secs: event.peer_age_secs,
         };
     }
     idle_status("尚未结伴。一个人挂工位号等，另一个人拿号找过来。")
@@ -1130,6 +1217,7 @@ fn install_host_session(
     let host_character_state = Arc::new(Mutex::new(host_character));
     let bound_ip = Arc::new(Mutex::new(ip));
     let code_state = Arc::new(Mutex::new(code.clone()));
+    let peer_seen = Arc::new(Mutex::new(None));
     let worker_sockets = clone_sockets(&sockets)?;
     let worker = spawn_worker(
         app.clone(),
@@ -1149,8 +1237,10 @@ fn install_host_session(
             local_state: local_state.clone(),
             peer_state: peer_state.clone(),
             host_character: host_character_state.clone(),
+            peer_seen: peer_seen.clone(),
             random_peer: None,
             fixed_peer: None,
+            npc: false,
         },
     );
 
@@ -1172,6 +1262,7 @@ fn install_host_session(
         local_state,
         peer_state,
         host_character: host_character_state,
+        peer_seen,
     });
     drop(guard);
     persist_host_pair(app, &token, port, started_unix, host_character, &code);
@@ -1243,7 +1334,111 @@ pub fn pair_create(app: AppHandle, link: State<'_, PairLink>, character: String)
 }
 
 #[tauri::command]
+pub fn pair_reset(app: AppHandle, link: State<'_, PairLink>, character: String) -> Result<PairStatus, String> {
+    let ip = stable_global_ipv6().map_err(|_| "这台电脑没有稳定的全球 IPv6，不能重置工位号。".to_string())?;
+    let host_character = if character == "布布" { "布布" } else { "一二" };
+    let (sockets, port) = bind_host_doors(None)?;
+    let token = random_token();
+    let code = encode_code(ip, port, &token);
+    install_host_session(
+        &app,
+        &link,
+        sockets,
+        ip,
+        port,
+        token,
+        code,
+        Instant::now(),
+        now_unix(),
+        host_character,
+        "工位号已重置。".into(),
+    )
+}
+
+fn start_npc(
+    app: AppHandle,
+    link: State<'_, PairLink>,
+    code: String,
+    name: &'static str,
+) -> Result<PairStatus, String> {
+    let mut guard = link.session.lock().unwrap();
+    if let Some(mut previous) = guard.take() {
+        if let Some(peer) = *previous.peer.lock().unwrap() {
+            send_via_session(&previous, MSG_BYE, &[], peer);
+        }
+        stop_session(&mut previous);
+    }
+
+    let state = random_coarse();
+    let stop = Arc::new(AtomicBool::new(false));
+    let peer = Arc::new(Mutex::new(None));
+    let reply = Arc::new(Mutex::new(None));
+    let phase = Arc::new(Mutex::new(PairPhase::Connected));
+    let detail = Arc::new(Mutex::new("已假定连接。".into()));
+    let local_state = Arc::new(Mutex::new(CoarseState::Idle));
+    let peer_state = Arc::new(Mutex::new(state));
+    let host_character_state = Arc::new(Mutex::new(name));
+    let bound_ip = Arc::new(Mutex::new(Ipv6Addr::UNSPECIFIED));
+    let code_state = Arc::new(Mutex::new(code.clone()));
+    let peer_seen = Arc::new(Mutex::new(Some(Instant::now())));
+    let started = Instant::now();
+    let started_unix = now_unix();
+    let token = [0u8; TOKEN_LEN];
+    let worker = spawn_worker(
+        app.clone(),
+        WorkerBits {
+            role: PairRole::Guest,
+            token,
+            sockets: Vec::new(),
+            bound_ip: bound_ip.clone(),
+            advertised_port: 0,
+            code: code_state.clone(),
+            started,
+            stop: stop.clone(),
+            peer: peer.clone(),
+            reply: reply.clone(),
+            phase: phase.clone(),
+            detail: detail.clone(),
+            local_state: local_state.clone(),
+            peer_state: peer_state.clone(),
+            host_character: host_character_state.clone(),
+            peer_seen: peer_seen.clone(),
+            random_peer: None,
+            fixed_peer: None,
+            npc: true,
+        },
+    );
+    *guard = Some(LiveSession {
+        role: PairRole::Guest,
+        token,
+        sockets: Vec::new(),
+        bound_ip,
+        port: 0,
+        code: code_state,
+        started,
+        started_unix,
+        stop,
+        worker: Some(worker),
+        peer,
+        reply,
+        phase,
+        detail,
+        local_state,
+        peer_state,
+        host_character: host_character_state,
+        peer_seen,
+    });
+    drop(guard);
+    persist_guest_pair(&app, &code, started_unix);
+    let _ = app.emit("pair-peer-state", state);
+    Ok(publish_status(&app, &link))
+}
+
+#[tauri::command]
 pub fn pair_join(app: AppHandle, link: State<'_, PairLink>, code: String) -> Result<PairStatus, String> {
+    if let Some(name) = npc_character(&code) {
+        return start_npc(app, link, code.trim().to_ascii_lowercase(), name);
+    }
     let (ip, port, token) = parse_code(&code)?;
     let trimmed = code.trim().to_string();
     {
@@ -1301,6 +1496,7 @@ pub fn pair_join(app: AppHandle, link: State<'_, PairLink>, code: String) -> Res
     let started = Instant::now();
     let bound_ip = Arc::new(Mutex::new(Ipv6Addr::UNSPECIFIED));
     let code_state = Arc::new(Mutex::new(trimmed.clone()));
+    let peer_seen = Arc::new(Mutex::new(None));
     let sockets = vec![socket];
     let worker_sockets = clone_sockets(&sockets)?;
     let worker = spawn_worker(
@@ -1321,8 +1517,10 @@ pub fn pair_join(app: AppHandle, link: State<'_, PairLink>, code: String) -> Res
             local_state: local_state.clone(),
             peer_state: peer_state.clone(),
             host_character: host_character_state.clone(),
+            peer_seen: peer_seen.clone(),
             random_peer: Some(random_peer),
             fixed_peer: Some(fixed_peer),
+            npc: false,
         },
     );
 
@@ -1344,6 +1542,7 @@ pub fn pair_join(app: AppHandle, link: State<'_, PairLink>, code: String) -> Res
         local_state,
         peer_state,
         host_character: host_character_state,
+        peer_seen,
     });
     drop(guard);
     persist_guest_pair(&app, &trimmed, started_unix);
@@ -1461,7 +1660,60 @@ fn restart_host(
 }
 
 #[tauri::command]
+pub fn pair_refresh(app: AppHandle, link: State<'_, PairLink>) -> Result<PairStatus, String> {
+    {
+        let guard = link.session.lock().unwrap();
+        if let Some(session) = guard.as_ref() {
+            if !session.stop.load(Ordering::Relaxed) {
+                if npc_character(&session.code.lock().unwrap()).is_some() {
+                    let state = random_coarse();
+                    *session.peer_state.lock().unwrap() = state;
+                    *session.peer_seen.lock().unwrap() = Some(Instant::now());
+                    drop(guard);
+                    let _ = app.emit("pair-peer-state", state);
+                    return Ok(publish_status(&app, &link));
+                }
+                if session.role == PairRole::Guest {
+                    if let Ok((ip, port, _)) = parse_code(&session.code.lock().unwrap()) {
+                        let random_peer = SocketAddr::V6(SocketAddrV6::new(ip, port, 0, 0));
+                        let fixed_peer = SocketAddr::V6(SocketAddrV6::new(ip, FIXED_PORT, 0, 0));
+                        for socket in &session.sockets {
+                            send_on(socket, &session.token, MSG_HELLO, &[], random_peer);
+                            send_on(socket, &session.token, MSG_HELLO, &[], fixed_peer);
+                        }
+                    }
+                } else if let Some(peer) = *session.peer.lock().unwrap() {
+                    let state = session.local_state.lock().unwrap().as_byte();
+                    send_via_session(session, MSG_KEEP, &[state], peer);
+                }
+            }
+        }
+    }
+    Ok(publish_status(&app, &link))
+}
+
+#[tauri::command]
 pub fn pair_disconnect(app: AppHandle, link: State<'_, PairLink>) -> Result<PairStatus, String> {
+    let host = {
+        let guard = link.session.lock().unwrap();
+        guard.as_ref().is_some_and(|session| session.role == PairRole::Host)
+    };
+    if host {
+        let guard = link.session.lock().unwrap();
+        if let Some(session) = guard.as_ref() {
+            if let Some(peer) = *session.peer.lock().unwrap() {
+                send_via_session(session, MSG_BYE, &[], peer);
+            }
+            *session.peer.lock().unwrap() = None;
+            *session.reply.lock().unwrap() = None;
+            *session.phase.lock().unwrap() = PairPhase::Waiting;
+            *session.detail.lock().unwrap() = "已断开。".into();
+            *session.peer_state.lock().unwrap() = CoarseState::Idle;
+            *session.peer_seen.lock().unwrap() = None;
+        }
+        drop(guard);
+        return Ok(publish_status(&app, &link));
+    }
     let mut guard = link.session.lock().unwrap();
     if let Some(mut session) = guard.take() {
         if let Some(peer) = *session.peer.lock().unwrap() {
@@ -1483,6 +1735,7 @@ pub fn pair_disconnect(app: AppHandle, link: State<'_, PairLink>) -> Result<Pair
             host_character: None,
             remaining_secs: None,
             can_host: status.can_host,
+            peer_age_secs: None,
         },
     );
     Ok(status)
@@ -1686,6 +1939,14 @@ mod tests {
         assert!(ready.contains("可以挂工位号"));
         assert!(ready.contains("出站"));
         assert!(!ready.contains("入站已通"));
+    }
+
+    #[test]
+    fn yier_and_bubu_choose_who_sits_beside_you() {
+        assert_eq!(npc_character("yier"), Some("一二"));
+        assert_eq!(npc_character(" Bubu "), Some("布布"));
+        assert_eq!(npc_character("YIER"), Some("一二"));
+        assert_eq!(npc_character("yb1-[2001:db8::1]:1/0102030405060708"), None);
     }
 
     #[test]
