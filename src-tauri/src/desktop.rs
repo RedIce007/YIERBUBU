@@ -573,7 +573,7 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     macos::sync(app.handle(), macos_input_paused);
     if let Some(pair) = saved_pair {
-        crate::link::resume_saved_host(app.handle(), pair);
+        crate::link::resume_saved_pair(app.handle(), pair);
     }
     if let Ok(position) = window.outer_position() {
         remember_position(app.handle(), position);

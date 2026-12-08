@@ -21,4 +21,13 @@ button {
   background: transparent;
 }
 button:hover, button:focus-visible { background: #e9d9ef; outline: none; }
+button:disabled { color: #a89896; }
+button:disabled:hover, button:disabled:focus-visible { background: transparent; }
+#pair-status {
+  margin: 3px 8px 5px;
+  min-height: 32px;
+  color: #6d514c;
+  font-size: 12px;
+  line-height: 1.35;
+}
 hr { margin: 4px 6px; height: 1px; border: 0; background: #d7c7d5; }

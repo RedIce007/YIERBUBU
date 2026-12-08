@@ -26,9 +26,9 @@ const macosInput = document.querySelector<HTMLDivElement>('#macos-input')!;
 const macosInputAction = document.querySelector<HTMLButtonElement>('#macos-input-action')!;
 const macosInputStatus = document.querySelector<HTMLParagraphElement>('#macos-input-status')!;
 const macosOverFullscreen = document.querySelector<HTMLDivElement>('#macos-over-fullscreen')!;
-const pairCreate = document.querySelector<HTMLButtonElement>('#pair-create')!;
-const pairJoin = document.querySelector<HTMLButtonElement>('#pair-join')!;
-const pairDisconnect = document.querySelector<HTMLButtonElement>('#pair-disconnect')!;
+const pairWait = document.querySelector<HTMLButtonElement>('#pair-wait')!;
+const pairVisit = document.querySelector<HTMLButtonElement>('#pair-visit')!;
+const pairLeave = document.querySelector<HTMLButtonElement>('#pair-leave')!;
 const pairCopy = document.querySelector<HTMLButtonElement>('#pair-copy')!;
 const pairCode = document.querySelector<HTMLInputElement>('#pair-code')!;
 const pairStatus = document.querySelector<HTMLParagraphElement>('#pair-status')!;
@@ -77,23 +77,60 @@ function showError(message: string, error?: unknown): void {
   status.hidden = false;
 }
 
-function displayPair(statusValue: PairStatus): void {
-  currentPair = statusValue;
-  const remaining =
-    statusValue.remainingSecs != null
-      ? `剩余约 ${Math.max(1, Math.round(statusValue.remainingSecs / 3600))} 小时。`
-      : '';
-  const codeHint = statusValue.code ? `连接码已就绪。${remaining}` : remaining;
-  pairStatus.textContent = [statusValue.detail, codeHint].filter(Boolean).join(' ');
-  const active =
+function pairBusy(statusValue: PairStatus): boolean {
+  return (
     statusValue.phase === 'waiting' ||
     statusValue.phase === 'connected' ||
     statusValue.phase === 'addressChanged' ||
-    statusValue.phase === 'failed';
-  pairDisconnect.hidden = !active || statusValue.phase === 'idle';
-  pairCopy.hidden = !statusValue.code;
-  if (statusValue.code && document.activeElement !== pairCode) {
-    pairCode.value = statusValue.code;
+    statusValue.phase === 'failed' ||
+    Boolean(statusValue.code && statusValue.role)
+  );
+}
+
+function statusText(statusValue: PairStatus): string {
+  const remaining =
+    statusValue.remainingSecs != null
+      ? `工位号大约还能用 ${Math.max(1, Math.round(statusValue.remainingSecs / 3600))} 小时。`
+      : '';
+  if (statusValue.phase === 'connected') {
+    const peer =
+      statusValue.peerState === 'typing'
+        ? '对方打字中'
+        : statusValue.peerState === 'playing'
+          ? '对方在玩'
+          : '对方停手';
+    return [`对方在旁边 · ${peer}`, remaining].filter(Boolean).join(' ');
+  }
+  if (statusValue.phase === 'waiting' && statusValue.role === 'host') {
+    return [statusValue.detail || '工位号挂着，等对方过来。', remaining].filter(Boolean).join(' ');
+  }
+  if (statusValue.phase === 'waiting' && statusValue.role === 'guest') {
+    return statusValue.detail || '正在去对方工位…';
+  }
+  return [statusValue.detail, remaining].filter(Boolean).join(' ') || '尚未结伴。';
+}
+
+function displayPair(statusValue: PairStatus, note?: string): void {
+  currentPair = statusValue;
+  pairStatus.textContent = note ?? statusText(statusValue);
+  const hosting = statusValue.role === 'host' && Boolean(statusValue.code);
+  const visiting = statusValue.role === 'guest' && pairBusy(statusValue);
+  const canHost = statusValue.canHost !== false;
+
+  pairWait.hidden = hosting;
+  pairWait.disabled = !canHost || visiting;
+  pairWait.textContent = canHost ? '我来等' : '这台不能挂牌';
+  pairCopy.hidden = !hosting;
+  pairLeave.hidden = !pairBusy(statusValue);
+  pairLeave.textContent = hosting ? '摘掉工位号' : '离开';
+  pairVisit.disabled = hosting;
+  pairVisit.textContent = visiting ? '继续去找' : '我去找';
+
+  if (hosting) {
+    pairCode.value = '';
+    pairCode.placeholder = '工位号已挂出，请用「复制工位号」发给对方';
+  } else {
+    pairCode.placeholder = '粘贴整段工位号';
   }
 }
 
@@ -110,10 +147,33 @@ async function copyText(text: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(text);
   } catch {
-    pairCode.focus();
-    pairCode.select();
+    const input = document.createElement('textarea');
+    input.value = text;
+    document.body.append(input);
+    input.select();
     document.execCommand('copy');
+    input.remove();
   }
+}
+
+function selectedCharacter(): '一二' | '布布' {
+  return form.querySelector<HTMLInputElement>('input[name="character"]:checked')?.value === '布布'
+    ? '布布'
+    : '一二';
+}
+
+async function confirmRoleSwitch(next: 'host' | 'guest'): Promise<boolean> {
+  if (!currentPair || !pairBusy(currentPair)) return true;
+  if (currentPair.role === next) return true;
+  return window.confirm('要改角色吗？你现在这块工位号会摘掉，对方手里的旧号也会失效。');
+}
+
+async function confirmLeave(): Promise<boolean> {
+  if (!currentPair) return true;
+  if (currentPair.role === 'host') {
+    return window.confirm('摘掉工位号后，对方手里的旧号会失效。确定摘掉？');
+  }
+  return window.confirm('离开后需要再粘贴工位号才能继续找对方。确定离开？');
 }
 
 async function loadSettings(): Promise<void> {
@@ -232,57 +292,90 @@ async function savePreference(change: PreferenceChange): Promise<void> {
   }
 }
 
-pairCreate.addEventListener('click', () => {
+pairWait.addEventListener('click', () => {
   void (async () => {
     if (!tauri) return;
+    if (!(await confirmRoleSwitch('host'))) return;
     try {
-      const character =
-        form.querySelector<HTMLInputElement>('input[name="character"]:checked')?.value === '布布'
-          ? '布布'
-          : '一二';
-      const next = await tauri.core.invoke<PairStatus>('pair_create', { character });
+      if (currentPair?.role === 'guest' && pairBusy(currentPair)) {
+        await tauri.core.invoke('pair_disconnect');
+      }
+      const next = await tauri.core.invoke<PairStatus>('pair_create', {
+        character: selectedCharacter(),
+      });
       displayPair(next);
       if (next.code) {
         await copyText(next.code);
-        pairStatus.textContent = `${next.detail} 连接码已复制。`;
+        displayPair(next, `${next.detail} 工位号已复制。`);
       }
       status.hidden = true;
     } catch (error) {
-      showError(typeof error === 'string' ? error : '生成连接码失败。', error);
+      showError(typeof error === 'string' ? error : '挂工位号失败。', error);
     }
   })();
 });
 
-pairJoin.addEventListener('click', () => {
+pairVisit.addEventListener('click', () => {
   void (async () => {
     if (!tauri) return;
+    let code = pairCode.value.trim();
+    if (!code) {
+      try {
+        const clip = (await navigator.clipboard.readText()).trim();
+        if (clip.startsWith('yb1-')) {
+          if (!window.confirm('用刚复制的工位号？')) return;
+          code = clip;
+          pairCode.value = code;
+        }
+      } catch {
+        /* clipboard may be denied */
+      }
+    }
+    if (!code) {
+      showError('请先粘贴对方的工位号。');
+      pairCode.focus();
+      return;
+    }
+    if (!(await confirmRoleSwitch('guest'))) return;
     try {
-      displayPair(await tauri.core.invoke<PairStatus>('pair_join', { code: pairCode.value }));
+      if (currentPair?.role === 'host' && pairBusy(currentPair)) {
+        await tauri.core.invoke('pair_disconnect');
+      }
+      displayPair(await tauri.core.invoke<PairStatus>('pair_join', { code }));
       status.hidden = true;
     } catch (error) {
-      showError(typeof error === 'string' ? error : '连接失败。', error);
+      showError(typeof error === 'string' ? error : '去找对方失败。', error);
     }
   })();
 });
 
-pairDisconnect.addEventListener('click', () => {
+pairLeave.addEventListener('click', () => {
   void (async () => {
     if (!tauri) return;
+    if (!(await confirmLeave())) return;
     try {
       displayPair(await tauri.core.invoke<PairStatus>('pair_disconnect'));
       status.hidden = true;
     } catch (error) {
-      showError(typeof error === 'string' ? error : '断开失败。', error);
+      showError(typeof error === 'string' ? error : '离开失败。', error);
     }
   })();
 });
 
 pairCopy.addEventListener('click', () => {
   void (async () => {
-    const code = currentPair?.code ?? pairCode.value.trim();
-    if (!code) return;
-    await copyText(code);
-    pairStatus.textContent = `${currentPair?.detail ?? '连接码已就绪。'} 连接码已复制。`;
+    if (!tauri) return;
+    try {
+      const next = currentPair?.role === 'host'
+        ? await tauri.core.invoke<PairStatus>('pair_create', { character: selectedCharacter() })
+        : currentPair;
+      if (!next?.code) return;
+      displayPair(next);
+      await copyText(next.code);
+      displayPair(next, `${next.detail} 工位号已复制。`);
+    } catch (error) {
+      showError(typeof error === 'string' ? error : '复制失败。', error);
+    }
   })();
 });
 
@@ -302,7 +395,6 @@ for (const { kind, input, output } of ranges) {
     if (queued) return;
     queued = true;
     saving = saving.then(async () => {
-      // 拖动快于设置更新时，跳过中间值，保留最后一次选择。
       while (pending !== undefined) {
         const value = pending;
         pending = undefined;

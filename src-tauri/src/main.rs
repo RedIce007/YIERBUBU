@@ -41,6 +41,7 @@ fn main() {
             link::pair_create,
             link::pair_join,
             link::pair_disconnect,
+            link::pair_retry,
             link::pair_set_local_state,
             link::pair_set_host_character,
             desktop::set_pair_side_desk,

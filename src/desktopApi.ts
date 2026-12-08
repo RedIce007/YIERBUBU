@@ -43,6 +43,7 @@ export interface PairStatus {
   peerState?: CoarseState | null;
   hostCharacter?: Character | null;
   remainingSecs?: number | null;
+  canHost?: boolean;
 }
 
 declare global {
