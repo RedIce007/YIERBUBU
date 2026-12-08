@@ -105,7 +105,11 @@ function peerLine(): string {
   if (!currentPair) return '对方状态未知';
   if (currentPair.phase === 'connected' && ageBase != null) {
     const name =
-      currentPair.peerState === 'typing' ? '打字' : currentPair.peerState === 'playing' ? '在玩' : '停手';
+      currentPair.peerState === 'typing' ? '打字'
+        : currentPair.peerState === 'playing' ? '在玩'
+          : currentPair.peerState === 'slacking' ? '摸鱼'
+            : currentPair.peerState === 'sleeping' ? '睡觉'
+              : '停手';
     const secs = ageBase + Math.floor((performance.now() - ageMarkedAt) / 1000);
     return `对方${name} · ${secs}秒前`;
   }

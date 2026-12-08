@@ -31,7 +31,7 @@ export interface PetSettings {
 
 export type MacosInputStatus = 'running' | 'paused' | 'needsPermission' | 'unavailable' | 'unsupported';
 
-export type CoarseState = 'idle' | 'typing' | 'playing';
+export type CoarseState = 'idle' | 'typing' | 'playing' | 'slacking' | 'sleeping';
 export type PairRole = 'host' | 'guest';
 export type PairPhase = 'idle' | 'waiting' | 'connected' | 'addressChanged' | 'failed';
 

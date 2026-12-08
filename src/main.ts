@@ -315,9 +315,10 @@ async function startBearScene(
     const typing = [...motions.values()].some((motion) => motion.holds > 0 || motion.completingTap);
     if (typing) return 'typing';
     if (headRubGesture || cheekPinchGesture || cheekPinch.amount > 0.2) return 'playing';
-    if (activeIdle && (activeIdle.kind === 'fishing' || activeIdle.kind === 'phone' || activeIdle.kind === 'makeup')) {
-      return 'playing';
-    }
+    const asleep = activeIdle?.kind === 'sleep'
+      || (idleExit?.kind === 'desk' && idleExit.from.kind === 'sleep');
+    if (asleep) return 'sleeping';
+    if (activeIdle || idleExit) return 'slacking';
     return 'idle';
   }
 

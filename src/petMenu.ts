@@ -22,7 +22,11 @@ function statusLabel(status: PairStatus): string {
       return status.role === 'guest' ? '正在去对方工位…' : '工位号挂着，等对方过来';
     case 'connected': {
       const peer =
-        status.peerState === 'typing' ? '对方打字中' : status.peerState === 'playing' ? '对方在玩' : '对方停手';
+        status.peerState === 'typing' ? '对方打字中'
+          : status.peerState === 'playing' ? '对方在玩'
+            : status.peerState === 'slacking' ? '对方摸鱼'
+              : status.peerState === 'sleeping' ? '对方睡觉'
+                : '对方停手';
       return `对方在旁边 · ${peer}`;
     }
     case 'addressChanged':

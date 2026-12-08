@@ -1,8 +1,20 @@
 import { colors, drawBearScene, scene, type Character, type HeadHitArea, type HeadRubMotion, type PawMotion, type Workstation } from './bearScene';
+import { deskIdlePoseAt } from './idleActions';
 import { mouseHome } from './mouse';
 import { keyForCode, keyPoint, type KeyPlacement } from './keyboard';
 
-export type CompanionState = 'idle' | 'typing' | 'playing';
+export type CompanionState = 'idle' | 'typing' | 'playing' | 'slacking' | 'sleeping';
+
+const stateLabel: Record<CompanionState, string> = {
+  idle: '停手',
+  typing: '打字中',
+  playing: '在玩',
+  slacking: '摸鱼',
+  sleeping: '睡觉',
+};
+
+let shownState: CompanionState = 'idle';
+let stateStartedAt = 0;
 
 /** Solo desk canvas width; pairing widens the scene for a neighbor desk. */
 export const soloSceneWidth = 600;
@@ -57,6 +69,17 @@ export function drawCompanion(
   now = 0,
   touched: HeadRubMotion | null = null,
 ): HeadHitArea | null {
+  if (state !== shownState) {
+    shownState = state;
+    stateStartedAt = now;
+  }
+  const elapsed = Math.max(0, now - stateStartedAt);
+  const idlePose = state === 'sleeping'
+    ? deskIdlePoseAt('sleep', elapsed, false, character)
+    : state === 'slacking'
+      ? deskIdlePoseAt('phone', elapsed, false, character)
+      : null;
+  const deskIdle = idlePose?.kind === 'phone' || idlePose?.kind === 'sleep' ? idlePose : null;
   const paws = touched || state !== 'typing' ? { left: null, right: null } : typingPose(now);
   const workstation: Workstation = {
     pressDepths: state === 'typing' ? typingDepths : emptyDepths,
@@ -91,7 +114,7 @@ export function drawCompanion(
     null,
     undefined,
     state === 'idle' ? 0.7 : 1,
-    null,
+    deskIdle,
     false,
     undefined,
     touched !== null,
@@ -113,7 +136,7 @@ export function drawCompanion(
   ctx.font = '11px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(touched ? '被摸' : state === 'typing' ? '打字中' : state === 'playing' ? '在玩' : '停手', tagX, tagY);
+  ctx.fillText(touched ? '被摸' : stateLabel[state], tagX, tagY);
   ctx.restore();
   return head;
 }

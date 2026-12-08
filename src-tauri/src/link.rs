@@ -38,6 +38,8 @@ pub enum CoarseState {
     Idle,
     Typing,
     Playing,
+    Slacking,
+    Sleeping,
 }
 
 impl CoarseState {
@@ -46,6 +48,8 @@ impl CoarseState {
             0 => Some(Self::Idle),
             1 => Some(Self::Typing),
             2 => Some(Self::Playing),
+            3 => Some(Self::Slacking),
+            4 => Some(Self::Sleeping),
             _ => None,
         }
     }
@@ -55,6 +59,8 @@ impl CoarseState {
             Self::Idle => 0,
             Self::Typing => 1,
             Self::Playing => 2,
+            Self::Slacking => 3,
+            Self::Sleeping => 4,
         }
     }
 }
@@ -314,14 +320,27 @@ fn npc_character(code: &str) -> Option<&'static str> {
 }
 
 fn random_coarse() -> CoarseState {
-    match SystemTime::now()
+    const STATES: [CoarseState; 5] = [
+        CoarseState::Idle,
+        CoarseState::Typing,
+        CoarseState::Playing,
+        CoarseState::Slacking,
+        CoarseState::Sleeping,
+    ];
+    let index = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.subsec_nanos() % 3)
-        .unwrap_or(0)
-    {
-        0 => CoarseState::Idle,
-        1 => CoarseState::Typing,
-        _ => CoarseState::Playing,
+        .map(|d| d.subsec_nanos() as usize % STATES.len())
+        .unwrap_or(0);
+    STATES[index]
+}
+
+fn next_coarse(state: CoarseState) -> CoarseState {
+    match state {
+        CoarseState::Idle => CoarseState::Typing,
+        CoarseState::Typing => CoarseState::Playing,
+        CoarseState::Playing => CoarseState::Slacking,
+        CoarseState::Slacking => CoarseState::Sleeping,
+        CoarseState::Sleeping => CoarseState::Idle,
     }
 }
 
@@ -737,11 +756,7 @@ fn npc_worker(app: AppHandle, bits: WorkerBits) {
         }
         let mut next = random_coarse();
         if next == last {
-            next = match last {
-                CoarseState::Idle => CoarseState::Typing,
-                CoarseState::Typing => CoarseState::Playing,
-                CoarseState::Playing => CoarseState::Idle,
-            };
+            next = next_coarse(last);
         }
         last = next;
         *bits.peer_state.lock().unwrap() = next;
