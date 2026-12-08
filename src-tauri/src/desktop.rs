@@ -974,7 +974,7 @@ pub fn pet_menu_paused(desktop: State<'_, Desktop>) -> bool {
     desktop.paused.load(Ordering::Relaxed)
 }
 
-#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+#[cfg(any(windows, target_os = "macos"))]
 #[tauri::command]
 pub fn play_pet_action(window: WebviewWindow, kind: String) -> Result<(), String> {
     if window.label() != "pet-menu" {
@@ -987,7 +987,7 @@ pub fn play_pet_action(window: WebviewWindow, kind: String) -> Result<(), String
     main.emit("pet-play-action", kind).map_err(|e| e.to_string())
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 #[tauri::command]
 pub fn close_pet_menu(window: WebviewWindow, action: Option<MenuAction>) -> Result<(), String> {
     if window.label() != "pet-menu" {
