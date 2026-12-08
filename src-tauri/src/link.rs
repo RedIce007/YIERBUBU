@@ -214,29 +214,93 @@ fn probe_outbound_ipv6() -> Result<String, String> {
     Err(last)
 }
 
-#[tauri::command]
-pub fn check_ipv6_connectivity() -> Ipv6Check {
-    let global = stable_global_ipv6().ok();
-    let outbound = probe_outbound_ipv6();
+fn describe_ipv6_check(has_global: bool, global: Option<&str>, outbound: Result<&str, &str>) -> String {
     let mut parts = Vec::new();
-    match &global {
-        Some(ip) => parts.push(format!("本机有稳定全球 IPv6：{ip}。可以挂工位号。")),
-        None => parts.push("本机没有稳定全球 IPv6，不能挂工位号，只能去找对方。".into()),
+    match (has_global, global) {
+        (true, Some(ip)) => parts.push(format!("本机有稳定全球 IPv6：{ip}。可以挂工位号。")),
+        _ => parts.push("本机没有稳定全球 IPv6，不能挂工位号，只能去找对方。".into()),
     }
-    match &outbound {
-        Ok(note) => parts.push(note.clone()),
+    match outbound {
+        Ok(note) => parts.push(note.to_string()),
         Err(error) => parts.push(format!("外网 IPv6 出站没通：{error}。")),
     }
     parts.push(
         "这只说明出站，看不出对方能不能敲进来。浏览器详细自查可打开 https://test-ipv6.com/ 或 https://test-ipv6.run/ 。"
             .into(),
     );
+    parts.join(" ")
+}
+
+#[tauri::command]
+pub fn check_ipv6_connectivity() -> Ipv6Check {
+    let global = stable_global_ipv6().ok();
+    let outbound = probe_outbound_ipv6();
+    let global_text = global.as_ref().map(ToString::to_string);
+    let detail = describe_ipv6_check(
+        global.is_some(),
+        global_text.as_deref(),
+        outbound.as_ref().map(String::as_str).map_err(String::as_str),
+    );
     Ipv6Check {
         has_global: global.is_some(),
         global: global.map(|ip| ip.to_string()),
         outbound_ok: outbound.is_ok(),
-        detail: parts.join(" "),
+        detail,
     }
+}
+
+fn advertised_port_usable(port: u16) -> bool {
+    port != 0 && port != FIXED_PORT
+}
+
+fn choose_advertised_port(saved: Option<u16>, drawn: u16) -> Result<u16, &'static str> {
+    match saved {
+        Some(saved) if drawn == saved => Ok(saved),
+        Some(_) => Err("没有守住原来的工位号端口。"),
+        None if advertised_port_usable(drawn) => Ok(drawn),
+        None => Err("暂时挂不出工位号，请稍后再试。"),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KnockDoor {
+    Advertised,
+    Fixed,
+}
+
+fn knock_doors(elapsed: Duration) -> &'static [KnockDoor] {
+    if elapsed < FIXED_KNOCK_AFTER {
+        &[KnockDoor::Advertised]
+    } else {
+        &[KnockDoor::Advertised, KnockDoor::Fixed]
+    }
+}
+
+#[derive(Debug)]
+enum WaitNotice {
+    None,
+    Hint(&'static str),
+    Failed(&'static str),
+}
+
+fn waiting_notice(role: PairRole, elapsed: Duration) -> WaitNotice {
+    if elapsed < WAIT_HINT_AFTER {
+        return WaitNotice::None;
+    }
+    if role == PairRole::Guest && elapsed >= WAIT_HINT_AFTER + Duration::from_secs(10) {
+        return WaitNotice::Failed(
+            "还是连不上。请对方改成「我来等」，你改成「我去找」。工位号不用换。",
+        );
+    }
+    WaitNotice::Hint(if role == PairRole::Guest {
+        "还没敲开。请对方改成「我来等」，你改成「我去找」。"
+    } else {
+        "还没人过来。请对方改成「我来等」，你改成「我去找」。"
+    })
+}
+
+fn saved_is_guest(role: &str) -> bool {
+    role == "guest"
 }
 
 fn random_token() -> [u8; TOKEN_LEN] {
@@ -376,27 +440,22 @@ fn bind_host_doors(prefer_port: Option<u16>) -> Result<(Vec<UdpSocket>, u16), St
         socket
     } else {
         let mut socket = bind_udp_v6(0)?;
-        let mut port = socket
-            .local_addr()
-            .map_err(|error| error.to_string())?
-            .port();
-        if port == FIXED_PORT {
-            drop(socket);
-            socket = bind_udp_v6(0)?;
-            port = socket
+        if !advertised_port_usable(
+            socket
                 .local_addr()
                 .map_err(|error| error.to_string())?
-                .port();
-            if port == FIXED_PORT {
-                return Err("暂时挂不出工位号，请稍后再试。".into());
-            }
+                .port(),
+        ) {
+            drop(socket);
+            socket = bind_udp_v6(0)?;
         }
         socket
     };
-    let port = random
+    let drawn = random
         .local_addr()
         .map_err(|error| error.to_string())?
         .port();
+    let port = choose_advertised_port(prefer_port, drawn)?;
     let mut sockets = vec![random];
     if let Some(fixed) = fixed {
         sockets.push(fixed);
@@ -797,13 +856,12 @@ fn worker_loop(app: AppHandle, bits: WorkerBits) {
         if bits.role == PairRole::Guest && phase == PairPhase::Waiting {
             if last_send.elapsed() >= Duration::from_secs(2) {
                 let hello = packet(MSG_HELLO, &bits.token, &[]);
-                if let Some(peer) = bits.random_peer {
-                    for socket in &bits.sockets {
-                        let _ = socket.send_to(&hello, peer);
-                    }
-                }
-                if bits.started.elapsed() >= FIXED_KNOCK_AFTER {
-                    if let Some(peer) = bits.fixed_peer {
+                for door in knock_doors(bits.started.elapsed()) {
+                    let peer = match door {
+                        KnockDoor::Advertised => bits.random_peer,
+                        KnockDoor::Fixed => bits.fixed_peer,
+                    };
+                    if let Some(peer) = peer {
                         for socket in &bits.sockets {
                             let _ = socket.send_to(&hello, peer);
                         }
@@ -836,29 +894,22 @@ fn worker_loop(app: AppHandle, bits: WorkerBits) {
             break;
         }
 
-        if phase == PairPhase::Waiting
-            && !wait_hinted
-            && bits.started.elapsed() >= WAIT_HINT_AFTER
-        {
-            wait_hinted = true;
-            *bits.detail.lock().unwrap() = if bits.role == PairRole::Guest {
-                "还没敲开。请对方改成「我来等」，你改成「我去找」。".into()
-            } else {
-                "还没人过来。请对方改成「我来等」，你改成「我去找」。".into()
-            };
-            emit_pair_snapshot(&app, &bits);
-        }
-
-        if bits.role == PairRole::Guest
-            && phase == PairPhase::Waiting
-            && bits.started.elapsed() >= WAIT_HINT_AFTER + Duration::from_secs(10)
-        {
-            *bits.phase.lock().unwrap() = PairPhase::Failed;
-            *bits.detail.lock().unwrap() =
-                "还是连不上。请对方改成「我来等」，你改成「我去找」。工位号不用换。".into();
-            emit_pair_snapshot(&app, &bits);
-            bits.stop.store(true, Ordering::Relaxed);
-            break;
+        if phase == PairPhase::Waiting {
+            match waiting_notice(bits.role, bits.started.elapsed()) {
+                WaitNotice::Hint(text) if !wait_hinted => {
+                    wait_hinted = true;
+                    *bits.detail.lock().unwrap() = text.into();
+                    emit_pair_snapshot(&app, &bits);
+                }
+                WaitNotice::Failed(text) if bits.role == PairRole::Guest => {
+                    *bits.phase.lock().unwrap() = PairPhase::Failed;
+                    *bits.detail.lock().unwrap() = text.into();
+                    emit_pair_snapshot(&app, &bits);
+                    bits.stop.store(true, Ordering::Relaxed);
+                    break;
+                }
+                _ => {}
+            }
         }
 
         thread::sleep(POLL_SLEEP);
@@ -1491,7 +1542,7 @@ pub fn pair_set_host_character(
 }
 
 pub fn resume_saved_pair(app: &AppHandle, saved: SavedPair) {
-    let role = if saved.role == "guest" {
+    let role = if saved_is_guest(&saved.role) {
         "guest"
     } else {
         "host"
@@ -1544,4 +1595,111 @@ pub fn resume_saved_pair(app: &AppHandle, saved: SavedPair) {
         host_character,
         "已恢复工位号，可继续复制发给对方。".into(),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_token() -> [u8; TOKEN_LEN] {
+        [1, 2, 3, 4, 5, 6, 7, 8]
+    }
+
+    #[test]
+    fn desk_code_round_trips_and_keeps_the_port_when_the_address_changes() {
+        let token = sample_token();
+        let original = encode_code("2001:db8::1".parse().unwrap(), 54321, &token);
+        let (ip, port, parsed) = parse_code(&format!("  {original}\n")).unwrap();
+        assert_eq!(ip, "2001:db8::1".parse::<Ipv6Addr>().unwrap());
+        assert_eq!(port, 54321);
+        assert_eq!(parsed, token);
+        assert!(!original.contains(&format!(":{FIXED_PORT}/")));
+
+        let refreshed = encode_code("2001:db8::2".parse().unwrap(), port, &parsed);
+        let (_, next_port, next_token) = parse_code(&refreshed).unwrap();
+        assert_eq!(next_port, 54321);
+        assert_eq!(next_token, token);
+        assert_ne!(refreshed, original);
+    }
+
+    #[test]
+    fn desk_code_rejects_unusable_addresses_and_broken_text() {
+        let token = token_hex(&sample_token());
+        assert!(parse_code(&format!("yb1-[fe80::1]:54321/{token}")).is_err());
+        assert!(parse_code(&format!("yb1-[::1]:54321/{token}")).is_err());
+        assert!(parse_code(&format!("yb1-[2001:db8::1]:0/{token}")).is_err());
+        assert!(parse_code("yb1-2001:db8::1:54321/abcd").is_err());
+        assert!(parse_code("desk-2001:db8::1").is_err());
+    }
+
+    #[test]
+    fn a_new_desk_never_advertises_the_fixed_door_and_a_saved_port_cannot_change() {
+        assert!(choose_advertised_port(None, FIXED_PORT).is_err());
+        assert!(choose_advertised_port(None, 0).is_err());
+        assert_eq!(choose_advertised_port(None, 54321).unwrap(), 54321);
+        assert_eq!(choose_advertised_port(Some(54321), 54321).unwrap(), 54321);
+        assert!(choose_advertised_port(Some(54321), 54322).is_err());
+        assert!(choose_advertised_port(Some(54321), FIXED_PORT).is_err());
+    }
+
+    #[test]
+    fn guest_knocks_the_advertised_door_before_the_fixed_door() {
+        assert_eq!(knock_doors(Duration::from_secs(0)), &[KnockDoor::Advertised]);
+        assert_eq!(
+            knock_doors(FIXED_KNOCK_AFTER - Duration::from_millis(1)),
+            &[KnockDoor::Advertised]
+        );
+        assert_eq!(
+            knock_doors(FIXED_KNOCK_AFTER),
+            &[KnockDoor::Advertised, KnockDoor::Fixed]
+        );
+    }
+
+    #[test]
+    fn waiting_too_long_asks_to_swap_roles_without_a_new_code() {
+        assert!(matches!(
+            waiting_notice(PairRole::Guest, Duration::from_secs(19)),
+            WaitNotice::None
+        ));
+        match waiting_notice(PairRole::Guest, Duration::from_secs(20)) {
+            WaitNotice::Hint(text) => assert!(text.contains("我来等") && !text.contains("重新生成")),
+            other => panic!("expected hint, got {other:?}"),
+        }
+        match waiting_notice(PairRole::Guest, Duration::from_secs(30)) {
+            WaitNotice::Failed(text) => assert!(text.contains("工位号不用换")),
+            other => panic!("expected failure, got {other:?}"),
+        }
+        assert!(matches!(
+            waiting_notice(PairRole::Host, Duration::from_secs(30)),
+            WaitNotice::Hint(_)
+        ));
+    }
+
+    #[test]
+    fn ipv6_check_text_does_not_claim_inbound_and_blocks_hosting_without_a_global_address() {
+        let missing = describe_ipv6_check(false, None, Err("超时"));
+        assert!(missing.contains("不能挂工位号"));
+        assert!(missing.contains("看不出对方能不能敲进来"));
+        assert!(missing.contains("test-ipv6.com"));
+
+        let ready = describe_ipv6_check(true, Some("2001:db8::1"), Ok("外网 IPv6 出站可用。"));
+        assert!(ready.contains("可以挂工位号"));
+        assert!(ready.contains("出站"));
+        assert!(!ready.contains("入站已通"));
+    }
+
+    #[test]
+    fn older_saves_without_a_role_stay_on_the_host_desk() {
+        assert!(!saved_is_guest(""));
+        assert!(!saved_is_guest("host"));
+        assert!(saved_is_guest("guest"));
+    }
+
+    #[test]
+    fn coarse_state_bytes_round_trip() {
+        for state in [CoarseState::Idle, CoarseState::Typing, CoarseState::Playing] {
+            assert_eq!(CoarseState::from_byte(state.as_byte()), Some(state));
+        }
+        assert_eq!(CoarseState::from_byte(9), None);
+    }
 }
