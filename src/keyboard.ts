@@ -7,6 +7,8 @@ interface Key {
   code: string;
   units?: number;
   fill?: KeyColor;
+  gapBefore?: number;
+  rowSpan?: number;
 }
 
 interface KeyPosition {
@@ -16,8 +18,9 @@ interface KeyPosition {
   facing: Facing;
 }
 
-export interface KeyPlacement extends Omit<Key, 'units'> {
+export interface KeyPlacement extends Omit<Key, 'units' | 'rowSpan'> {
   width: number;
+  height: number;
   normal: KeyPosition;
   reversed: KeyPosition;
 }
@@ -53,9 +56,9 @@ function keys(labels: string): Key[] {
   }));
 }
 
-// 全部五排共用 15 个键宽单位。Tab、Shift、空格等加宽键由 units 表示，
+// 主键区五排共用 15 个键宽单位。Tab、Shift、空格等加宽键由 units 表示，
 // 更换颜色或键名无需改坐标，行尾的键也能与底座对齐。
-const rows: readonly (readonly Key[])[] = [
+const mainRows: readonly (readonly Key[])[] = [
   [
     { label: 'Esc', code: 'Escape', fill: 'primary' }, ...keys('1234567890-='),
     { label: 'Backspace', code: 'Backspace', units: 2 },
@@ -82,57 +85,112 @@ const rows: readonly (readonly Key[])[] = [
   ],
 ];
 
-const unitWidth = 30;
+// 右侧小键盘，用 0.5u 缝隙与主键区分开。+ 和 ↵ 用 rowSpan 画成跨两行的高键，
+// 下一排相同位置不再放键。
+const numpadColumns: readonly (readonly Key[])[] = [
+  [
+    { label: 'Num', code: 'NumLock', gapBefore: 0.5 }, { label: '/', code: 'NumpadDivide' },
+    { label: '*', code: 'NumpadMultiply' }, { label: '-', code: 'NumpadSubtract' },
+  ],
+  [
+    { label: '7', code: 'Numpad7', gapBefore: 0.5 }, { label: '8', code: 'Numpad8' },
+    { label: '9', code: 'Numpad9' }, { label: '+', code: 'NumpadAdd', rowSpan: 2 },
+  ],
+  [
+    { label: '4', code: 'Numpad4', gapBefore: 0.5 }, { label: '5', code: 'Numpad5' },
+    { label: '6', code: 'Numpad6' },
+  ],
+  [
+    { label: '1', code: 'Numpad1', gapBefore: 0.5 }, { label: '2', code: 'Numpad2' },
+    { label: '3', code: 'Numpad3' }, { label: '↵', code: 'NumpadEnter', rowSpan: 2 },
+  ],
+  [
+    { label: '0', code: 'Numpad0', units: 2, gapBefore: 0.5 }, { label: '.', code: 'NumpadDecimal' },
+  ],
+];
+
 const rowPitch = 25;
 const padding = 8;
 const keyHeight = 20;
 const capDepth = 4;
-const deckWidth = 15 * unitWidth + padding * 2;
-const deckHeight = rows.length * rowPitch + padding * 2;
-
-// 以键盘后沿中点为锚统一缩放，让后沿仍能贴合小熊的坐姿。
-const projection = new DOMMatrix()
-  .translate(328, 350)
-  .scale(0.8)
-  .multiply(new DOMMatrix([1, 0.047, -0.22, 0.78, 0, 0]))
-  .translate(-deckWidth / 2, 0);
-export const keyboardCenterX = projection.transformPoint({ x: deckWidth / 2, y: deckHeight / 2 }).x;
-export const keyboardDepthAngle = Math.atan2(-projection.c, projection.d);
-const sceneToKeyboard = projection.inverse();
 
 const leftHandKeysPerRow = [7, 6, 6, 6, 4];
 // 反向后按画面里的落点分配双爪，键盘中线附近的 7、Y、H、N 由画面右爪按下。
 const rightHandKeysPerReversedRow = [8, 7, 7, 7, 4];
-const positions: KeyPlacement[] = rows.flatMap((row, rowIndex) => {
-  let startX = padding;
-  return row.map(({ units = 1, ...key }, column) => {
-    const cellWidth = units * unitWidth;
-    const width = cellWidth - 3;
-    const y = padding + rowIndex * rowPitch;
-    const keyCenter = (startX - padding + cellWidth / 2) / unitWidth;
-    const facing = keyCenter < 5 ? 'left' : keyCenter < 10 ? 'center' : 'right';
-    const placement: KeyPlacement = {
-      ...key, width,
-      normal: { x: startX, y, hand: column < leftHandKeysPerRow[rowIndex] ? 'left' : 'right', facing },
-      reversed: {
-        x: deckWidth - startX - width,
-        y: deckHeight - y - keyHeight,
-        hand: column < rightHandKeysPerReversedRow[rowIndex] ? 'right' : 'left',
-        facing: facing === 'center' ? facing : facing === 'left' ? 'right' : 'left',
-      },
-    };
-    startX += cellWidth;
-    return placement;
+
+interface Layout {
+  deckWidth: number;
+  deckHeight: number;
+  projection: DOMMatrix;
+  sceneToKeyboard: DOMMatrix;
+  positions: KeyPlacement[];
+  keysByCode: Map<string, KeyPlacement>;
+}
+
+function buildLayout(unitWidth: number, rows: readonly (readonly Key[])[], deckUnits: number): Layout {
+  const deckWidth = deckUnits * unitWidth + padding * 2;
+  const deckHeight = rows.length * rowPitch + padding * 2;
+  // 以键盘后沿中点为锚统一缩放，让后沿仍能贴合小熊的坐姿。
+  const projection = new DOMMatrix()
+    .translate(328, 350)
+    .scale(0.8)
+    .multiply(new DOMMatrix([1, 0.047, -0.22, 0.78, 0, 0]))
+    .translate(-deckWidth / 2, 0);
+  const positions: KeyPlacement[] = rows.flatMap((row, rowIndex) => {
+    let startX = padding;
+    return row.map(({ units = 1, gapBefore = 0, rowSpan = 1, ...key }, column) => {
+      startX += gapBefore * unitWidth;
+      const cellWidth = units * unitWidth;
+      const width = cellWidth - 3;
+      const y = padding + rowIndex * rowPitch;
+      const height = keyHeight + (rowSpan - 1) * rowPitch;
+      const keyCenter = (startX - padding + cellWidth / 2) / unitWidth;
+      const facing = keyCenter < 5 ? 'left' : keyCenter < 10 ? 'center' : 'right';
+      const placement: KeyPlacement = {
+        ...key, width, height,
+        normal: { x: startX, y, hand: column < leftHandKeysPerRow[rowIndex] ? 'left' : 'right', facing },
+        reversed: {
+          x: deckWidth - startX - width,
+          y: deckHeight - y - height,
+          hand: column < rightHandKeysPerReversedRow[rowIndex] ? 'right' : 'left',
+          facing: facing === 'center' ? facing : facing === 'left' ? 'right' : 'left',
+        },
+      };
+      startX += cellWidth;
+      return placement;
+    });
   });
-});
-const keysByCode = new Map(positions.map(key => [key.code, key]));
-export const aKey = keysByCode.get('KeyA')!;
-keysByCode.set('ControlRight', keysByCode.get('ControlLeft')!);
-keysByCode.set('MetaRight', keysByCode.get('MetaLeft')!);
-keysByCode.set('NumpadEnter', keysByCode.get('Enter')!);
+  const keysByCode = new Map(positions.map(key => [key.code, key]));
+  keysByCode.set('ControlRight', keysByCode.get('ControlLeft')!);
+  keysByCode.set('MetaRight', keysByCode.get('MetaLeft')!);
+  return { deckWidth, deckHeight, projection, sceneToKeyboard: projection.inverse(), positions, keysByCode };
+}
+
+// 开启小键盘后键宽从 30 收窄到 23，底座整体尺寸保持不变。
+const compactLayout = buildLayout(30, mainRows, 15);
+const numpadLayout = buildLayout(
+  23,
+  mainRows.map((row, index) => [...row, ...numpadColumns[index]]),
+  19.5,
+);
+let layout = compactLayout;
+
+export function setNumpad(enabled: boolean): void {
+  layout = enabled ? numpadLayout : compactLayout;
+}
+
+export const keyboardCenterX = compactLayout.projection.transformPoint({
+  x: compactLayout.deckWidth / 2,
+  y: compactLayout.deckHeight / 2,
+}).x;
+export const keyboardDepthAngle = Math.atan2(-compactLayout.projection.c, compactLayout.projection.d);
+
+export function restKey(): KeyPlacement {
+  return layout.keysByCode.get('KeyA')!;
+}
 
 export function keyForCode(code: string): KeyPlacement | undefined {
-  return keysByCode.get(code);
+  return layout.keysByCode.get(code);
 }
 
 export function keyPosition(key: KeyPlacement, devicesFacePet: boolean): KeyPosition {
@@ -140,10 +198,10 @@ export function keyPosition(key: KeyPlacement, devicesFacePet: boolean): KeyPosi
 }
 
 export function keyAtPoint(x: number, y: number, devicesFacePet: boolean): KeyPlacement | undefined {
-  const point = sceneToKeyboard.transformPoint({ x, y });
-  return positions.find(key => {
+  const point = layout.sceneToKeyboard.transformPoint({ x, y });
+  return layout.positions.find(key => {
     const { x, y } = keyPosition(key, devicesFacePet);
-    return point.x >= x && point.x <= x + key.width && point.y >= y && point.y <= y + keyHeight + capDepth;
+    return point.x >= x && point.x <= x + key.width && point.y >= y && point.y <= y + key.height + capDepth;
   });
 }
 
@@ -151,9 +209,9 @@ export function keyPoint(key: KeyPlacement, pressDepth: number, devicesFacePet =
   const { x, y } = keyPosition(key, devicesFacePet);
   // 空格键的落点跟随按键的那只爪换边。
   const contact = key.code === 'Space' ? (devicesFacePet ? 0.69 : 0.31) : 0.5;
-  return projection.transformPoint({
+  return layout.projection.transformPoint({
     x: x + key.width * contact,
-    y: y + keyHeight * 0.3 + capDepth * pressDepth,
+    y: y + key.height * 0.3 + capDepth * pressDepth,
   });
 }
 
@@ -176,13 +234,13 @@ function drawKeycap(
 ): void {
   const pressed = capDepth * depth;
   // 键帽侧壁的位置固定，上表面和字一起下移。按到底时露出的侧壁消失。
-  roundedBox(ctx, x, y + capDepth, key.width, keyHeight, 5, palette.side, 1.5);
+  roundedBox(ctx, x, y + capDepth, key.width, key.height, 5, palette.side, 1.5);
   const fill = palette[key.fill ?? 'base'];
-  roundedBox(ctx, x, y + pressed, key.width, keyHeight, 5, pressed > 0 ? fill.pressed : fill.released, 1.7);
+  roundedBox(ctx, x, y + pressed, key.width, key.height, 5, pressed > 0 ? fill.pressed : fill.released, 1.7);
   ctx.fillStyle = palette.ink;
   ctx.font = `700 ${key.label.length > 1 ? 9 : 12}px system-ui, sans-serif`;
   const labelX = x + key.width / 2;
-  const labelY = y + pressed + keyHeight / 2;
+  const labelY = y + pressed + key.height / 2;
   if (devicesFacePet) {
     ctx.save();
     ctx.translate(labelX, labelY);
@@ -196,7 +254,8 @@ function drawKeycap(
 
 export function createKeycapProjection(key: KeyPlacement, character: keyof typeof palettes, devicesFacePet: boolean) {
   const canvas = document.createElement('canvas');
-  const depth = keyHeight + capDepth;
+  const { projection } = layout;
+  const depth = key.height + capDepth;
   const padding = 2;
   const width = projection.a * key.width - projection.c * depth + 2 * padding;
   const height = projection.b * key.width + projection.d * depth + 2 * padding;
@@ -216,7 +275,7 @@ export function createKeycapProjection(key: KeyPlacement, character: keyof typeo
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   drawKeycap(ctx, key, position, palette, 0, devicesFacePet);
-  const center = projection.transformPoint({ x: x + key.width / 2, y: y + keyHeight / 2 + 1 });
+  const center = projection.transformPoint({ x: x + key.width / 2, y: y + key.height / 2 + 1 });
   return { canvas, center, width, light: palette.primary };
 }
 
@@ -225,6 +284,7 @@ export function drawKeyboard(
   devicesFacePet: boolean,
 ): void {
   const palette = palettes[character];
+  const { projection, deckWidth, deckHeight, positions } = layout;
   ctx.save();
   ctx.transform(projection.a, projection.b, projection.c, projection.d, projection.e, projection.f);
   ctx.lineJoin = 'round';

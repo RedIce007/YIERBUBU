@@ -5,7 +5,7 @@ export interface MousePosition {
   y: number;
 }
 
-export const mouseHome: Readonly<MousePosition> = { x: 86, y: 395 };
+export const mouseHome: Readonly<MousePosition> = { x: 100, y: 360 };
 
 const ink = '#58342c';
 const body = new Path2D(`

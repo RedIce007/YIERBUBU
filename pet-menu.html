@@ -10,6 +10,20 @@
   <div role="menu" aria-label="桌宠快捷菜单">
     <button role="menuitem" data-action="settings">设置…</button>
     <hr>
+    <div class="has-submenu">
+      <button role="menuitem" aria-haspopup="true">动作 ▸</button>
+      <div class="submenu" role="menu" aria-label="动作">
+        <button role="menuitem" data-action="play:tea">喝茶</button>
+        <button role="menuitem" data-action="play:boba">奶茶</button>
+        <button role="menuitem" data-action="play:stretch">伸懒腰</button>
+        <button role="menuitem" data-action="play:whistle">吹口哨</button>
+        <button role="menuitem" data-action="play:style">打扮</button>
+        <button role="menuitem" data-action="play:fishing">摸鱼</button>
+        <button role="menuitem" data-action="play:phone">玩手机</button>
+        <button role="menuitem" data-action="play:sleep">睡觉</button>
+      </div>
+    </div>
+    <hr>
     <button role="menuitem" data-action="hide">隐藏桌宠</button>
     <button role="menuitem" data-action="pause" id="pause">暂停键鼠响应</button>
     <button role="menuitem" data-action="enablePassThrough">开启鼠标穿透</button>

@@ -43,6 +43,7 @@ struct Preferences {
     always_on_top: bool,
     key_projection: bool,
     devices_face_pet: bool,
+    numpad: bool,
 }
 
 impl Default for Preferences {
@@ -54,6 +55,7 @@ impl Default for Preferences {
             always_on_top: true,
             key_projection: false,
             devices_face_pet: false,
+            numpad: false,
         }
     }
 }
@@ -67,6 +69,7 @@ pub enum PreferenceChange {
     AlwaysOnTop(bool),
     KeyProjection(bool),
     DevicesFacePet(bool),
+    Numpad(bool),
     Autostart(bool),
     #[cfg(target_os = "macos")]
     OverFullscreen(bool),
@@ -305,6 +308,7 @@ pub fn set_pet_preference(
         PreferenceChange::AlwaysOnTop(value) => file.saved.preferences.always_on_top = value,
         PreferenceChange::KeyProjection(value) => file.saved.preferences.key_projection = value,
         PreferenceChange::DevicesFacePet(value) => file.saved.preferences.devices_face_pet = value,
+        PreferenceChange::Numpad(value) => file.saved.preferences.numpad = value,
         PreferenceChange::Autostart(_) => unreachable!(),
         #[cfg(target_os = "macos")]
         PreferenceChange::OverFullscreen(value) => file.saved.macos_over_fullscreen = value,
@@ -971,6 +975,19 @@ pub fn pet_menu_paused(desktop: State<'_, Desktop>) -> bool {
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+#[tauri::command]
+pub fn play_pet_action(window: WebviewWindow, kind: String) -> Result<(), String> {
+    if window.label() != "pet-menu" {
+        return Err("请从桌宠菜单操作".into());
+    }
+    let main = window
+        .app_handle()
+        .get_webview_window("main")
+        .ok_or("找不到桌宠窗口")?;
+    main.emit("pet-play-action", kind).map_err(|e| e.to_string())
+}
+
+#[cfg(any(windows, target_os = "macos"))]
 #[tauri::command]
 pub fn close_pet_menu(window: WebviewWindow, action: Option<MenuAction>) -> Result<(), String> {
     if window.label() != "pet-menu" {

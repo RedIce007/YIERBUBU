@@ -21,7 +21,15 @@ function dismiss(action?: string) {
 }
 
 for (const item of items) {
-  item.addEventListener('click', () => dismiss(item.dataset.action));
+  item.addEventListener('click', () => {
+    const action = item.dataset.action ?? '';
+    if (action.startsWith('play:')) {
+      void tauri?.core.invoke('play_pet_action', { kind: action.slice(5) }).catch(console.error);
+      dismiss();
+      return;
+    }
+    dismiss(action);
+  });
 }
 document.addEventListener('keydown', event => {
   const current = items.indexOf(document.activeElement as HTMLButtonElement);

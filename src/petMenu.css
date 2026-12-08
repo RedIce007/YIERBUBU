@@ -2,6 +2,7 @@
 :root { font: 14px/1.25 system-ui, "Microsoft YaHei", sans-serif; color: #462f2b; }
 body { margin: 0; padding: 5px; user-select: none; overflow: hidden; }
 [role="menu"] {
+  width: 180px;
   padding: 4px;
   border: 1px solid #baa6ba;
   border-radius: 10px;
@@ -21,4 +22,22 @@ button {
   background: transparent;
 }
 button:hover, button:focus-visible { background: #e9d9ef; outline: none; }
+.has-submenu { position: relative; }
+.submenu {
+  display: none;
+  position: absolute;
+  left: 100%;
+  top: -5px;
+  width: 142px;
+  margin-left: -1px;
+  padding: 4px;
+  border: 1px solid #baa6ba;
+  border-radius: 10px;
+  background: linear-gradient(145deg, #fffafbf7, #f6eef6fb);
+  box-shadow: 0 2px 5px #38243740, inset 0 1px #fff;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+}
+.has-submenu:hover .submenu, .submenu:hover { display: grid; }
+.submenu button { padding: 0 7px; }
 hr { margin: 4px 6px; height: 1px; border: 0; background: #d7c7d5; }

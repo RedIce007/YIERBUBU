@@ -168,6 +168,8 @@ function preferenceFor(input: EventTarget | null): PreferenceChange | undefined 
       return { kind: 'alwaysOnTop', value: input.checked };
     case 'keyProjection':
       return { kind: 'keyProjection', value: input.checked };
+    case 'numpad':
+      return { kind: 'numpad', value: input.checked };
     case 'autostart':
     case 'overFullscreen':
       return { kind: input.name, value: input.checked };

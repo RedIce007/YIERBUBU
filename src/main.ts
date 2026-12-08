@@ -1,5 +1,5 @@
 import './style.css';
-import { keyAtPoint, keyForCode, keyPoint, keyPosition, type KeyPlacement } from './keyboard';
+import { keyAtPoint, keyForCode, keyPoint, keyPosition, setNumpad, type KeyPlacement } from './keyboard';
 import { mouseGripPoint, mouseHome, type MousePosition } from './mouse';
 import { drawBearScene, drawSceneChair, scene, type Character, type HeadHitArea, type HeadRubMotion, type PawMotion } from './bearScene';
 import { drawFishingFrame, fishingEntryFrame, fishingFrameMs } from './fishing';
@@ -228,9 +228,12 @@ async function startBearScene(
   let nativeFramePending = false;
   let nativeFrameDirty = false;
   let projectionEnabled = projectionControl.checked;
+  let numpadEnabled = false;
   const depths = new Map<KeyPlacement, number>();
   const mouse = { ...mouseHome };
-  const workstation = { pressDepths: depths, mouse, devicesFacePet: false };
+  // 画面里的鼠标只在爪子真正搭上去后才跟着真实鼠标走，避免“鼠标先动、胳膊后到”。
+  const mouseShown = { ...mouseHome };
+  const workstation = { pressDepths: depths, mouse: mouseShown, devicesFacePet: false };
   let character = syncCharacter();
 
   function setSceneOpacity(percentage: number): void {
@@ -257,6 +260,8 @@ async function startBearScene(
       character = settings.preferences.character;
       projectionEnabled = settings.preferences.keyProjection;
       workstation.devicesFacePet = settings.preferences.devicesFacePet;
+      numpadEnabled = settings.preferences.numpad;
+      setNumpad(numpadEnabled);
       setSceneOpacity(settings.preferences.opacity);
     } catch (error) {
       console.error('读取桌宠设置失败', error);
@@ -273,6 +278,18 @@ async function startBearScene(
   } else {
     projectionControl.addEventListener('change', () => setProjectionEnabled(projectionControl.checked));
     characters.addEventListener('change', () => selectCharacter(syncCharacter()));
+    numpadEnabled = new URLSearchParams(location.search).get('numpad') === '1';
+    setNumpad(numpadEnabled);
+    const devicesFaceControl = document.querySelector<HTMLInputElement>('#pet-devices-face');
+    if (devicesFaceControl && new URLSearchParams(location.search).get('facePet') === '1') {
+      devicesFaceControl.checked = true;
+      workstation.devicesFacePet = true;
+    }
+    devicesFaceControl?.addEventListener('change', () => {
+      if (!devicesFaceControl) return;
+      workstation.devicesFacePet = devicesFaceControl.checked;
+      scheduleMotion();
+    });
   }
 
   let selectedCharacter = character;
@@ -306,7 +323,8 @@ async function startBearScene(
   let pendingSleep = false;
   let lastLongIdle: LongIdleKind | null = null;
   let lastShortIdleEndedAt = -Infinity;
-  let shortIdleAttemptedForAt = -1;
+  // 上一次尝试（无论成功与否）之后，最早可以再试的时间点。
+  let nextShortAttemptAt = 0;
   let shortIdleDelayMs = randomShortIdleDelay();
   let idleTimer: number | undefined;
   let idleTimerAt = Infinity;
@@ -377,8 +395,7 @@ async function startBearScene(
   }
 
   function nextShortIdleAt(): number {
-    if (shortIdleAttemptedForAt === lastActivityAt) return Infinity;
-    return Math.max(lastActivityAt + shortIdleDelayMs, lastShortIdleEndedAt + shortIdleCooldownMs);
+    return Math.max(lastActivityAt + shortIdleDelayMs, lastShortIdleEndedAt + shortIdleCooldownMs, nextShortAttemptAt);
   }
 
   function nextIdleWaitMs(now: number): number {
@@ -684,7 +701,8 @@ async function startBearScene(
       if (now >= lastActivityAt + idleDelayMs) {
         startIdle(pickLongIdle(now), now);
       } else if (now >= nextShortIdleAt()) {
-        shortIdleAttemptedForAt = lastActivityAt;
+        // 没抽中也不要一直等到下次操作，隔一个随机间隔再试。
+        nextShortAttemptAt = now + randomShortIdleDelay();
         shortIdleDelayMs = randomShortIdleDelay();
         if (Math.random() < shortIdleTriggerChance) {
           startIdle(pickShortIdle(character), now);
@@ -790,6 +808,11 @@ async function startBearScene(
       }
     }
     const leftMoving = updateHand(left, leftTarget, seconds);
+    // 爪子已经搭到鼠标上时，画面里的鼠标才跟随真实鼠标移动。
+    if ((left.pose?.mouseGrip ?? 0) > 0.98) {
+      mouseShown.x = mouse.x;
+      mouseShown.y = mouse.y;
+    }
     const rightMoving = updateHand(right, keyTarget(rightTarget, devicesFacePet), seconds);
     const rubX = headRubGesture?.offset.x ?? 0;
     const rubY = headRubGesture?.offset.y ?? 0;
@@ -1195,6 +1218,10 @@ async function startBearScene(
   }
 
   window.addEventListener('blur', () => resetInput());
+  // 窗口被遮挡再恢复时重新排上待机计时，否则可能一直不再出现动作。
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) updateIdleScene();
+  });
   if (petWindow) {
     void petWindow.listen<boolean>('pet-input-enabled', ({ payload }) => {
       if (inputEnabled === payload) return;
@@ -1214,7 +1241,29 @@ async function startBearScene(
         scheduleMotion();
       }
       setProjectionEnabled(payload.keyProjection);
+      if (payload.numpad !== numpadEnabled) {
+        numpadEnabled = payload.numpad;
+        setNumpad(payload.numpad);
+        resetInput();
+        finishKeyTap(false);
+        projectionLayer.replaceChildren();
+        scheduleMotion();
+      }
       selectCharacter(payload.character);
+    });
+    // 右键菜单里手动点选的动作，只影响这一次，不改动随机调度。
+    void petWindow.listen<string>('pet-play-action', ({ payload }) => {
+      const kind = payload === 'style' ? (character === '一二' ? 'makeup' : 'nosePick') : payload;
+      if (!(kind in shortIdleActions) && kind !== 'fishing' && kind !== 'phone' && kind !== 'sleep') return;
+      const now = performance.now();
+      if (activeIdle !== null) beginIdleExit(now);
+      idleExit = null;
+      startIdle(kind as IdleKind, now);
+      // 手动点选时压缩入场缓动，点完立刻开始动；随机触发仍用完整过渡。
+      const enterMs = (deskIdleEnterMs as Record<string, number>)[kind] ?? 0;
+      if (activeIdle && enterMs > 220) activeIdle.startedAt = now - (enterMs - 220);
+      scheduleMotion();
+      scheduleIdleTick(now);
     });
     void petWindow.listen<PetAction>('pet-input', ({ payload }) => {
       if (payload.kind === 'reset') nativeMouse = false;
