@@ -292,14 +292,12 @@ fn waiting_notice(role: PairRole, elapsed: Duration) -> WaitNotice {
         return WaitNotice::None;
     }
     if role == PairRole::Guest && elapsed >= WAIT_HINT_AFTER + Duration::from_secs(10) {
-        return WaitNotice::Failed(
-            "还是连不上。请对方改成「我来等」，你改成「我去找」。工位号不用换。",
-        );
+        return WaitNotice::Failed("还是敲不开对方的门。把你的工位号发给对方，让对方来找你。");
     }
     WaitNotice::Hint(if role == PairRole::Guest {
-        "还没敲开。请对方改成「我来等」，你改成「我去找」。"
+        "敲不开对方的门。把你的工位号发给对方，让对方来找你。"
     } else {
-        "还没人过来。请对方改成「我来等」，你改成「我去找」。"
+        "还没人过来。请把完整工位号发给对方，不要发屏幕上缩短的那一行。"
     })
 }
 
@@ -1964,11 +1962,11 @@ mod tests {
             WaitNotice::None
         ));
         match waiting_notice(PairRole::Guest, Duration::from_secs(20)) {
-            WaitNotice::Hint(text) => assert!(text.contains("我来等") && !text.contains("重新生成")),
+            WaitNotice::Hint(text) => assert!(text.contains("你的工位号") && !text.contains("重新生成")),
             other => panic!("expected hint, got {other:?}"),
         }
         match waiting_notice(PairRole::Guest, Duration::from_secs(30)) {
-            WaitNotice::Failed(text) => assert!(text.contains("工位号不用换")),
+            WaitNotice::Failed(text) => assert!(text.contains("你的工位号")),
             other => panic!("expected failure, got {other:?}"),
         }
         assert!(matches!(

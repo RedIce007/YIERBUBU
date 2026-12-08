@@ -102,11 +102,17 @@ function rememberAge(statusValue: PairStatus): void {
 }
 
 function peerLine(): string {
-  if (!currentPair || currentPair.phase !== 'connected' || ageBase == null) return '对方状态未知';
-  const name =
-    currentPair.peerState === 'typing' ? '打字' : currentPair.peerState === 'playing' ? '在玩' : '停手';
-  const secs = ageBase + Math.floor((performance.now() - ageMarkedAt) / 1000);
-  return `对方${name} · ${secs}秒前`;
+  if (!currentPair) return '对方状态未知';
+  if (currentPair.phase === 'connected' && ageBase != null) {
+    const name =
+      currentPair.peerState === 'typing' ? '打字' : currentPair.peerState === 'playing' ? '在玩' : '停手';
+    const secs = ageBase + Math.floor((performance.now() - ageMarkedAt) / 1000);
+    return `对方${name} · ${secs}秒前`;
+  }
+  if (currentPair.phase === 'waiting' || currentPair.phase === 'failed' || currentPair.phase === 'addressChanged') {
+    return currentPair.detail || '对方状态未知';
+  }
+  return '对方状态未知';
 }
 
 let localDeskCode = '';
