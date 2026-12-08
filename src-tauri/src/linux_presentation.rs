@@ -55,6 +55,10 @@ impl Frame {
             context.set_operator(Operator::Clear);
             context.paint()?;
             context.set_operator(Operator::Over);
+            // A zero-sized allocation would make the scale matrix singular.
+            if width <= 0 || height <= 0 {
+                return Ok(());
+            }
             context.scale(
                 f64::from(width) / f64::from(self.surface.width()),
                 f64::from(height) / f64::from(self.surface.height()),

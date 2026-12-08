@@ -741,7 +741,7 @@ fn setup_tray(app: &App, tray: &TrayIcon) -> tauri::Result<()> {
     Ok(())
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn handle_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
     let desktop = app.state::<Desktop>();
     let action = match event.id().as_ref() {
