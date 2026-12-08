@@ -269,7 +269,11 @@ async function startBearScene(
   const headRub: HeadRubMotion = { x: 0, y: 0, amount: 0 };
   const cheekPinch: CheekPinchMotion = { x: 0, y: 0, amount: 0, returning: false };
   let headHitArea: HeadHitArea | null = null;
+  let companionHit: HeadHitArea | null = null;
   let headRubGesture: HeadRubGesture | null = null;
+  let companionRubGesture: HeadRubGesture | null = null;
+  let remoteRub: { x: number; y: number; active: boolean } | null = null;
+  let lastSentRub = '';
   let cheekPinchGesture: HeadRubGesture | null = null;
   let pendingKeyTap: PendingKeyTap | null = null;
   let pointer: MousePosition | null = null;
@@ -520,6 +524,7 @@ async function startBearScene(
 
   function render(): void {
     const now = performance.now();
+    companionHit = null;
     ctx.setTransform(canvas.width / scene.width, 0, 0, canvas.height / scene.height, 0, 0);
     ctx.clearRect(0, 0, scene.width, scene.height);
     if (exitStartedAt !== null) {
@@ -580,9 +585,19 @@ async function startBearScene(
     }
     if (!fishing || amount === 0) {
       // Neighbor desk sits to the right; draw it first so the local desk stays in front if they overlap.
-      if (pairConnected) drawCompanion(ctx, companionCharacter, peerCompanionState, now);
+      companionHit = pairConnected
+        ? drawCompanion(
+          ctx,
+          companionCharacter,
+          peerCompanionState,
+          now,
+          companionRubGesture
+            ? { x: companionRubGesture.offset.x, y: companionRubGesture.offset.y, amount: 1 }
+            : null,
+        )
+        : null;
       headHitArea = drawBearScene(ctx, left.pose, right.pose, workstation, character, facing, headRub, sweatMotion,
-        undefined, 1, deskIdle);
+        undefined, 1, deskIdle, false, undefined, remoteRub?.active === true);
       return;
     }
 
@@ -780,9 +795,9 @@ async function startBearScene(
     }
     const leftMoving = updateHand(left, leftTarget, seconds);
     const rightMoving = updateHand(right, keyTarget(rightTarget, devicesFacePet), seconds);
-    const rubX = headRubGesture?.offset.x ?? 0;
-    const rubY = headRubGesture?.offset.y ?? 0;
-    const rubAmount = headRubGesture ? 1 : 0;
+    const rubX = headRubGesture?.offset.x ?? (remoteRub?.active ? remoteRub.x : 0);
+    const rubY = headRubGesture?.offset.y ?? (remoteRub?.active ? remoteRub.y : 0);
+    const rubAmount = headRubGesture ? 1 : remoteRub?.active ? 1 : 0;
     const rubBlend = immediate ? 1 : 1 - Math.exp(-(headRubGesture ? 24 : 16) * seconds);
     headRub.x = approach(headRub.x, rubX, rubBlend, 0.1);
     headRub.y = approach(headRub.y, rubY, rubBlend, 0.1);
@@ -984,6 +999,21 @@ async function startBearScene(
       scheduleMotion();
       return;
     }
+    if (companionRubGesture?.pointerId === event.pointerId) {
+      if ((event.buttons & 1) === 0) {
+        if (stopCompanionRub()) scheduleMotion();
+        return;
+      }
+      if (!canvas.hasPointerCapture(event.pointerId)) canvas.setPointerCapture(event.pointerId);
+      const point = scenePoint(event);
+      const dx = point.x - companionRubGesture.start.x;
+      const dy = point.y - companionRubGesture.start.y;
+      const scale = Math.max(1, Math.hypot(dx, dy) / headRubRadius);
+      companionRubGesture.offset = { x: dx / scale, y: dy / scale };
+      sendCompanionRub(companionRubGesture.offset);
+      scheduleMotion();
+      return;
+    }
     if (pendingKeyTap?.pointerId === event.pointerId) {
       if ((event.buttons & 1) === 0) {
         finishKeyTap(false);
@@ -995,7 +1025,7 @@ async function startBearScene(
     }
     if (!petWindow && event.target === canvas) {
       const hovered = scenePoint(event);
-      canvas.classList.toggle('head-rub-hover', isOnHead(hovered) || isOnCheek(hovered));
+      canvas.classList.toggle('head-rub-hover', isOnCompanionHead(hovered) || (!pairConnected && (isOnHead(hovered) || isOnCheek(hovered))));
     }
     if (nativeMouse) return;
     const next = { x: event.clientX, y: event.clientY };
@@ -1020,10 +1050,10 @@ async function startBearScene(
     };
   }
 
-  function hitTestHead(path: Path2D | undefined, point: MousePosition): boolean {
-    if (!headHitArea || !path) return false;
+  function hitTestHead(path: Path2D | undefined, point: MousePosition, area: HeadHitArea | null = headHitArea): boolean {
+    if (!area || !path) return false;
     ctx.save();
-    ctx.setTransform(headHitArea.transform);
+    ctx.setTransform(area.transform);
     const hit = ctx.isPointInPath(path, point.x * canvas.width / scene.width, point.y * canvas.height / scene.height);
     ctx.restore();
     return hit;
@@ -1031,6 +1061,30 @@ async function startBearScene(
 
   function isOnHead(point: MousePosition): boolean {
     return hitTestHead(headHitArea?.path, point);
+  }
+
+  function isOnCompanionHead(point: MousePosition): boolean {
+    return hitTestHead(companionHit?.path, point, companionHit);
+  }
+
+  function sendCompanionRub(offset: { x: number; y: number } | null): void {
+    const active = offset !== null;
+    const x = Math.round(offset?.x ?? 0);
+    const y = Math.round(offset?.y ?? 0);
+    const key = `${active}:${x}:${y}`;
+    if (key === lastSentRub) return;
+    lastSentRub = key;
+    void tauri?.core.invoke('pair_set_rub', { x, y, active }).catch(() => {});
+  }
+
+  function stopCompanionRub(): boolean {
+    if (!companionRubGesture) return false;
+    const { pointerId } = companionRubGesture;
+    companionRubGesture = null;
+    if (canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
+    canvas.classList.remove('head-rubbing');
+    sendCompanionRub(null);
+    return true;
   }
 
   function isOnCheek(point: MousePosition): boolean {
@@ -1110,7 +1164,15 @@ async function startBearScene(
         status.textContent = `正在捏${character}的脸`;
         updateSceneLabel();
         scheduleMotion();
-      } else if (event.isPrimary && event.pointerType === 'mouse' && isOnHead(point)) {
+      } else if (event.isPrimary && event.pointerType === 'mouse' && isOnCompanionHead(point)) {
+        canvas.setPointerCapture(event.pointerId);
+        companionRubGesture = { pointerId: event.pointerId, start: point, offset: { x: 0, y: 0 } };
+        resetPointer();
+        canvas.classList.remove('head-rub-hover');
+        canvas.classList.add('head-rubbing');
+        sendCompanionRub({ x: 0, y: 0 });
+        scheduleMotion();
+      } else if (!pairConnected && event.isPrimary && event.pointerType === 'mouse' && isOnHead(point)) {
         canvas.setPointerCapture(event.pointerId);
         headRubGesture = { pointerId: event.pointerId, start: point, offset: { x: 0, y: 0 } };
         resetPointer();
@@ -1131,6 +1193,7 @@ async function startBearScene(
   const endPointer = (event: PointerEvent) => {
     if (cheekPinchGesture?.pointerId === event.pointerId && stopCheekPinch()) scheduleMotion();
     if (headRubGesture?.pointerId === event.pointerId && stopHeadRub()) scheduleMotion();
+    if (companionRubGesture?.pointerId === event.pointerId && stopCompanionRub()) scheduleMotion();
     if (pendingKeyTap?.pointerId === event.pointerId) {
       finishKeyTap(event.type === 'pointerup' && event.button === 0 && !movedPastTap(event, pendingKeyTap.start));
     }
@@ -1142,13 +1205,14 @@ async function startBearScene(
   window.addEventListener('pointerup', recordActivity);
   window.addEventListener('wheel', recordActivity, { passive: true });
   canvas.addEventListener('lostpointercapture', (event) => {
-    const isGesture = cheekPinchGesture?.pointerId === event.pointerId || headRubGesture?.pointerId === event.pointerId || pendingKeyTap?.pointerId === event.pointerId;
+    const isGesture = cheekPinchGesture?.pointerId === event.pointerId || headRubGesture?.pointerId === event.pointerId || companionRubGesture?.pointerId === event.pointerId || pendingKeyTap?.pointerId === event.pointerId;
     if (!isGesture || (event.buttons & 1) === 0) endPointer(event);
   });
   window.addEventListener('mouseup', (event) => {
     if (event.button !== 0) return;
     if (stopCheekPinch()) scheduleMotion();
     if (stopHeadRub()) scheduleMotion();
+    if (stopCompanionRub()) scheduleMotion();
     if (pendingKeyTap) finishKeyTap(!movedPastTap(event, pendingKeyTap.start));
   });
 
@@ -1162,6 +1226,7 @@ async function startBearScene(
     if (cancelGestures) {
       stopCheekPinch();
       stopHeadRub();
+      stopCompanionRub();
       finishKeyTap(false);
     }
     canvas.classList.remove('head-rub-hover');
@@ -1233,6 +1298,10 @@ async function startBearScene(
     void petWindow.listen<CompanionState>('pair-peer-state', ({ payload }) => {
       peerCompanionState = payload;
       render();
+    });
+    void petWindow.listen<{ x: number; y: number; active: boolean }>('pair-rub', ({ payload }) => {
+      remoteRub = payload.active ? payload : null;
+      scheduleMotion();
     });
     void petWindow.listen<Character>('pair-host-character', ({ payload }) => {
       if (pairRole !== 'guest' || npcCompanion) return;

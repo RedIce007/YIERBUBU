@@ -204,9 +204,13 @@ function drawBubuEar(ctx: CanvasRenderingContext2D, x: number, tilt: number, y: 
   oval(ctx, x, y + 1, 9.5, 10, tilt);
 }
 
-function drawRubbingPaw(ctx: CanvasRenderingContext2D, rub: HeadRubMotion, character: Character): void {
+function drawRubbingPaw(ctx: CanvasRenderingContext2D, rub: HeadRubMotion, character: Character, fromRight = false): void {
   const pawColor = character === '布布' ? colors.一二.fur : '#dba88e';
   ctx.save();
+  if (fromRight) {
+    ctx.translate(240, 0);
+    ctx.scale(-1, 1);
+  }
   ctx.globalAlpha *= rub.amount;
   ctx.translate(77 + rub.x * 0.09 - rub.y * 0.06 - 6 * (1 - rub.amount), 43 + rub.y * 0.12);
   ctx.rotate(-0.1 + rub.y * 0.0035 - rub.x * 0.001);
@@ -274,7 +278,7 @@ function drawHead(
   ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose | null,
   bothExtended: number, neckLift: number, character: Character, facing: Facing, rub: HeadRubMotion,
   sweat: SweatMotion | null, bodyPaths: readonly Path2D[] | undefined, gather = 0, align = 0,
-  deskIdle?: BearIdlePose | null, gazeOffset?: Point,
+  deskIdle?: BearIdlePose | null, gazeOffset?: Point, rubFromRight = false,
 ): HeadRenderResult {
   const rightReach = right?.reach ?? 0;
   const rightTurn = rightReach * (right?.headTurn ?? 0);
@@ -458,7 +462,7 @@ function drawHead(
     ctx.lineWidth = 1.65;
     ctx.stroke(rubMouth);
     ctx.restore();
-    drawRubbingPaw(ctx, rub, character);
+    drawRubbingPaw(ctx, rub, character, rubFromRight);
   }
   if (whistle) drawWhistleNotes(ctx, whistle, 1 - rub.amount);
   ctx.restore();
@@ -775,7 +779,7 @@ export function drawBearScene(
   ctx: CanvasRenderingContext2D, leftMotion: PawMotion | null, rightMotion: PawMotion | null,
   workstation: Workstation, character: Character, facing: Facing, rub: HeadRubMotion,
   sweat: SweatMotion | null, chair?: ChairMotion, workstationOpacity = 1, deskIdle?: BearIdlePose | null,
-  characterOnly = false, gazeOffset?: Point,
+  characterOnly = false, gazeOffset?: Point, rubFromRight = false,
 ): HeadHitArea {
   const { mouse } = workstation;
   const seatBlend = chair?.seatBlend ?? 0;
@@ -944,7 +948,7 @@ export function drawBearScene(
     ctx.restore();
   }
   const head = drawHead(ctx, left, right, bothExtended, neckLift, character, headFacing, rub, sweat, bodyPaths,
-    chair?.swivel ?? 0, chair?.headAlign, deskIdle, gazeOffset);
+    chair?.swivel ?? 0, chair?.headAlign, deskIdle, gazeOffset, rubFromRight);
   ctx.restore();
   if (nosePick) {
     ctx.save();

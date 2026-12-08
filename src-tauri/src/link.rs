@@ -20,6 +20,7 @@ const MSG_STATE: u8 = 3;
 const MSG_KEEP: u8 = 4;
 const MSG_BYE: u8 = 5;
 const MSG_HOST_CHARACTER: u8 = 6;
+const MSG_RUB: u8 = 7;
 const TOKEN_LEN: usize = 8;
 const HEADER_LEN: usize = 2 + 1 + 1 + TOKEN_LEN;
 const KEEP_INTERVAL: Duration = Duration::from_secs(20);
@@ -874,6 +875,18 @@ fn worker_loop(app: AppHandle, bits: WorkerBits) {
                                     *bits.host_character.lock().unwrap() = host;
                                     let _ = app.emit("pair-host-character", other_character(host));
                                     emit_pair_snapshot(&app, &bits);
+                                }
+                            }
+                            MSG_RUB => {
+                                if payload.len() >= 3 {
+                                    let _ = app.emit(
+                                        "pair-rub",
+                                        RubEvent {
+                                            x: payload[0] as i8 as f32,
+                                            y: payload[1] as i8 as f32,
+                                            active: payload[2] != 0,
+                                        },
+                                    );
                                 }
                             }
                             MSG_BYE => {
@@ -1739,6 +1752,42 @@ pub fn pair_disconnect(app: AppHandle, link: State<'_, PairLink>) -> Result<Pair
         },
     );
     Ok(status)
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RubEvent {
+    x: f32,
+    y: f32,
+    active: bool,
+}
+
+fn rub_payload(x: i16, y: i16, active: bool) -> [u8; 3] {
+    [
+        x.clamp(-120, 120) as i8 as u8,
+        y.clamp(-120, 120) as i8 as u8,
+        u8::from(active),
+    ]
+}
+
+#[tauri::command]
+pub fn pair_set_rub(
+    link: State<'_, PairLink>,
+    x: i16,
+    y: i16,
+    active: bool,
+) -> Result<(), String> {
+    let guard = link.session.lock().unwrap();
+    let Some(session) = guard.as_ref() else {
+        return Ok(());
+    };
+    if npc_character(&session.code.lock().unwrap()).is_some() {
+        return Ok(());
+    }
+    if let Some(peer) = *session.peer.lock().unwrap() {
+        send_via_session(session, MSG_RUB, &rub_payload(x, y, active), peer);
+    }
+    Ok(())
 }
 
 #[tauri::command]

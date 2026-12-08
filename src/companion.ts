@@ -1,4 +1,4 @@
-import { colors, drawBearScene, scene, type Character, type HeadRubMotion, type PawMotion, type Workstation } from './bearScene';
+import { colors, drawBearScene, scene, type Character, type HeadHitArea, type HeadRubMotion, type PawMotion, type Workstation } from './bearScene';
 import { mouseHome } from './mouse';
 import { keyForCode, keyPoint, type KeyPlacement } from './keyboard';
 
@@ -55,15 +55,18 @@ export function drawCompanion(
   character: Character,
   state: CompanionState,
   now = 0,
-): void {
-  const paws = state === 'typing' ? typingPose(now) : { left: null, right: null };
+  touched: HeadRubMotion | null = null,
+): HeadHitArea | null {
+  const paws = touched || state !== 'typing' ? { left: null, right: null } : typingPose(now);
   const workstation: Workstation = {
     pressDepths: state === 'typing' ? typingDepths : emptyDepths,
     mouse: mouseHome,
     devicesFacePet: false,
   };
   const play = wave(now, 700);
-  const rub: HeadRubMotion = state === 'playing'
+  const rub: HeadRubMotion = touched
+    ? { x: -touched.x, y: touched.y, amount: touched.amount }
+    : state === 'playing'
     ? {
       x: Math.cos(now / 280) * 18,
       y: Math.sin(now / 280) * 12 - 6,
@@ -77,7 +80,7 @@ export function drawCompanion(
   ctx.scale(0.88, 0.88);
   ctx.translate(soloSceneWidth, 0);
   ctx.scale(-1, 1);
-  drawBearScene(
+  const head = drawBearScene(
     ctx,
     paws.left,
     paws.right,
@@ -88,6 +91,10 @@ export function drawCompanion(
     null,
     undefined,
     state === 'idle' ? 0.7 : 1,
+    null,
+    false,
+    undefined,
+    touched !== null,
   );
   ctx.restore();
 
@@ -106,8 +113,9 @@ export function drawCompanion(
   ctx.font = '11px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(state === 'typing' ? '打字中' : state === 'playing' ? '在玩' : '停手', tagX, tagY);
+  ctx.fillText(touched ? '被摸' : state === 'typing' ? '打字中' : state === 'playing' ? '在玩' : '停手', tagX, tagY);
   ctx.restore();
+  return head;
 }
 
 export function setPairSceneWidth(enabled: boolean): void {
