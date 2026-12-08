@@ -38,6 +38,7 @@ fn main() {
             desktop::open_pet_settings,
             desktop::open_pet_menu,
             link::get_pair_status,
+            link::check_ipv6_connectivity,
             link::pair_create,
             link::pair_join,
             link::pair_disconnect,

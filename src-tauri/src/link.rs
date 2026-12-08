@@ -1,5 +1,5 @@
 use std::{
-    net::{Ipv6Addr, SocketAddr, SocketAddrV6, UdpSocket},
+    net::{Ipv6Addr, SocketAddr, SocketAddrV6, ToSocketAddrs, UdpSocket},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -176,6 +176,67 @@ fn now_unix() -> u64 {
 
 fn can_host_now() -> bool {
     stable_global_ipv6().is_ok()
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Ipv6Check {
+    pub has_global: bool,
+    pub global: Option<String>,
+    pub outbound_ok: bool,
+    pub detail: String,
+}
+
+fn probe_outbound_ipv6() -> Result<String, String> {
+    let addrs = ("ipv6.google.com", 443u16)
+        .to_socket_addrs()
+        .map_err(|error| format!("解析探测地址失败：{error}"))?;
+    let mut saw_v6 = false;
+    let mut last = String::from("没有连上仅 IPv6 的探测地址");
+    for addr in addrs {
+        let SocketAddr::V6(v6) = addr else {
+            continue;
+        };
+        saw_v6 = true;
+        let socket = Socket::new(Domain::IPV6, Type::STREAM, Some(Protocol::TCP))
+            .map_err(|error| error.to_string())?;
+        socket
+            .set_only_v6(true)
+            .map_err(|error| error.to_string())?;
+        match socket.connect_timeout(&SocketAddr::V6(v6).into(), Duration::from_secs(3)) {
+            Ok(()) => return Ok(format!("外网 IPv6 出站可用（连上了 {}）。", v6.ip())),
+            Err(error) => last = error.to_string(),
+        }
+    }
+    if !saw_v6 {
+        return Err("解析结果里没有 IPv6 地址".into());
+    }
+    Err(last)
+}
+
+#[tauri::command]
+pub fn check_ipv6_connectivity() -> Ipv6Check {
+    let global = stable_global_ipv6().ok();
+    let outbound = probe_outbound_ipv6();
+    let mut parts = Vec::new();
+    match &global {
+        Some(ip) => parts.push(format!("本机有稳定全球 IPv6：{ip}。可以挂工位号。")),
+        None => parts.push("本机没有稳定全球 IPv6，不能挂工位号，只能去找对方。".into()),
+    }
+    match &outbound {
+        Ok(note) => parts.push(note.clone()),
+        Err(error) => parts.push(format!("外网 IPv6 出站没通：{error}。")),
+    }
+    parts.push(
+        "这只说明出站，看不出对方能不能敲进来。浏览器详细自查可打开 https://test-ipv6.com/ 或 https://test-ipv6.run/ 。"
+            .into(),
+    );
+    Ipv6Check {
+        has_global: global.is_some(),
+        global: global.map(|ip| ip.to_string()),
+        outbound_ok: outbound.is_ok(),
+        detail: parts.join(" "),
+    }
 }
 
 fn random_token() -> [u8; TOKEN_LEN] {

@@ -35,6 +35,13 @@ export type CoarseState = 'idle' | 'typing' | 'playing';
 export type PairRole = 'host' | 'guest';
 export type PairPhase = 'idle' | 'waiting' | 'connected' | 'addressChanged' | 'failed';
 
+export interface Ipv6Check {
+  hasGlobal: boolean;
+  global?: string | null;
+  outboundOk: boolean;
+  detail: string;
+}
+
 export interface PairStatus {
   phase: PairPhase;
   role?: PairRole | null;

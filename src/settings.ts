@@ -2,6 +2,7 @@ import './settings.css';
 import {
   tauri,
   type MacosInputStatus,
+  type Ipv6Check,
   type PairStatus,
   type PetPreferences,
   type PetSettings,
@@ -32,6 +33,8 @@ const pairLeave = document.querySelector<HTMLButtonElement>('#pair-leave')!;
 const pairCopy = document.querySelector<HTMLButtonElement>('#pair-copy')!;
 const pairCode = document.querySelector<HTMLInputElement>('#pair-code')!;
 const pairStatus = document.querySelector<HTMLParagraphElement>('#pair-status')!;
+const pairCheck = document.querySelector<HTMLButtonElement>('#pair-check')!;
+const pairCheckResult = document.querySelector<HTMLParagraphElement>('#pair-check-result')!;
 const macosInputLabels: Record<MacosInputStatus, { action?: string; detail: string }> = {
   running: { action: '暂停', detail: '桌宠可在后台响应键鼠。' },
   paused: { action: '恢复', detail: '全局键鼠同步已暂停。' },
@@ -291,6 +294,23 @@ async function savePreference(change: PreferenceChange): Promise<void> {
     showError('保存设置失败。', error);
   }
 }
+
+pairCheck.addEventListener('click', () => {
+  void (async () => {
+    if (!tauri) return;
+    pairCheck.disabled = true;
+    pairCheckResult.textContent = '正在检查本机地址和外网 IPv6 出站…';
+    try {
+      const result = await tauri.core.invoke<Ipv6Check>('check_ipv6_connectivity');
+      pairCheckResult.textContent = result.detail;
+      status.hidden = true;
+    } catch (error) {
+      pairCheckResult.textContent = typeof error === 'string' ? error : '检查失败。';
+    } finally {
+      pairCheck.disabled = false;
+    }
+  })();
+});
 
 pairWait.addEventListener('click', () => {
   void (async () => {

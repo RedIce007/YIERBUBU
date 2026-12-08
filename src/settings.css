@@ -235,7 +235,8 @@ h2 {
 }
 
 .pair-help,
-#pair-status {
+#pair-status,
+#pair-check-result {
   margin: 8px 0;
   color: #725347;
   font-size: 13px;
