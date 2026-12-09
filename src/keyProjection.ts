@@ -31,11 +31,12 @@ export function clearCanvasKeyProjections(projections: CanvasKeyProjection[]): v
 
 export function showKeyProjection(
   layer: HTMLElement, key: KeyPlacement, character: Character, devicesFacePet: boolean, keyboardLayout: KeyboardLayout,
+  shiftX = 0,
 ): void {
   const { canvas, center, width, light } = createKeycapProjection(key, character, devicesFacePet, keyboardLayout);
   const origin = document.createElement('span');
   origin.className = 'key-projection-origin';
-  origin.style.left = `${center.x / scene.width * 100}%`;
+  origin.style.left = `${(center.x - shiftX) / scene.width * 100}%`;
   origin.style.top = `${center.y / scene.height * 100}%`;
   origin.style.setProperty('--key-width', String(key.width));
   origin.style.setProperty('--keycap-width', `${width / scene.width * 100}cqw`);

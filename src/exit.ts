@@ -160,7 +160,7 @@ function drawKickedWorkstation(
   ctx: CanvasRenderingContext2D,
   rawFrame: number,
   character: Character,
-  { pressDepths, mouse, devicesFacePet, keyboardLayout }: Workstation,
+  { pressDepths, mouse, devicesFacePet, mouseOnRight, keyboardLayout }: Workstation,
 ): void {
   const isBubu = character === '布布';
   let kbDx = 0;
@@ -192,7 +192,7 @@ function drawKickedWorkstation(
 
   ctx.save();
   ctx.translate(mouseDx, mouseDy);
-  drawMouse(ctx, mouse, !isBubu, devicesFacePet);
+  drawMouse(ctx, mouse, !isBubu, devicesFacePet, mouseOnRight);
   ctx.restore();
 }
 

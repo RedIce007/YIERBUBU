@@ -16,6 +16,7 @@ export interface PetPreferences {
   devicesFacePet: boolean;
   keyboardLayout: KeyboardLayout;
   updateMode: UpdateMode;
+  mouseOnRight: boolean;
 }
 
 export type PreferenceChange =

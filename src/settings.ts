@@ -26,6 +26,7 @@ const ranges = (['scale', 'opacity'] as const).map((kind) => ({
   output: document.querySelector<HTMLOutputElement>(`#${kind}-value`)!,
 }));
 const deviceDirection = document.querySelector<HTMLSelectElement>('#device-direction')!;
+const mouseSide = document.querySelector<HTMLSelectElement>('#mouse-side')!;
 const keyboardLayout = document.querySelector<HTMLSelectElement>('#keyboard-layout')!;
 const gameMode = document.querySelector<HTMLElement>('#game-mode')!;
 const gameModeAction = document.querySelector<HTMLButtonElement>('#game-mode-action')!;
@@ -123,6 +124,7 @@ function displayPreferences(preferences: PetPreferences, autostart: boolean, ove
     displayPercentage(input, output);
   }
   deviceDirection.value = String(preferences.devicesFacePet);
+  mouseSide.value = preferences.mouseOnRight ? 'right' : 'left';
   keyboardLayout.value = isKeyboardLayout(preferences.keyboardLayout)
     ? preferences.keyboardLayout : defaultKeyboardLayout;
   updateModeSelect.value = isUpdateMode(preferences.updateMode) ? preferences.updateMode : 'manual';
@@ -238,6 +240,7 @@ function preferenceFor(input: EventTarget | null): PreferenceChange | undefined 
     return { kind: 'updateMode', value: updateModeSelect.value };
   }
   if (input === deviceDirection) return { kind: 'devicesFacePet', value: deviceDirection.value === 'true' };
+  if (input === mouseSide) return { kind: 'mouseOnRight', value: mouseSide.value === 'right' };
   if (input === keyboardLayout && isKeyboardLayout(keyboardLayout.value)) {
     return { kind: 'keyboardLayout', value: keyboardLayout.value };
   }

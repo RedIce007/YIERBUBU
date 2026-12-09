@@ -1,5 +1,7 @@
 import { clamp, mix, smoothStep } from './drawUtils';
-import { defaultKeyboardLayout, keyboardDepthAngle, type KeyboardLayout } from './keyboard';
+import {
+  defaultKeyboardLayout, keyboardDepthAngle, mirrorAcrossKeyboard, type KeyboardLayout,
+} from './keyboard';
 
 export interface MousePosition {
   x: number;
@@ -36,8 +38,19 @@ const mouseHomeXByLayout: Record<KeyboardLayout, number> = {
   '108': 51,
 };
 
-export function mouseHomeFor(layout: KeyboardLayout = defaultKeyboardLayout): Readonly<MousePosition> {
-  return { x: mouseHomeXByLayout[layout], y: mouseHome.y };
+/** 鼠标在右侧时整套工位（键盘与桌宠）向左平移的距离：键盘顶替原来鼠标的位置。 */
+export const workstationShiftForRightMouse = 46;
+/** 鼠标在右侧时再向键盘靠近一点。 */
+const rightMouseInset = 10;
+
+export function mouseHomeFor(
+  layout: KeyboardLayout = defaultKeyboardLayout, mouseOnRight = false,
+): Readonly<MousePosition> {
+  const left: MousePosition = { x: mouseHomeXByLayout[layout], y: mouseHome.y };
+  if (!mouseOnRight) return left;
+  // 鼠标在右侧：按键盘面板镜像到另一侧，再略微靠近键盘。工位整体的左移由绘制层统一平移。
+  const mirrored = mirrorAcrossKeyboard(left.x, left.y, layout);
+  return { x: mirrored.x - rightMouseInset, y: mirrored.y };
 }
 
 const ink = '#58342c';
@@ -52,10 +65,15 @@ const leftButtonRegion = new Path2D('M -22 -32 L 0 -32 L 0 -6.5 Q -9.5 -6.5 -19 
 const rightButtonRegion = new Path2D('M 0 -32 L 22 -32 L 22 -5 L 19 -5 Q 9.5 -6.5 0 -6.5 Z');
 
 const restGripLocal: Record<'normal' | 'reversed', Readonly<MousePosition>> = {
-  // 正常移动时手落在鼠标下半部分靠近中间的掌托区域；反向时同步落在掌托一侧，不再压到前端按键。
+  // 爪子总是从键盘一侧搭上掌托：鼠标在左侧时从画面右侧伸来，在右侧时镜像。
   normal: { x: 5.5, y: 5.5 },
   reversed: { x: -3.5, y: 6.0 },
 };
+
+function restGrip(devicesFacePet: boolean, mouseOnRight: boolean): Readonly<MousePosition> {
+  const rest = devicesFacePet ? restGripLocal.reversed : restGripLocal.normal;
+  return mouseOnRight ? { x: -rest.x, y: rest.y } : rest;
+}
 
 const buttonVisualLocal: Record<MouseButton, Readonly<MousePosition>> = {
   left: { x: -10, y: -17 },
@@ -97,14 +115,16 @@ const clickEffectStyles: Record<'pink' | 'teal', Record<MouseButton, ClickEffect
   },
 };
 
-function mouseAngle(devicesFacePet: boolean): number {
-  return devicesFacePet ? Math.PI + keyboardDepthAngle : 0.12;
+function mouseAngle(devicesFacePet: boolean, mouseOnRight: boolean): number {
+  // 鼠标始终朝键盘一侧微倾；反向时整体旋转 180° 面向桌宠。
+  if (devicesFacePet) return mouseOnRight ? Math.PI - keyboardDepthAngle : Math.PI + keyboardDepthAngle;
+  return mouseOnRight ? -0.12 : 0.12;
 }
 
 function mouseLocalToScene(
-  position: MousePosition, localX: number, localY: number, devicesFacePet: boolean,
+  position: MousePosition, localX: number, localY: number, devicesFacePet: boolean, mouseOnRight: boolean,
 ): MousePosition {
-  const angle = mouseAngle(devicesFacePet);
+  const angle = mouseAngle(devicesFacePet, mouseOnRight);
   const cos = Math.cos(angle);
   const sin = Math.sin(angle);
   return {
@@ -114,18 +134,19 @@ function mouseLocalToScene(
 }
 
 function mouseButtonPoint(
-  position: MousePosition, button: MouseButton, devicesFacePet: boolean,
+  position: MousePosition, button: MouseButton, devicesFacePet: boolean, mouseOnRight: boolean,
 ): MousePosition {
   const local = buttonVisualLocal[button];
-  return mouseLocalToScene(position, local.x, local.y, devicesFacePet);
+  return mouseLocalToScene(position, local.x, local.y, devicesFacePet, mouseOnRight);
 }
 
 export function mouseGripPoint(
   position: MousePosition,
   devicesFacePet = false,
   pressed: MouseButtonDepths = emptyMouseButtonDepths,
+  mouseOnRight = false,
 ): MousePosition {
-  const rest = devicesFacePet ? restGripLocal.reversed : restGripLocal.normal;
+  const rest = restGrip(devicesFacePet, mouseOnRight);
   let localX = rest.x;
   let localY = rest.y;
   const total = pressed.left + pressed.middle + pressed.right;
@@ -144,7 +165,7 @@ export function mouseGripPoint(
     localX = mix(rest.x, targetX, weight);
     localY = mix(rest.y, targetY, weight);
   }
-  return mouseLocalToScene(position, localX, localY, devicesFacePet);
+  return mouseLocalToScene(position, localX, localY, devicesFacePet, mouseOnRight);
 }
 
 export function addMouseClickEffect(
@@ -152,9 +173,10 @@ export function addMouseClickEffect(
   button: MouseButton,
   position: MousePosition,
   devicesFacePet: boolean,
+  mouseOnRight: boolean,
   now = performance.now(),
 ): void {
-  const origin = mouseButtonPoint(position, button, devicesFacePet);
+  const origin = mouseButtonPoint(position, button, devicesFacePet, mouseOnRight);
   const sideBias = button === 'middle' ? 0 : Math.sign(origin.x - position.x) * 5;
   const recentSameButton = effects.filter(effect => effect.button === button && now - effect.startedAt < 220).length;
   const jitter = recentSameButton === 0 ? 0 : (recentSameButton % 2 === 1 ? -1 : 1) * 4;
@@ -173,11 +195,12 @@ export function drawMouse(
   position: MousePosition,
   pink: boolean,
   devicesFacePet: boolean,
+  mouseOnRight: boolean,
   pressed: MouseButtonDepths = emptyMouseButtonDepths,
 ): void {
   ctx.save();
   ctx.translate(position.x, position.y);
-  ctx.rotate(mouseAngle(devicesFacePet));
+  ctx.rotate(mouseAngle(devicesFacePet, mouseOnRight));
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
   ctx.strokeStyle = ink;

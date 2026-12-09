@@ -53,6 +53,8 @@ fn main() {
             #[cfg(any(windows, target_os = "macos"))]
             desktop::pet_menu_state,
             #[cfg(any(windows, target_os = "macos"))]
+            desktop::pet_menu_ready,
+            #[cfg(any(windows, target_os = "macos"))]
             desktop::close_pet_menu,
             #[cfg(target_os = "macos")]
             desktop::set_macos_input,
@@ -65,10 +67,10 @@ fn main() {
                         desktop::note_pet_menu_focus(window.app_handle());
                     }
                     tauri::WindowEvent::Focused(false) => {
-                        if desktop::should_destroy_pet_menu_on_blur(window.app_handle()) {
+                        if desktop::should_hide_pet_menu_on_blur(window.app_handle()) {
                             let app = window.app_handle().clone();
                             tauri::async_runtime::spawn_blocking(move || {
-                                desktop::destroy_pet_menu(&app);
+                                desktop::hide_pet_menu(&app);
                             });
                         }
                     }
@@ -89,6 +91,14 @@ fn main() {
                 match event {
                     tauri::WindowEvent::Focused(focused) => {
                         desktop::set_settings_focus(window.app_handle(), *focused);
+                    }
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        // 设置窗口常驻：关闭按钮只隐藏，再次打开不需要重建 WebView。
+                        api.prevent_close();
+                        let app = window.app_handle().clone();
+                        tauri::async_runtime::spawn_blocking(move || {
+                            desktop::hide_settings(&app);
+                        });
                     }
                     tauri::WindowEvent::Destroyed => {
                         desktop::set_settings_focus(window.app_handle(), false);

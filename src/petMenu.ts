@@ -1,4 +1,3 @@
-import './petMenu.css';
 import type { Character } from './bearScene';
 import { tauri, type PetPreferences } from './desktopApi';
 
@@ -143,7 +142,21 @@ function applyExpand(left: boolean) {
 }
 
 let closing = false;
-if (tauri) stage.style.visibility = 'hidden';
+let revealTimer: number | undefined;
+
+function reveal() {
+  if (revealTimer !== undefined) {
+    window.clearTimeout(revealTimer);
+    revealTimer = undefined;
+  }
+  stage.style.visibility = '';
+}
+
+if (tauri) {
+  // 菜单窗口已预热并复用，状态读取只需一次 IPC；兜底定时器保证任何情况下都不会长时间空白。
+  stage.style.visibility = 'hidden';
+  revealTimer = window.setTimeout(reveal, 120);
+}
 
 async function refresh() {
   if (!tauri) return;
@@ -154,7 +167,7 @@ async function refresh() {
     pause.textContent = paused ? '恢复键鼠响应' : '暂停键鼠响应';
     pause.dataset.action = paused ? 'resume' : 'pause';
   } finally {
-    stage.style.visibility = '';
+    reveal();
   }
 }
 
@@ -321,3 +334,17 @@ window.addEventListener('focus', opened);
 window.addEventListener('blur', closeSubmenus);
 if (document.hasFocus()) opened();
 else void refresh().catch(console.error);
+
+// 样式与字体就绪后通知后端：预热窗口可以安全挂起，显示时也不会再出现无样式的一帧。
+async function signalReady(): Promise<void> {
+  try {
+    await document.fonts?.ready;
+  } catch {
+    // 字体加载失败不影响菜单显示。
+  }
+  requestAnimationFrame(() => {
+    void tauri?.core.invoke('pet_menu_ready').catch(() => {});
+  });
+}
+
+void signalReady();
