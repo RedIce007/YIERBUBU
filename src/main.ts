@@ -1,10 +1,11 @@
 import './style.css';
 import {
   defaultKeyboardLayout, isKeyboardLayout, isMainTypingKey, keyAtPoint, keyForCode, keyHand, keyPoint, keyPosition,
-  type KeyboardLayout, type KeyPlacement,
+  mirrorAcrossKeyboard, type KeyboardLayout, type KeyPlacement,
 } from './keyboard';
 import {
   addMouseClickEffect, drawMouseClickEffects, emptyMouseButtonDepths, mouseGripPoint, mouseHomeFor,
+  workstationShiftForRightMouse,
   type MouseButton, type MouseClickEffect, type MousePosition,
 } from './mouse';
 import { drawBearScene, drawSceneChair, scene, type Character, type HeadHitArea, type HeadRubMotion, type PawMotion } from './bearScene';
@@ -279,12 +280,13 @@ async function startBearScene(
   const depths = new Map<KeyPlacement, number>();
   const initialLayout: KeyboardLayout = layoutControl && isKeyboardLayout(layoutControl.value)
     ? layoutControl.value : defaultKeyboardLayout;
-  const mouse = { ...mouseHomeFor(initialLayout) };
+  const mouse = { ...mouseHomeFor(initialLayout, true) };
   const workstation = {
     pressDepths: depths,
     mouse,
     mouseButtons: { ...emptyMouseButtonDepths },
     devicesFacePet: false,
+    mouseOnRight: true,
     keyboardLayout: initialLayout,
   };
   let character = syncCharacter();
@@ -354,11 +356,12 @@ async function startBearScene(
       character = settings.preferences.character;
       projectionEnabled = settings.preferences.keyProjection;
       workstation.devicesFacePet = settings.preferences.devicesFacePet;
+      workstation.mouseOnRight = settings.preferences.mouseOnRight;
       passThroughCursor = settings.passThroughCursor ?? null;
       if (isKeyboardLayout(settings.preferences.keyboardLayout)) {
         workstation.keyboardLayout = settings.preferences.keyboardLayout;
-        Object.assign(mouse, mouseHomeFor(workstation.keyboardLayout));
       }
+      Object.assign(mouse, mouseHomeFor(workstation.keyboardLayout, workstation.mouseOnRight));
       setBaseOpacity(settings.preferences.opacity);
     } catch (error) {
       console.error('读取桌宠设置失败', error);
@@ -426,7 +429,7 @@ async function startBearScene(
   let pendingSleep = false;
   let lastLongIdle: LongIdleKind | null = null;
   let lastShortIdleEndedAt = -Infinity;
-  let shortIdleAttemptedForAt = -1;
+  let lastShortIdleAttemptAt = -Infinity;
   let shortIdleDelayMs = randomShortIdleDelay();
   let idleTimer: number | undefined;
   let idleTimerAt = Infinity;
@@ -475,10 +478,11 @@ async function startBearScene(
 
   function setKeyboardLayout(next: KeyboardLayout): void {
     if (workstation.keyboardLayout === next) return;
-    const prevHome = mouseHomeFor(workstation.keyboardLayout);
-    const nextHome = mouseHomeFor(next);
+    const prevHome = mouseHomeFor(workstation.keyboardLayout, workstation.mouseOnRight);
+    const nextHome = mouseHomeFor(next, workstation.mouseOnRight);
     workstation.keyboardLayout = next;
     mouse.x = Math.max(nextHome.x - 10, Math.min(nextHome.x + 10, mouse.x + (nextHome.x - prevHome.x)));
+    mouse.y = Math.max(nextHome.y - 12, Math.min(nextHome.y + 12, mouse.y + (nextHome.y - prevHome.y)));
     inputs.clear();
     motions.clear();
     depths.clear();
@@ -486,9 +490,10 @@ async function startBearScene(
     finishKeyTap(false);
     clearKeyProjections();
     clearMouseClickEffects();
-    if (left.target === 'mouse') left.from = null;
-    else updateHand(left, null, 0);
-    updateHand(right, null, 0);
+    for (const paw of [left, right]) {
+      if (paw.target === 'mouse') paw.from = null;
+      else updateHand(paw, null, 0);
+    }
     clearTypingIdle();
     scheduleMotion();
   }
@@ -535,8 +540,12 @@ async function startBearScene(
   }
 
   function nextShortIdleAt(): number {
-    if (shortIdleAttemptedForAt === lastActivityAt) return Infinity;
-    return Math.max(lastActivityAt + shortIdleDelayMs, lastShortIdleEndedAt + shortIdleCooldownMs);
+    // 做完一个动作后只休息一小会儿就抽选下一个；抽选落空也照样再试，待机时能一个接一个地表演。
+    return Math.max(
+      lastActivityAt + shortIdleDelayMs,
+      lastShortIdleEndedAt + shortIdleCooldownMs,
+      lastShortIdleAttemptAt + shortIdleCooldownMs,
+    );
   }
 
   function nextIdleWaitMs(now: number): number {
@@ -633,6 +642,7 @@ async function startBearScene(
       if (canvasProjections.length) {
         ctx.save();
         ctx.setTransform(canvas.width / scene.width, 0, 0, canvas.height / scene.height, 0, 0);
+        ctx.translate(-sceneShiftX(), 0);
         drawCanvasKeyProjections(ctx, canvasProjections, performance.now());
         ctx.restore();
       }
@@ -685,6 +695,8 @@ async function startBearScene(
     if (frameBuffer) ctx.reset?.();
     ctx.setTransform(canvas.width / scene.width, 0, 0, canvas.height / scene.height, 0, 0);
     ctx.clearRect(0, 0, scene.width, scene.height);
+    // 鼠标在右侧时整套工位左移：键盘与桌宠一起平移，爪子、键帽、投影的相对位置保持不变。
+    ctx.translate(-sceneShiftX(), 0);
     if (exitStartedAt !== null) {
       const elapsed = Math.min(now - exitStartedAt, exitMs);
       headHitArea = null;
@@ -833,7 +845,7 @@ async function startBearScene(
       if (now >= lastActivityAt + idleDelayMs) {
         startIdle(pickLongIdle(now), now);
       } else if (now >= nextShortIdleAt()) {
-        shortIdleAttemptedForAt = lastActivityAt;
+        lastShortIdleAttemptAt = now;
         shortIdleDelayMs = randomShortIdleDelay();
         if (Math.random() < shortIdleTriggerChance) {
           startIdle(pickShortIdle(character), now);
@@ -922,12 +934,24 @@ async function startBearScene(
     render();
   }
 
+  function mouseHand(): 'left' | 'right' {
+    // 鼠标在哪一侧，就由画面那一侧的爪子握持。
+    return workstation.mouseOnRight ? 'right' : 'left';
+  }
+
+  /** 鼠标在右侧时整套工位向左平移，绘制与命中测试都按这个偏移换算。 */
+  function sceneShiftX(): number {
+    return workstation.mouseOnRight ? workstationShiftForRightMouse : 0;
+  }
+
   function keyForMousePaw(mouseActive: boolean): KeyMotion | null {
     let target: KeyMotion | null = null;
-    // 右爪在画面左侧。交给鼠标后，按键剩余的回弹不再抢回这只爪。
+    const hand = mouseHand();
+    const paw = hand === 'left' ? left : right;
+    // 交给鼠标的那只爪，按键剩余的回弹不再抢回这只爪。
     for (const motion of motions.values()) {
-      if (keyHand(motion.key, workstation.devicesFacePet, motion.expandedMousePaw) !== 'left') continue;
-      const finishingRelease = !mouseActive && left.target === motion.key;
+      if (keyHand(motion.key, workstation.devicesFacePet, motion.expandedMousePaw) !== hand) continue;
+      const finishingRelease = !mouseActive && paw.target === motion.key;
       if (motion.holds > 0 || motion.completingTap || motion.progress > keyReleaseForMouse || finishingRelease) {
         target = motion;
       }
@@ -941,14 +965,17 @@ async function startBearScene(
     workstation.mouseButtons.left = mouseButtons.left.progress;
     workstation.mouseButtons.right = mouseButtons.right.progress;
     workstation.mouseButtons.middle = mouseButtons.middle.progress;
-    const leftKeyMotion = keyForMousePaw(mouseActive);
-    let leftTarget = keyTarget(leftKeyMotion, devicesFacePet, keyboardLayout);
-    let rightTarget: KeyMotion | null = null;
+    const hand = mouseHand();
+    const mousePaw = hand === 'left' ? left : right;
+    const keyPaw = hand === 'left' ? right : left;
+    const mouseKeyMotion = keyForMousePaw(mouseActive);
+    let mouseTarget = keyTarget(mouseKeyMotion, devicesFacePet, keyboardLayout);
+    let keyMotion: KeyMotion | null = null;
     let activeKey: KeyPlacement | undefined;
     depths.clear();
     for (const [key, motion] of motions) {
       // 顺序按最近一次按下更新。每只爪优先照顾自己这侧最后按的键。
-      if (keyHand(key, devicesFacePet, motion.expandedMousePaw) === 'right') rightTarget = motion;
+      if (keyHand(key, devicesFacePet, motion.expandedMousePaw) !== hand) keyMotion = motion;
       if (motion.holds > 0 || motion.completingTap) activeKey = key;
       const depth = pressDepthAt(motion.progress);
       if (depth > 0) depths.set(key, depth);
@@ -957,9 +984,9 @@ async function startBearScene(
     if (activeKey || motions.size === 0) gazeKey = activeKey;
 
     let mouseMoving = false;
-    if (!leftTarget && (mouseActive || left.target === 'mouse')) {
+    if (!mouseTarget && (mouseActive || mousePaw.target === 'mouse')) {
       const goal = mouseActive ? 1 : 0;
-      const swing = approach(left.pose?.swing ?? 0, goal, immediate ? 1 : 1 - Math.exp(-18 * seconds), 0.004);
+      const swing = approach(mousePaw.pose?.swing ?? 0, goal, immediate ? 1 : 1 - Math.exp(-18 * seconds), 0.004);
       mouseMoving = swing !== goal;
       if (swing > 0) {
         const clickPress = Math.max(
@@ -967,10 +994,10 @@ async function startBearScene(
           workstation.mouseButtons.right,
           workstation.mouseButtons.middle,
         );
-        leftTarget = {
+        mouseTarget = {
           id: 'mouse',
           pose: {
-            aim: mouseGripPoint(mouse, devicesFacePet, workstation.mouseButtons),
+            aim: mouseGripPoint(mouse, devicesFacePet, workstation.mouseButtons, workstation.mouseOnRight),
             swing,
             pressDepth: clickPress * 0.25,
             mouseGrip: 1,
@@ -978,14 +1005,18 @@ async function startBearScene(
         };
       }
     }
-    const leftMoving = updateHand(left, leftTarget, seconds);
-    const rightMoving = updateHand(right, keyTarget(rightTarget, devicesFacePet, keyboardLayout), seconds);
+    const mousePawMoving = updateHand(mousePaw, mouseTarget, seconds);
+    const keyPawMoving = updateHand(keyPaw, keyTarget(keyMotion, devicesFacePet, keyboardLayout), seconds);
     let typingGoal = 0;
     if (!mouseActive && !headRubGesture && !cheekPinchGesture) {
       const now = performance.now();
-      const leftMain = leftKeyMotion ? isMainTypingKey(leftKeyMotion.key) : leftMainUntil > now;
-      const rightMain = rightTarget ? isMainTypingKey(rightTarget.key) : rightMainUntil > now;
-      if (leftMain && rightMain) typingGoal = 1;
+      const mouseMain = mouseKeyMotion
+        ? isMainTypingKey(mouseKeyMotion.key)
+        : (hand === 'left' ? leftMainUntil : rightMainUntil) > now;
+      const keyMain = keyMotion
+        ? isMainTypingKey(keyMotion.key)
+        : (hand === 'left' ? rightMainUntil : leftMainUntil) > now;
+      if (mouseMain && keyMain) typingGoal = 1;
     }
     const typingBlend = immediate ? 1 : 1 - Math.exp(-(typingGoal > typingLean ? 12 : 8) * seconds);
     typingLean = approach(typingLean, typingGoal, typingBlend, 0.004);
@@ -1012,7 +1043,7 @@ async function startBearScene(
     if (cheekPinch.amount === 0) cheekPinch.returning = false;
     const pinchMoving = cheekPinch.x !== pinchX || cheekPinch.y !== pinchY || cheekPinch.amount !== pinchAmount;
     render();
-    return leftMoving || rightMoving || mouseMoving || typingMoving || headMoving || pinchMoving;
+    return mousePawMoving || keyPawMoving || mouseMoving || typingMoving || headMoving || pinchMoving;
   }
 
   function animate(time: number): void {
@@ -1150,7 +1181,7 @@ async function startBearScene(
       if (frameBuffer && nativeFrameEnabled) {
         addCanvasKeyProjection(canvasProjections, key, character, workstation.devicesFacePet, workstation.keyboardLayout);
       } else {
-        showKeyProjection(projectionLayer, key, character, workstation.devicesFacePet, workstation.keyboardLayout);
+        showKeyProjection(projectionLayer, key, character, workstation.devicesFacePet, workstation.keyboardLayout, sceneShiftX());
       }
     }
     updateInput(motion);
@@ -1215,7 +1246,7 @@ async function startBearScene(
         motion.held = true;
         motion.completingTap = true;
         if (!fishingFrameVisible && !characterSwitch && entranceStartedAt === null && exitStartedAt === null) {
-          addMouseClickEffect(mouseClickEffects, button, mouse, workstation.devicesFacePet, performance.now());
+          addMouseClickEffect(mouseClickEffects, button, mouse, workstation.devicesFacePet, workstation.mouseOnRight, performance.now());
         }
         status.textContent = `${character}点击鼠标${mouseButtonLabels[button]}`;
       }
@@ -1232,8 +1263,8 @@ async function startBearScene(
     if (headRubGesture || cheekPinchGesture) return;
     clearTypingIdle();
     if (!keyForMousePaw(true)) {
-      // 换算桌面上的相对位移，在键盘左侧给鼠标留一小块活动范围；键鼠反向时轨迹同步旋转 180°。
-      const home = mouseHomeFor(workstation.keyboardLayout);
+      // 换算桌面上的相对位移，在鼠标所属一侧给一小块活动范围；键鼠反向时轨迹同步旋转 180°。
+      const home = mouseHomeFor(workstation.keyboardLayout, workstation.mouseOnRight);
       const direction = workstation.devicesFacePet ? -1 : 1;
       const dx = direction * deltaX * scene.width / Math.max(1, canvas.clientWidth) * 0.18;
       const dy = direction * deltaY * scene.height / Math.max(1, canvas.clientHeight) * 0.18;
@@ -1308,7 +1339,7 @@ async function startBearScene(
   function scenePoint(event: PointerEvent): MousePosition {
     const box = canvas.getBoundingClientRect();
     return {
-      x: (event.clientX - box.left) * scene.width / box.width,
+      x: (event.clientX - box.left) * scene.width / box.width + sceneShiftX(),
       y: (event.clientY - box.top) * scene.height / box.height,
     };
   }
@@ -1505,17 +1536,23 @@ async function startBearScene(
     });
     void petWindow.listen<PetPreferences>('pet-preferences', ({ payload }) => {
       setBaseOpacity(payload.opacity);
-      if (workstation.devicesFacePet !== payload.devicesFacePet) {
+      const sideChanged = workstation.mouseOnRight !== payload.mouseOnRight;
+      const directionChanged = workstation.devicesFacePet !== payload.devicesFacePet;
+      if (sideChanged || directionChanged) {
         workstation.devicesFacePet = payload.devicesFacePet;
-        const home = mouseHomeFor(workstation.keyboardLayout);
-        mouse.x = 2 * home.x - mouse.x;
-        mouse.y = 2 * home.y - mouse.y;
+        workstation.mouseOnRight = payload.mouseOnRight;
+        // 只有换边时鼠标才镜像到键盘另一侧；仅改朝向时原地旋转。
+        const home = mouseHomeFor(workstation.keyboardLayout, workstation.mouseOnRight);
+        const next = sideChanged ? mirrorAcrossKeyboard(mouse.x, mouse.y, workstation.keyboardLayout) : mouse;
+        mouse.x = Math.max(home.x - 10, Math.min(home.x + 10, next.x));
+        mouse.y = Math.max(home.y - 12, Math.min(home.y + 12, next.y));
         finishKeyTap(false);
         clearKeyProjections();
         clearMouseClickEffects();
-        if (left.target === 'mouse') left.from = null;
-        else updateHand(left, null, 0);
-        updateHand(right, null, 0);
+        for (const paw of [left, right]) {
+          if (paw.target === 'mouse') paw.from = null;
+          else updateHand(paw, null, 0);
+        }
         clearTypingIdle();
         scheduleMotion();
       }

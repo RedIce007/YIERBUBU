@@ -2,7 +2,7 @@ import {
   drawKeyboard, keyboardCenterX, referenceKeyPoint, typingShiftFor,
   type Facing, type KeyboardLayout, type KeyPlacement,
 } from './keyboard';
-import { drawMouse, mouseHome, type MouseButtonDepths, type MousePosition } from './mouse';
+import { drawMouse, mouseHomeFor, type MouseButtonDepths, type MousePosition } from './mouse';
 import { drawSwivelChair, type ChairMotion } from './swivelChair';
 import { drawChairFeet, drawChairHands, drawChairTorso, seatedWeight } from './chairLimbs';
 import { clipAboveDesk, drawFishingDesk, drawFishingFeet, drawScoopingFish } from './fishing';
@@ -292,28 +292,31 @@ interface HeadRenderResult {
 }
 
 function drawHead(
-  ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose | null,
+  ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose | null, mouseOnRight: boolean,
   bothExtended: number, neckLift: number, character: Character, facing: Facing, rub: HeadRubMotion,
   sweat: SweatMotion | null, bodyPaths: readonly Path2D[] | undefined, gather = 0, align = 0,
   deskIdle?: BearIdlePose | null, gazeOffset?: Point,
 ): HeadRenderResult {
   const rightReach = right?.reach ?? 0;
-  const rightTurn = rightReach * (right?.headTurn ?? 0);
-  const rightDip = rightReach * mix(0.22, 0.78, right?.headDip ?? 0);
+  // 握鼠标的那只爪不参与按键伸展：正向时鼠标在画面右侧，反向时在左侧。
+  const mouseReach = mouseOnRight ? (right?.mouseReach ?? 0) : left.mouseReach;
+  const leftKeyReach = mouseOnRight ? left.reach : left.reach - left.mouseReach;
+  const rightKeyReach = mouseOnRight ? rightReach - mouseReach : rightReach;
+  const rightTurn = rightKeyReach * (right?.headTurn ?? 0);
+  const rightDip = rightKeyReach * mix(0.22, 0.78, right?.headDip ?? 0);
   const rightPress = right?.pressDepth ?? 0;
-  const leftKeyReach = left.reach - left.mouseReach;
   const leftTurn = leftKeyReach * (1 - 0.48 * rightReach);
   const leftPress = left.pressDepth * (1 - 0.48 * rightReach);
-  const dip = Math.max(leftKeyReach, 0.2 * left.mouseReach, rightDip);
+  const dip = Math.max(leftKeyReach, 0.2 * mouseReach, rightDip);
   const centered = facing === 'center';
   const lookingDown = facing !== 'left';
-  const headDrop = Math.max(3 * leftKeyReach, 1.2 * left.mouseReach, rightReach * mix(0.7, 5.8, right?.headDip ?? 0));
+  const headDrop = Math.max(3 * leftKeyReach, 1.2 * mouseReach, rightKeyReach * mix(0.7, 5.8, right?.headDip ?? 0));
   const rightForward = right?.forwardReach ?? 0;
   const lean = 4 * Math.max(left.forwardReach, rightForward) + 2 * Math.min(left.forwardReach, rightForward);
   const pressDrop = 1.5 * Math.max(left.pressDepth, 0.53 * rightPress);
   // 双爪伸出时由躯干撑高颈部。触键时头仍然会跟着按键深度轻点。
   const pairedNod = 1 + 1.4 * Math.max(left.forwardReach, rightForward) + 0.8 * Math.max(left.pressDepth, rightPress);
-  const keyNod = lookingDown ? 2 * Math.max(leftKeyReach, rightReach) : 0;
+  const keyNod = lookingDown ? 2 * Math.max(leftKeyReach, rightKeyReach) : 0;
   const drop = mix(headDrop + lean + pressDrop, pairedNod, bothExtended) - neckLift + keyNod;
   // 右爪敲近键时只轻点头，越往外够才略微侧转，颈部仍贴着身体。
   const angle = -0.035 * leftTurn - 0.018 * leftPress + 0.021 * rightTurn + 0.005 * rightPress * (right?.headTurn ?? 0);
@@ -430,7 +433,7 @@ function drawHead(
   if (rub.amount < 1) {
     ctx.save();
     ctx.globalAlpha *= 1 - rub.amount;
-    const baseGazeX = centered ? 11 : -2 * leftTurn - 0.7 * left.mouseReach + 1.2 * rightTurn;
+    const baseGazeX = centered ? 11 : -2 * leftTurn + 1.2 * rightTurn - 0.7 * (mouseOnRight ? -mouseReach : mouseReach);
     const baseGazeY = 2.5 * dip + (lookingDown ? 6 : 0);
     const gazeX = baseGazeX + (phone?.gazeX ?? 0) + (gazeOffset?.x ?? 0);
     const gazeY = baseGazeY + (phone?.gazeY ?? sleep?.gazeY ?? 0) + (gazeOffset?.y ?? 0);
@@ -757,7 +760,8 @@ function drawPaws(
     ctx.save();
     ctx.translate(240, 0);
     ctx.scale(-1, 1);
-    const paw = drawFrontPaw(ctx, right, overlap);
+    // 镜像爪握鼠标时同样把肩位轮廓延伸到脸颊后方。
+    const paw = drawFrontPaw(ctx, right, Math.max(overlap, right.mouseReach));
     ctx.restore();
     if (bodyPaths) {
       const mirrored = new Path2D();
@@ -793,18 +797,20 @@ export interface Workstation {
   mouse: MousePosition;
   mouseButtons?: MouseButtonDepths;
   devicesFacePet: boolean;
+  mouseOnRight: boolean;
   keyboardLayout: KeyboardLayout;
 }
 
 export function drawWorkstation(
-  ctx: CanvasRenderingContext2D, { pressDepths, mouse, mouseButtons, devicesFacePet, keyboardLayout }: Workstation,
+  ctx: CanvasRenderingContext2D,
+  { pressDepths, mouse, mouseButtons, devicesFacePet, mouseOnRight, keyboardLayout }: Workstation,
   character: Character, opacity = 1,
 ): void {
   if (opacity === 0) return;
   ctx.save();
   ctx.globalAlpha *= opacity;
   drawKeyboard(ctx, pressDepths, character, devicesFacePet, keyboardLayout);
-  drawMouse(ctx, mouse, character === '一二', devicesFacePet, mouseButtons);
+  drawMouse(ctx, mouse, character === '一二', devicesFacePet, mouseOnRight, mouseButtons);
   ctx.restore();
 }
 
@@ -828,17 +834,23 @@ export function drawBearScene(
   const leftReach = smoothStep(leftMotion?.swing ?? 0) * pawFree;
   // 抠鼻的爪子收回来时，画面右侧的爪子才逐渐接过按键。
   const rightReach = smoothStep(rightMotion?.swing ?? 0) * pawFree * (1 - (nosePick?.lift ?? 0));
-  const mouseReach = leftReach * (leftMotion?.mouseGrip ?? 0);
-  const leftKeyReach = leftReach - mouseReach;
-  const bothExtended = smoothStep(Math.min(leftKeyReach, rightReach) / 0.86);
+  // 鼠标在哪一侧由设置决定：右侧由画面右侧的爪子握持，左侧由左侧的爪子握持。
+  const mouseOnRight = workstation.mouseOnRight;
+  const mouseMotion = mouseOnRight ? rightMotion : leftMotion;
+  const mouseReach = (mouseOnRight ? rightReach : leftReach) * (mouseMotion?.mouseGrip ?? 0);
+  const leftKeyReach = mouseOnRight ? leftReach : leftReach - mouseReach;
+  const rightKeyReach = mouseOnRight ? rightReach - mouseReach : rightReach;
+  const bothExtended = smoothStep(Math.min(leftKeyReach, rightKeyReach) / 0.86);
   const neckLift = 5 * bothExtended;
 
   // 上身绕坐姿下方倾向鼠标或长键盘的主打字区，双爪用新坐标换算落点，仍能对准鼠标和键帽。
-  const lean = mouseReach * (1 - 0.18 * rightReach);
-  const towardMouse = 15 + (mouseHome.x - mouse.x) * 0.25;
+  const lean = mouseReach * (1 - 0.18 * (mouseOnRight ? leftKeyReach : rightKeyReach));
+  const home = mouseHomeFor(workstation.keyboardLayout, mouseOnRight);
+  const leanSide = mouseOnRight ? 1 : -1;
+  const towardMouse = 15 + (mouseOnRight ? mouse.x - home.x : home.x - mouse.x) * 0.25;
   let bodyTransform = lean > 0 ? bearToScene
-    .translate(-towardMouse * lean, (1.6 + (mouse.y - mouseHome.y) * 0.1) * lean)
-    .translate(120, 172).rotate(-6 * lean).translate(-120, -172) : bearToScene;
+    .translate(leanSide * towardMouse * lean, (1.6 + (mouse.y - home.y) * 0.1) * lean)
+    .translate(120, 172).rotate(leanSide * 6 * lean).translate(-120, -172) : bearToScene;
   const typingShiftX = typingLean > 0
     ? typingShiftFor(workstation.keyboardLayout, workstation.devicesFacePet)
       * typingLean * pawFree * (1 - seatBlend) * (1 - mouseReach)
@@ -851,12 +863,14 @@ export function drawBearScene(
   let toBear = bodyTransform === bearToScene ? sceneToBear : bodyTransform.inverse();
   let frontOverlap = 0;
   if (rightMotion && rightReach > 0) {
-    // 够右上角时重心先跟向键帽，避免前爪从脸颊下方横拉出去。
+    // 够右上角时重心先跟向键帽，避免前爪从脸颊下方横拉出去。握鼠标时走肩位外开的姿态，不套用这套前置轮廓。
     const target = toBear.transformPoint(rightMotion.aim);
+    const keyReach = (1 - (rightMotion.mouseGrip ?? 0)) * rightReach;
     const outward = smoothStep((target.x - 161) / 47);
     const backRow = 1 - smoothStep((target.y - 190) / 24);
-    frontOverlap = smoothStep((target.x - 145) / 30) * backRow * smoothStep((rightReach - 0.12) / 0.5);
-    const shift = rightReach * outward * backRow * (1 - 0.45 * leftReach);
+    frontOverlap = smoothStep((target.x - 145) / 30) * backRow * smoothStep((keyReach - 0.12) / 0.5)
+      * (1 - (rightMotion.mouseGrip ?? 0));
+    const shift = keyReach * outward * backRow * (1 - 0.45 * leftReach);
     const extraShift = Math.max(0, 16 * shift - Math.max(0, typingShiftX));
     if (extraShift > 0) {
       bodyTransform = bodyTransform.translate(extraShift, 0)
@@ -1012,7 +1026,7 @@ export function drawBearScene(
     drawChairFeet(ctx, character, chair, tabletop, true);
     ctx.restore();
   }
-  const head = drawHead(ctx, left, right, bothExtended, neckLift, character, headFacing, rub, sweat, bodyPaths,
+  const head = drawHead(ctx, left, right, mouseOnRight, bothExtended, neckLift, character, headFacing, rub, sweat, bodyPaths,
     chair?.swivel ?? 0, chair?.headAlign, deskIdle, gazeOffset);
   ctx.restore();
   if (nosePick) {

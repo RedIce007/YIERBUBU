@@ -31,6 +31,11 @@ const OPACITY_RANGE: std::ops::RangeInclusive<u16> = 10..=100;
 const PASS_THROUGH_POLL_INTERVAL: Duration = Duration::from_millis(50);
 #[cfg(any(windows, target_os = "macos"))]
 const PET_MENU_ROOT_WIDTH: f64 = 180.0;
+/// 启动后预热菜单窗口的延迟：让第一次右键也不必等待 WebView 创建。
+#[cfg(any(windows, target_os = "macos"))]
+const PET_MENU_PREWARM_DELAY: Duration = Duration::from_millis(1500);
+/// 启动后预热设置窗口的延迟：错开菜单窗口的创建，避免同时拉起两个 WebView。
+const SETTINGS_PREWARM_DELAY: Duration = Duration::from_millis(3000);
 #[cfg(windows)]
 const WEBVIEW_SUSPEND_DELAY: Duration = Duration::from_millis(80);
 #[cfg(target_os = "macos")]
@@ -85,6 +90,7 @@ struct Preferences {
     devices_face_pet: bool,
     keyboard_layout: KeyboardLayout,
     update_mode: UpdateMode,
+    mouse_on_right: bool,
 }
 
 impl Default for Preferences {
@@ -98,6 +104,7 @@ impl Default for Preferences {
             devices_face_pet: false,
             keyboard_layout: KeyboardLayout::default(),
             update_mode: UpdateMode::Manual,
+            mouse_on_right: true,
         }
     }
 }
@@ -113,6 +120,8 @@ pub enum PreferenceChange {
     DevicesFacePet(bool),
     KeyboardLayout(KeyboardLayout),
     UpdateMode(UpdateMode),
+    MouseOnRight(bool),
+    Autostart(bool),
     #[cfg(target_os = "macos")]
     OverFullscreen(bool),
 }
@@ -203,6 +212,8 @@ pub struct Desktop {
     pet_menu_expand_left: AtomicBool,
     #[cfg(any(windows, target_os = "macos"))]
     pet_menu_focused: AtomicBool,
+    #[cfg(any(windows, target_os = "macos"))]
+    pet_menu_ready: AtomicBool,
     #[cfg(target_os = "linux")]
     context_menu: OnceLock<ContextMenu>,
     #[cfg(windows)]
@@ -497,6 +508,8 @@ pub fn set_pet_preference(
         PreferenceChange::DevicesFacePet(value) => file.saved.preferences.devices_face_pet = value,
         PreferenceChange::KeyboardLayout(value) => file.saved.preferences.keyboard_layout = value,
         PreferenceChange::UpdateMode(value) => file.saved.preferences.update_mode = value,
+        PreferenceChange::MouseOnRight(value) => file.saved.preferences.mouse_on_right = value,
+        PreferenceChange::Autostart(_) => unreachable!(),
         #[cfg(target_os = "macos")]
         PreferenceChange::OverFullscreen(value) => file.saved.macos_over_fullscreen = value,
     }
@@ -529,6 +542,7 @@ pub fn set_pet_preference(
             | PreferenceChange::KeyProjection(_)
             | PreferenceChange::DevicesFacePet(_)
             | PreferenceChange::KeyboardLayout(_)
+            | PreferenceChange::MouseOnRight(_)
     ) {
         app.emit("pet-preferences", preferences)
             .map_err(|error| error.to_string())?;
@@ -600,10 +614,18 @@ pub async fn open_pet_settings(app: AppHandle) -> Result<(), String> {
 fn show_settings(app: &AppHandle) -> tauri::Result<()> {
     let desktop = app.state::<Desktop>();
     let _opening = desktop.settings_window.lock().unwrap();
+    let window = ensure_settings_window(app)?;
+    window.unminimize()?;
+    window.show()?;
+    window.set_focus()
+}
+
+/// 复用已存在的设置窗口，没有时才创建：窗口常驻后再次打开不需要重新加载页面。
+fn ensure_settings_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     if let Some(window) = app.get_webview_window("settings") {
-        window.unminimize()?;
-        window.show()?;
-        return window.set_focus();
+        #[cfg(windows)]
+        set_aux_webview_suspended(&window, false);
+        return Ok(window);
     }
 
     let config = app
@@ -624,9 +646,7 @@ fn show_settings(app: &AppHandle) -> tauri::Result<()> {
         // Set the owner at creation so the shell never sees an independent taskbar window.
         builder.owner_raw(tray_owner(&tray)?)
     };
-    let window = builder.build()?;
-    window.show()?;
-    window.set_focus()
+    builder.build()
 }
 
 #[cfg(windows)]
@@ -731,6 +751,8 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         pet_menu_expand_left: AtomicBool::new(false),
         #[cfg(any(windows, target_os = "macos"))]
         pet_menu_focused: AtomicBool::new(false),
+        #[cfg(any(windows, target_os = "macos"))]
+        pet_menu_ready: AtomicBool::new(false),
         #[cfg(target_os = "linux")]
         context_menu: OnceLock::new(),
         #[cfg(windows)]
@@ -832,6 +854,9 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     if let Ok(position) = window.outer_position() {
         remember_position(app.handle(), position);
     }
+    #[cfg(any(windows, target_os = "macos"))]
+    prewarm_pet_menu(app.handle());
+    prewarm_settings(app.handle());
     crate::updater::schedule_startup_check(app.handle());
     Ok(())
 }
@@ -1215,7 +1240,7 @@ fn set_visible(window: &WebviewWindow, desktop: &Desktop, visible: bool) -> taur
         #[cfg(any(windows, target_os = "macos"))]
         {
             let app = window.app_handle().clone();
-            async_runtime::spawn_blocking(move || destroy_pet_menu(&app));
+            async_runtime::spawn_blocking(move || hide_pet_menu(&app));
         }
         let _ = window.emit("pet-visible", false);
         window.hide()?;
@@ -1455,24 +1480,13 @@ fn show_pet_menu(window: &WebviewWindow, x: f64, y: f64) -> tauri::Result<()> {
         .store(expand_left, Ordering::Relaxed);
     desktop.pet_menu_focused.store(false, Ordering::Relaxed);
 
-    let menu = if let Some(existing) = app.get_webview_window("pet-menu") {
-        let _ = existing.emit("pet-menu-layout", expand_left);
-        existing
-    } else {
-        let builder = WebviewWindowBuilder::from_config(app, config)?;
-        #[cfg(windows)]
-        let builder = builder.owner(window)?;
-        #[cfg(target_os = "macos")]
-        let builder = builder.visible_on_all_workspaces(true);
-        let created = builder.build()?;
-        #[cfg(windows)]
-        clear_window_border(&created);
-        #[cfg(target_os = "macos")]
-        if desktop.file.lock().unwrap().saved.macos_over_fullscreen {
-            let _ = crate::dock_menu::set_overlay(&created, true);
-        }
-        created
-    };
+    let menu = ensure_pet_menu(app, window)?;
+    let _ = menu.emit("pet-menu-layout", expand_left);
+    // 页面样式与状态就绪后再显示，避免出现无样式的一帧。
+    let deadline = std::time::Instant::now() + Duration::from_millis(600);
+    while !desktop.pet_menu_ready.load(Ordering::Relaxed) && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(15));
+    }
 
     #[cfg(windows)]
     menu.set_position(PhysicalPosition::new(
@@ -1485,6 +1499,159 @@ fn show_pet_menu(window: &WebviewWindow, x: f64, y: f64) -> tauri::Result<()> {
     menu.set_focus()
 }
 
+/// 复用已存在的菜单窗口，没有时才创建，避免每次右键都付出 WebView 启动开销。
+#[cfg(any(windows, target_os = "macos"))]
+fn ensure_pet_menu(app: &AppHandle, owner: &WebviewWindow) -> tauri::Result<WebviewWindow> {
+    if let Some(existing) = app.get_webview_window("pet-menu") {
+        #[cfg(windows)]
+        set_aux_webview_suspended(&existing, false);
+        return Ok(existing);
+    }
+
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "pet-menu")
+        .expect("pet menu config")
+        .clone();
+    let builder = WebviewWindowBuilder::from_config(app, &config)?;
+    #[cfg(windows)]
+    let builder = builder.owner(owner)?;
+    #[cfg(target_os = "macos")]
+    let builder = builder.visible_on_all_workspaces(true);
+    let created = builder.build()?;
+    #[cfg(windows)]
+    clear_window_border(&created);
+    #[cfg(target_os = "macos")]
+    if app
+        .try_state::<Desktop>()
+        .is_some_and(|desktop| desktop.file.lock().unwrap().saved.macos_over_fullscreen)
+    {
+        let _ = crate::dock_menu::set_overlay(&created, true);
+    }
+    Ok(created)
+}
+
+/// 启动后预热一次菜单窗口，让第一次右键也能立即显示。
+#[cfg(any(windows, target_os = "macos"))]
+pub fn prewarm_pet_menu(app: &AppHandle) {
+    let handle = app.clone();
+    async_runtime::spawn(async move {
+        tokio::time::sleep(PET_MENU_PREWARM_DELAY).await;
+        let app = handle.clone();
+        let _ = async_runtime::spawn_blocking(move || {
+            let Some(main) = app.get_webview_window("main") else {
+                return;
+            };
+            let desktop = app.state::<Desktop>();
+            let _guard = desktop.pet_menu_window.lock().unwrap();
+            match ensure_pet_menu(&app, &main) {
+                // 页面就绪后由 pet_menu_ready 负责挂起；这里立刻挂起会冻结在样式加载之前。
+                Ok(_) => {}
+                Err(error) => eprintln!("failed to prewarm pet menu: {error}"),
+            }
+        })
+        .await;
+    });
+}
+
+/// 启动后预热一次设置窗口，避免第一次打开时重新创建 WebView 造成的卡顿与闪动。
+pub fn prewarm_settings(app: &AppHandle) {
+    let handle = app.clone();
+    async_runtime::spawn(async move {
+        tokio::time::sleep(SETTINGS_PREWARM_DELAY).await;
+        let app = handle.clone();
+        let _ = async_runtime::spawn_blocking(move || {
+            let desktop = app.state::<Desktop>();
+            let _guard = desktop.settings_window.lock().unwrap();
+            match ensure_settings_window(&app) {
+                Ok(window) => {
+                    #[cfg(windows)]
+                    set_aux_webview_suspended(&window, true);
+                }
+                Err(error) => eprintln!("failed to prewarm settings window: {error}"),
+            }
+        })
+        .await;
+    });
+}
+
+/// 菜单窗口常驻：关闭只隐藏并挂起 WebView，下次右键零创建开销。
+#[cfg(any(windows, target_os = "macos"))]
+pub fn hide_pet_menu(app: &AppHandle) {
+    let Some(desktop) = app.try_state::<Desktop>() else {
+        return;
+    };
+    desktop.pet_menu_focused.store(false, Ordering::Relaxed);
+    if let Some(menu) = app.get_webview_window("pet-menu") {
+        let _ = menu.hide();
+        #[cfg(windows)]
+        if desktop.pet_menu_ready.load(Ordering::Relaxed) {
+            set_aux_webview_suspended(&menu, true);
+        }
+    }
+}
+
+/// 菜单页面样式与字体就绪后调用：预热窗口此时可以安全挂起。
+#[cfg(any(windows, target_os = "macos"))]
+#[tauri::command]
+pub fn pet_menu_ready(app: AppHandle) {
+    let Some(desktop) = app.try_state::<Desktop>() else {
+        return;
+    };
+    desktop.pet_menu_ready.store(true, Ordering::Relaxed);
+    #[cfg(windows)]
+    if let Some(menu) = app.get_webview_window("pet-menu") {
+        if !menu.is_visible().unwrap_or(false) {
+            set_aux_webview_suspended(&menu, true);
+        }
+    }
+}
+
+/// 设置窗口常驻：关闭按钮只隐藏窗口，不销毁 WebView。
+pub fn hide_settings(app: &AppHandle) {
+    set_settings_focus(app, false);
+    if let Some(window) = app.get_webview_window("settings") {
+        let _ = window.hide();
+        #[cfg(windows)]
+        set_aux_webview_suspended(&window, true);
+    }
+}
+
+/// 菜单与设置这类辅助窗口的 WebView2 挂起/恢复，隐藏期间不占 CPU。
+#[cfg(windows)]
+fn set_aux_webview_suspended(window: &WebviewWindow, suspended: bool) {
+    use webview2_com::{
+        Microsoft::Web::WebView2::Win32::ICoreWebView2_3, TrySuspendCompletedHandler,
+    };
+    use windows::core::Interface;
+
+    if let Err(error) = window.with_webview(move |webview| unsafe {
+        let controller = webview.controller();
+        if suspended {
+            let _ = controller.SetIsVisible(false);
+            if let Ok(core) = controller.CoreWebView2() {
+                if let Ok(webview3) = core.cast::<ICoreWebView2_3>() {
+                    let handler =
+                        TrySuspendCompletedHandler::create(Box::new(|_hr, _succeeded| Ok(())));
+                    let _ = webview3.TrySuspend(&handler);
+                }
+            }
+        } else {
+            if let Ok(core) = controller.CoreWebView2() {
+                if let Ok(webview3) = core.cast::<ICoreWebView2_3>() {
+                    let _ = webview3.Resume();
+                }
+            }
+            let _ = controller.SetIsVisible(true);
+        }
+    }) {
+        eprintln!("failed to toggle auxiliary WebView2 suspend state: {error}");
+    }
+}
+
 #[cfg(any(windows, target_os = "macos"))]
 pub fn note_pet_menu_focus(app: &AppHandle) {
     if let Some(desktop) = app.try_state::<Desktop>() {
@@ -1493,7 +1660,7 @@ pub fn note_pet_menu_focus(app: &AppHandle) {
 }
 
 #[cfg(any(windows, target_os = "macos"))]
-pub fn should_destroy_pet_menu_on_blur(app: &AppHandle) -> bool {
+pub fn should_hide_pet_menu_on_blur(app: &AppHandle) -> bool {
     app.try_state::<Desktop>()
         .is_some_and(|desktop| desktop.pet_menu_focused.swap(false, Ordering::Relaxed))
 }
@@ -1579,8 +1746,8 @@ pub fn close_pet_menu(window: WebviewWindow, action: Option<MenuAction>) -> Resu
     } else {
         Ok(())
     };
-    // Destroy the on-demand WebView2/WKWebView window after dismissing so no hidden webview lingers in memory.
-    async_runtime::spawn_blocking(move || destroy_pet_menu(&app));
+    // 菜单关闭后先隐藏并保留窗口，空闲一段时间再销毁回收 WebView 内存。
+    async_runtime::spawn_blocking(move || hide_pet_menu(&app));
     result
 }
 

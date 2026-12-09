@@ -15,10 +15,10 @@ export type IdleKind = 'fishing' | DeskIdleKind;
 export const idleDelayMs = 2 * 60_000;
 export const deepSleepIdleMs = 8 * 60_000;
 export const deskIdleFrameMs = 33;
-export const shortIdleMinMs = 25_000;
-export const shortIdleMaxMs = 45_000;
-export const shortIdleTriggerChance = 0.35;
-export const shortIdleCooldownMs = 3 * 60_000;
+export const shortIdleMinMs = 10_000;
+export const shortIdleMaxMs = 15_000;
+export const shortIdleTriggerChance = 0.75;
+export const shortIdleCooldownMs = 5_000;
 
 const phoneEnterMs = 1_650;
 const phoneExitMs = 650;

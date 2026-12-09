@@ -438,6 +438,18 @@ export function keyPosition(key: KeyPlacement, devicesFacePet: boolean): KeyPosi
   return devicesFacePet ? key.reversed : key.normal;
 }
 
+/**
+ * 以键盘面板为轴做左右镜像：先把场景坐标换算成键盘局部坐标，按面板宽度翻转后再投影回场景，
+ * 保持鼠标与键盘面板的相对距离和进深不变。
+ */
+export function mirrorAcrossKeyboard(
+  x: number, y: number, layout: KeyboardLayout = defaultKeyboardLayout,
+): DOMPoint {
+  const { deckWidth, projection, sceneToKeyboard } = layouts[layout];
+  const local = sceneToKeyboard.transformPoint({ x, y });
+  return projection.transformPoint({ x: deckWidth - local.x, y: local.y });
+}
+
 export function keyHand(key: KeyPlacement, devicesFacePet: boolean, expandedMousePaw: boolean): Hand {
   // 鼠标未移动时，反向键鼠按常规双手打字分区镜像分配，扩大鼠标侧爪可按范围。
   if (devicesFacePet && expandedMousePaw) return key.normal.hand === 'left' ? 'right' : 'left';
