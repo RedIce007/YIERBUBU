@@ -26,6 +26,7 @@ export interface PetPreferences {
   alwaysOnTop: boolean;
   keyProjection: boolean;
   devicesFacePet: boolean;
+  soundEnabled: boolean;
   keyboardLayout: KeyboardLayout;
   updateMode: UpdateMode;
   restReminder: RestReminderPreferences;
@@ -50,6 +51,7 @@ export interface PassThroughCursor {
 export interface PetSettings {
   appVersion: string;
   preferences: PetPreferences;
+  doubleClickApp: string | null;
   inputEnabled: boolean;
   autostart: boolean;
   autostartGameMode?: boolean;

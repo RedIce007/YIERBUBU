@@ -175,13 +175,23 @@ h2 {
 }
 
 .switch-row button,
-.dialog-actions button {
+.dialog-actions button,
+.app-choice-row button {
   padding: 4px 10px;
   border: 1px solid #e3d4cd;
   border-radius: 7px;
   background: #f3e8e0;
   color: #432c25;
   font: inherit;
+}
+
+.app-choice-row { flex-wrap: wrap; }
+.app-choice-row span { margin-right: auto; }
+#double-click-app-status {
+  margin: 0 0 8px;
+  color: #725347;
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 .switch-row button:disabled {

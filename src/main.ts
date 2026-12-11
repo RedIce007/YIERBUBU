@@ -1,3 +1,4 @@
+import { PetSounds } from './sound';
 import './style.css';
 import {
   defaultKeyboardLayout, isKeyboardLayout, isMainTypingKey, keyAtPoint, keyForCode, keyHand, keyPoint, keyPosition,
@@ -279,6 +280,7 @@ async function startBearScene(
   positionRestReminderButton(restButton);
   const canvasProjections: CanvasKeyProjection[] = [];
   let inputEnabled = true;
+  const sounds = new PetSounds();
   const displayContext = ctx;
   let frameBuffer: HTMLCanvasElement | undefined;
   let baseOpacity = 100;
@@ -360,6 +362,7 @@ async function startBearScene(
     try {
       const settings = await core.invoke<PetSettings>('get_pet_settings');
       inputEnabled = settings.inputEnabled;
+      sounds.setEnabled(settings.preferences.soundEnabled);
       if (settings.linuxInput !== undefined && settings.linuxInput !== 'wayland') {
         const buffer = document.createElement('canvas');
         const drawingContext = buffer.getContext('2d');
@@ -410,6 +413,7 @@ async function startBearScene(
   }
 
   let entranceStartedAt: number | null = isHidden() ? null : performance.now();
+  let entranceSoundPlayed = false;
   const inputs = new Map<string, KeyMotion>();
   const motions = new Map<KeyPlacement, KeyMotion>();
   const mouseButtons: Record<MouseButton, MouseButtonMotion> = {
@@ -669,6 +673,7 @@ async function startBearScene(
   }
 
   function startIdle(kind: IdleKind, now: number, manual = false): void {
+    if (kind !== 'sleep') sounds.speak('tatala');
     activeIdle = manual ? { kind, startedAt: now, manual: true } : { kind, startedAt: now };
     if ((kind === 'fishing' || kind === 'phone') && restPreferences.enabled && restPreferences.condition === 'noFishing') {
       restartRestTimer(now);
@@ -831,6 +836,10 @@ async function startBearScene(
     }
     if (entranceStartedAt !== null) {
       const elapsed = now - entranceStartedAt;
+      if (elapsed >= 950 && !entranceSoundPlayed) {
+        entranceSoundPlayed = true;
+        sounds.entrance();
+      }
       if (elapsed < entranceMs) {
         headHitArea = null;
         fishingFrameVisible = false;
@@ -1048,6 +1057,7 @@ async function startBearScene(
     if (!force && isManualInteractionActive()) return;
     pendingSleep = false;
     if (activeIdle !== null) {
+      sounds.speak('atata');
       beginIdleExit(now, false, false);
       scheduleIdleTick(now);
       scheduleMotion();
@@ -1060,6 +1070,7 @@ async function startBearScene(
 
   function selectCharacter(next: Character): void {
     if (selectedCharacter === next) return;
+    sounds.speak(next === '布布' ? 'atata' : 'tatala');
     endEntrance();
     finishRestReminder(performance.now());
     wakeFromIdle(true);
@@ -1303,6 +1314,7 @@ async function startBearScene(
 
   function hold(source: string, key: KeyPlacement, fromKeyboard = false): void {
     if (inputs.has(source)) return;
+    sounds.key();
     if (fromKeyboard) recordKeyPress();
     const motion = motions.get(key) ?? { key, holds: 0, progress: 0, completingTap: false, expandedMousePaw: false };
     inputs.set(source, motion);
@@ -1575,6 +1587,7 @@ async function startBearScene(
         updateSceneLabel();
         scheduleMotion();
       } else if (event.isPrimary && event.pointerType === 'mouse' && isOnHead(point)) {
+        sounds.speak('atata');
         canvas.setPointerCapture(event.pointerId);
         headRubGesture = { pointerId: event.pointerId, start: point, offset: { x: 0, y: 0 } };
         resetPointer();
@@ -1623,6 +1636,13 @@ async function startBearScene(
     if (!button) return;
     if (button === 'middle' && event.target === canvas) event.preventDefault();
     setMouseButton(button, true);
+  });
+  canvas.addEventListener('dblclick', (event) => {
+    if (event.button !== 0 || !petWindow) return;
+    void tauri?.core.invoke('launch_double_click_app').catch((error: unknown) => {
+      status.textContent = '无法打开应用，请在设置中重新选择';
+      console.error('无法打开所选应用', error);
+    });
   });
   window.addEventListener('pointerup', recordActivity);
   window.addEventListener('wheel', recordActivity, { passive: true });
@@ -1677,6 +1697,7 @@ async function startBearScene(
       clearMouseClickEffects();
     });
     void petWindow.listen<PetPreferences>('pet-preferences', ({ payload }) => {
+      sounds.setEnabled(payload.soundEnabled);
       setBaseOpacity(payload.opacity);
       if (workstation.devicesFacePet !== payload.devicesFacePet) {
         workstation.devicesFacePet = payload.devicesFacePet;
