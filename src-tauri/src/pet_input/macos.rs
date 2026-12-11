@@ -275,7 +275,9 @@ impl CallbackState {
             return;
         }
         let key = CGEvent::integer_value_field(Some(event), CGEventField::KeyboardEventKeycode);
-        let Some(code) = key_code(key) else {
+        let numeric_pad = CGEvent::flags(Some(event)).contains(CGEventFlags::MaskNumericPad);
+        let mapped = key_code(key).or_else(|| if numeric_pad { numpad_without_lock(key) } else { None });
+        let Some(code) = mapped else {
             if event_type != CGEventType::KeyUp {
                 PetAction::Activity.emit(&self.app);
             }
@@ -400,11 +402,80 @@ fn key_code(key: i64) -> Option<&'static str> {
         0x3d => "AltRight",
         0x3e => "ControlRight",
         0x3f => "Fn",
+        0x41 => "NumpadDecimal",
+        0x43 => "NumpadMultiply",
+        0x45 => "NumpadAdd",
+        0x47 => "NumLock",
+        0x4b => "NumpadDivide",
         0x4c => "NumpadEnter",
+        0x4e => "NumpadSubtract",
+        0x51 => "NumpadEqual",
+        0x52 => "Numpad0",
+        0x53 => "Numpad1",
+        0x54 => "Numpad2",
+        0x55 => "Numpad3",
+        0x56 => "Numpad4",
+        0x57 => "Numpad5",
+        0x58 => "Numpad6",
+        0x59 => "Numpad7",
+        0x5b => "Numpad8",
+        0x5c => "Numpad9",
         0x7b => "ArrowLeft",
         0x7c => "ArrowRight",
         0x7d => "ArrowDown",
         0x7e => "ArrowUp",
         _ => return None,
     })
+}
+
+// Num Lock（Clear）关闭时，小键盘会退化成 Home/Page Up/方向键等按键。
+// 事件上的 NumericPad 标志可以区分它们与真正的导航键，这里还原成小键盘键码。
+fn numpad_without_lock(key: i64) -> Option<&'static str> {
+    Some(match key {
+        0x73 => "Numpad7",       // Home
+        0x74 => "Numpad9",       // Page Up
+        0x75 => "NumpadDecimal", // Forward Delete
+        0x77 => "Numpad1",       // End
+        0x79 => "Numpad3",       // Page Down
+        0x7b => "Numpad4",       // Left
+        0x7c => "Numpad6",       // Right
+        0x7d => "Numpad2",       // Down
+        0x7e => "Numpad8",       // Up
+        0x72 => "Numpad0",       // Help / Insert
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{key_code, numpad_without_lock};
+
+    #[test]
+    fn maps_numpad_keys() {
+        assert_eq!(key_code(0x47), Some("NumLock"));
+        assert_eq!(key_code(0x52), Some("Numpad0"));
+        assert_eq!(key_code(0x53), Some("Numpad1"));
+        assert_eq!(key_code(0x59), Some("Numpad7"));
+        assert_eq!(key_code(0x5b), Some("Numpad8"));
+        assert_eq!(key_code(0x5c), Some("Numpad9"));
+        assert_eq!(key_code(0x41), Some("NumpadDecimal"));
+        assert_eq!(key_code(0x43), Some("NumpadMultiply"));
+        assert_eq!(key_code(0x45), Some("NumpadAdd"));
+        assert_eq!(key_code(0x4b), Some("NumpadDivide"));
+        assert_eq!(key_code(0x4e), Some("NumpadSubtract"));
+        assert_eq!(key_code(0x4c), Some("NumpadEnter"));
+    }
+
+    #[test]
+    fn maps_numpad_keys_without_num_lock() {
+        assert_eq!(numpad_without_lock(0x73), Some("Numpad7"));
+        assert_eq!(numpad_without_lock(0x7e), Some("Numpad8"));
+        assert_eq!(numpad_without_lock(0x74), Some("Numpad9"));
+        assert_eq!(numpad_without_lock(0x7b), Some("Numpad4"));
+        assert_eq!(numpad_without_lock(0x7c), Some("Numpad6"));
+        assert_eq!(numpad_without_lock(0x77), Some("Numpad1"));
+        assert_eq!(numpad_without_lock(0x7d), Some("Numpad2"));
+        assert_eq!(numpad_without_lock(0x79), Some("Numpad3"));
+        assert_eq!(numpad_without_lock(0x75), Some("NumpadDecimal"));
+    }
 }
