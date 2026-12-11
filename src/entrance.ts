@@ -3,6 +3,10 @@ import {
   smile, drawWorkstation, type Character, type Workstation,
 } from './bearScene';
 import { bell, clamp, clipAboveKeyboard, easeInCubic, easeOutBack, easeOutCubic, mix, oval, smoothStep } from './drawUtils';
+import { drawRobotAntenna, drawRobotEye, drawRobotFaceVisor } from './robot';
+import {
+  botColors, botEyeLeft, botEyeRight, botHeadPaths, drawBotEars, drawBotEyes, drawBotHeadphones, drawBotScreen,
+} from './robotBot';
 
 // 还原 681.gif（一二）与 682.gif（布布）的 24 帧「粗现」节奏（0–2300ms），
 // 再在 2300–3000ms 平滑过渡到正常 3/4 坐姿待机。
@@ -47,7 +51,7 @@ function drawRestingTorsoAndPaw(ctx: CanvasRenderingContext2D, character: Charac
   ctx.save();
   ctx.globalAlpha *= alpha;
   ctx.fillStyle = colors[character].fur;
-  ctx.strokeStyle = ink;
+  ctx.strokeStyle = character === 'WorkBuddyBot' ? botColors.seam : ink;
   ctx.lineWidth = outlineWidth;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -358,6 +362,8 @@ export function drawEntrance(
 ): void {
   const pose = poseAt(clamp(elapsedMs, 0, entranceMs));
   const isBubu = character === '布布';
+  const isRobot = character === 'WorkBuddy';
+  const isBot = character === 'WorkBuddyBot';
 
   // 1. 转椅：开场窸窣晃动时随小熊一起微摆。
   const chairCamera = pose.chairDy !== 0 || pose.chairRotDeg !== 0
@@ -374,7 +380,7 @@ export function drawEntrance(
   if (pose.clipBehindDesk) clipAboveKeyboard(ctx, -0.5);
   ctx.transform(bearToScene.a, bearToScene.b, bearToScene.c, bearToScene.d, bearToScene.e, bearToScene.f);
   ctx.fillStyle = colors[character].fur;
-  ctx.strokeStyle = ink;
+  ctx.strokeStyle = isBot ? botColors.seam : ink;
   ctx.lineWidth = outlineWidth;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -407,7 +413,7 @@ export function drawEntrance(
     bodyPaths.push(transformedTorso);
   }
 
-  if (!isBubu && pose.collarVis > 0.01) {
+  if (!isBubu && !isBot && pose.collarVis > 0.01) {
     ctx.save();
     ctx.globalAlpha *= pose.collarVis;
     ctx.translate(120, 150 + pose.dropY);
@@ -427,7 +433,7 @@ export function drawEntrance(
   ctx.save();
   if (pose.clipBehindDesk) clipAboveKeyboard(ctx, -0.5);
   ctx.transform(bearToScene.a, bearToScene.b, bearToScene.c, bearToScene.d, bearToScene.e, bearToScene.f);
-  ctx.strokeStyle = ink;
+  ctx.strokeStyle = isBot ? botColors.seam : ink;
   ctx.lineWidth = outlineWidth;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -438,7 +444,7 @@ export function drawEntrance(
     .translate(-120, -145);
   ctx.transform(headTransform.a, headTransform.b, headTransform.c, headTransform.d, headTransform.e, headTransform.f);
 
-  const paths = isBubu ? bubuHead : bubuHeadWhileRubbing(pose.sideMix);
+  const paths = isBot ? botHeadPaths : isBubu ? bubuHead : bubuHeadWhileRubbing(pose.sideMix);
   const baseLeftEarX = mix(69, isBubu ? 66 : 67, pose.sideMix);
   const baseRightEarX = mix(175, 173, pose.sideMix);
   const leftEarX = mix(baseLeftEarX, 55, pose.earSquish);
@@ -450,7 +456,9 @@ export function drawEntrance(
   const earSqX = mix(1, 0.78, pose.earSquish);
   const earSqY = mix(1, 1.12, pose.earSquish);
 
-  if (isBubu) {
+  if (isBot) {
+    drawBotEars(ctx);
+  } else if (isBubu) {
     drawBubuEar(ctx, leftEarX, leftEarY, leftEarTilt, earSqX, earSqY);
     drawBubuEar(ctx, rightEarX, rightEarY, rightEarTilt, earSqX, earSqY);
   } else {
@@ -465,23 +473,27 @@ export function drawEntrance(
 
   ctx.save();
   ctx.clip(paths.outline);
-  ctx.fillStyle = colors[character].blush;
-  oval(
-    ctx,
-    mix(72.5, 56.5, pose.sideMix),
-    mix(129.5, 128, pose.sideMix),
-    mix(14.5, 14.2, pose.sideMix),
-    mix(14.7, 14.8, pose.sideMix),
-    mix(0, -0.19, pose.sideMix),
-  );
-  oval(
-    ctx,
-    mix(171.5, 155.5, pose.sideMix),
-    mix(129.5, 130.5, pose.sideMix),
-    mix(14.5, 14.7, pose.sideMix),
-    mix(14.7, 14.6, pose.sideMix),
-  );
+  if (!isBot) {
+    ctx.fillStyle = colors[character].blush;
+    oval(
+      ctx,
+      mix(72.5, 56.5, pose.sideMix),
+      mix(129.5, 128, pose.sideMix),
+      mix(14.5, 14.2, pose.sideMix),
+      mix(14.7, 14.8, pose.sideMix),
+      mix(0, -0.19, pose.sideMix),
+    );
+    oval(
+      ctx,
+      mix(171.5, 155.5, pose.sideMix),
+      mix(129.5, 130.5, pose.sideMix),
+      mix(14.5, 14.7, pose.sideMix),
+      mix(14.7, 14.6, pose.sideMix),
+    );
+  }
   ctx.restore();
+  if (isBot) drawBotScreen(ctx);
+  if (isRobot) drawRobotFaceVisor(ctx, paths.outline);
 
   if (isBubu) {
     ctx.save();
@@ -499,12 +511,16 @@ export function drawEntrance(
     ctx.stroke(paths.chin);
     ctx.restore();
   } else {
+    if (isBot) ctx.strokeStyle = botColors.seam;
     ctx.stroke(paths.outline);
-    if (pose.sideMix >= 0.5) {
+    if (isBot) {
+      drawBotHeadphones(ctx);
+    } else if (pose.sideMix >= 0.5) {
       drawYierEar(ctx, rightEarX, rightEarY, mix(15.6, 16.6, pose.sideMix), mix(15.8, 16.1, pose.sideMix),
         rightEarTilt, earSqX, earSqY);
     }
   }
+  if (isRobot) drawRobotAntenna(ctx);
 
   // 五官：正脸（+11）平滑过渡到正常待机视线。
   ctx.save();
@@ -514,7 +530,9 @@ export function drawEntrance(
   const leftEyeY = mix(109, 108.5, pose.sideMix);
   const rightEyeY = mix(109, 109.5, pose.sideMix);
 
-  if (pose.eyeMode === 'squint') {
+  if (isBot) {
+    drawBotEyes(ctx, botEyeLeft, botEyeRight, leftEyeY, rightEyeY, pose.eyeMode === 'blink');
+  } else if (pose.eyeMode === 'squint') {
     ctx.lineWidth = 3.2;
     ctx.beginPath();
     ctx.moveTo(79, leftEyeY - 5);
@@ -529,31 +547,36 @@ export function drawEntrance(
     ctx.roundRect(76.5, leftEyeY - 1.8, 16, 3.6, 1.8);
     ctx.roundRect(129.5, rightEyeY - 1.8, 16, 3.6, 1.8);
     ctx.fill();
+  } else if (isRobot) {
+    drawRobotEye(ctx, 84.5, leftEyeY);
+    drawRobotEye(ctx, 137.5, rightEyeY);
   } else {
     oval(ctx, 84.5, leftEyeY, mix(7, 6.9, pose.sideMix), 7.2);
     oval(ctx, 137.5, rightEyeY, mix(7, 7.1, pose.sideMix), 7.2);
   }
 
   ctx.lineWidth = 2.9;
-  if (pose.tongueOpen > 0.02) {
-    const height = 12.2 * pose.tongueOpen;
-    const width = 6.2;
-    ctx.beginPath();
-    ctx.moveTo(111 - width, 114.8);
-    ctx.bezierCurveTo(111 - width, 114.8 + height, 111 + width, 114.8 + height, 111 + width, 114.8);
-    ctx.closePath();
-    ctx.fillStyle = '#f2959d';
-    ctx.fill();
-    ctx.lineWidth = 2.7;
-    ctx.stroke();
+  if (!isBot) {
+    if (pose.tongueOpen > 0.02) {
+      const height = 12.2 * pose.tongueOpen;
+      const width = 6.2;
+      ctx.beginPath();
+      ctx.moveTo(111 - width, 114.8);
+      ctx.bezierCurveTo(111 - width, 114.8 + height, 111 + width, 114.8 + height, 111 + width, 114.8);
+      ctx.closePath();
+      ctx.fillStyle = '#f2959d';
+      ctx.fill();
+      ctx.lineWidth = 2.7;
+      ctx.stroke();
 
-    ctx.beginPath();
-    ctx.moveTo(102.5, 112.5);
-    ctx.bezierCurveTo(103.8, 117.2, 109, 117.2, 111, 112.8);
-    ctx.bezierCurveTo(113, 117.2, 118.2, 117.2, 119.5, 112.5);
-    ctx.stroke();
-  } else {
-    ctx.stroke(smile);
+      ctx.beginPath();
+      ctx.moveTo(102.5, 112.5);
+      ctx.bezierCurveTo(103.8, 117.2, 109, 117.2, 111, 112.8);
+      ctx.bezierCurveTo(113, 117.2, 118.2, 117.2, 119.5, 112.5);
+      ctx.stroke();
+    } else {
+      ctx.stroke(smile);
+    }
   }
   ctx.restore();
   ctx.restore();

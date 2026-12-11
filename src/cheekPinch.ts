@@ -70,6 +70,8 @@ const bubuBaseSegments: readonly (readonly number[])[] = [
 const pinchPalette: Record<Character, { pawRgb: string; mouthFill: string }> = {
   一二: { pawRgb: '228, 173, 146', mouthFill: '#f68f8e' },
   布布: { pawRgb: '255, 254, 253', mouthFill: '#f96f6f' },
+  WorkBuddy: { pawRgb: '203, 216, 231', mouthFill: '#46d3f2' },
+  WorkBuddyBot: { pawRgb: '58, 65, 84', mouthFill: '#e8c478' },
 };
 
 // 一二双瓣心形领结（原点贴紧下巴中点）。

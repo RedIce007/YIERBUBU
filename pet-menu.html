@@ -7,29 +7,29 @@
   <script type="module" src="/src/petMenu.ts"></script>
 </head>
 <body>
-  <div role="menu" aria-label="桌宠快捷菜单">
-    <button role="menuitem" data-action="settings">设置…</button>
+  <div role="menu" aria-label="桌宠快捷菜单" data-i18n-aria="menu.label">
+    <button role="menuitem" data-action="settings" data-i18n="menu.settings">设置…</button>
     <hr>
     <div class="has-submenu">
-      <button role="menuitem" aria-haspopup="true">动作 ▸</button>
-      <div class="submenu" role="menu" aria-label="动作">
-        <button role="menuitem" data-action="play:tea">喝茶</button>
-        <button role="menuitem" data-action="play:boba">奶茶</button>
-        <button role="menuitem" data-action="play:stretch">伸懒腰</button>
-        <button role="menuitem" data-action="play:whistle">吹口哨</button>
-        <button role="menuitem" data-action="play:style">打扮</button>
-        <button role="menuitem" data-action="play:fishing">摸鱼</button>
-        <button role="menuitem" data-action="play:phone">玩手机</button>
-        <button role="menuitem" data-action="play:sleep">睡觉</button>
+      <button role="menuitem" aria-haspopup="true" data-i18n="menu.actions">动作 ▸</button>
+      <div class="submenu" role="menu" aria-label="动作" data-i18n-aria="menu.actionsLabel">
+        <button role="menuitem" data-action="play:tea" data-i18n="menu.tea">喝茶</button>
+        <button role="menuitem" data-action="play:boba" data-i18n="menu.boba">奶茶</button>
+        <button role="menuitem" data-action="play:stretch" data-i18n="menu.stretch">伸懒腰</button>
+        <button role="menuitem" data-action="play:whistle" data-i18n="menu.whistle">吹口哨</button>
+        <button role="menuitem" data-action="play:style" data-i18n="menu.style">打扮</button>
+        <button role="menuitem" data-action="play:fishing" data-i18n="menu.fishing">摸鱼</button>
+        <button role="menuitem" data-action="play:phone" data-i18n="menu.phone">玩手机</button>
+        <button role="menuitem" data-action="play:sleep" data-i18n="menu.sleep">睡觉</button>
       </div>
     </div>
     <hr>
-    <button role="menuitem" data-action="hide">隐藏桌宠</button>
-    <button role="menuitem" data-action="pause" id="pause">暂停键鼠响应</button>
-    <button role="menuitem" data-action="enablePassThrough">开启鼠标穿透</button>
-    <button role="menuitem" data-action="reset">重置位置</button>
+    <button role="menuitem" data-action="hide" data-i18n="menu.hide">隐藏桌宠</button>
+    <button role="menuitem" data-action="pause" id="pause" data-i18n="menu.pause">暂停键鼠响应</button>
+    <button role="menuitem" data-action="enablePassThrough" data-i18n="menu.enablePassThrough">开启鼠标穿透</button>
+    <button role="menuitem" data-action="reset" data-i18n="menu.reset">重置位置</button>
     <hr>
-    <button role="menuitem" data-action="quit">退出</button>
+    <button role="menuitem" data-action="quit" data-i18n="menu.quit">退出</button>
   </div>
 </body>
 </html>

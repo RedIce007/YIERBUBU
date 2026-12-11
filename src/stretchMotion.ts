@@ -12,10 +12,12 @@ const releaseMs = 360;
 export const stretchEnterMs = retreatMs + settleMs + enterMs;
 export const stretchFrameCount = 29;
 const lastFrame = stretchFrameCount - 1;
-const frameMs: Record<Character, number> = { 一二: 90, 布布: 100 };
+const frameMs: Record<Character, number> = { 一二: 90, 布布: 100, WorkBuddy: 90, WorkBuddyBot: 90 };
 const clipMs: Record<Character, number> = {
   一二: lastFrame * frameMs.一二 + 360,
   布布: stretchFrameCount * frameMs.布布,
+  WorkBuddy: lastFrame * frameMs.WorkBuddy + 360,
+  WorkBuddyBot: lastFrame * frameMs.WorkBuddyBot + 360,
 };
 const rollForwardAt = stretchEnterMs + Math.max(clipMs.一二, clipMs.布布) + 160;
 export const stretchDurationMs = rollForwardAt + retreatMs;

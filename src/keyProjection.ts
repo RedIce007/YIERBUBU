@@ -15,6 +15,12 @@ export function showKeyProjection(layer: HTMLElement, key: KeyPlacement, charact
   if (character === '一二') {
     origin.style.setProperty('--beam', light.released);
     origin.style.setProperty('--beam-shadow', light.pressed);
+  } else if (character === 'WorkBuddy') {
+    origin.style.setProperty('--beam', '#7fe3ff');
+    origin.style.setProperty('--beam-shadow', '#3fb6d6');
+  } else if (character === 'WorkBuddyBot') {
+    origin.style.setProperty('--beam', '#f2d391');
+    origin.style.setProperty('--beam-shadow', '#b98d4c');
   }
   const beam = document.createElement('span');
   beam.className = 'key-projection-beam';
@@ -44,8 +50,12 @@ export function addCanvasKeyProjection(
   projections.push({
     key,
     cap,
-    beam: character === '一二' ? cap.light.released : '#fff',
-    shadow: character === '一二' ? cap.light.pressed : '#adbac8',
+    beam: character === '一二' ? cap.light.released
+      : character === 'WorkBuddy' ? '#7fe3ff'
+      : character === 'WorkBuddyBot' ? '#f2d391' : '#fff',
+    shadow: character === '一二' ? cap.light.pressed
+      : character === 'WorkBuddy' ? '#3fb6d6'
+      : character === 'WorkBuddyBot' ? '#b98d4c' : '#adbac8',
     startedAt: performance.now(),
   });
 }

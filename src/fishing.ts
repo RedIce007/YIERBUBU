@@ -12,10 +12,14 @@ const bubuInnerEar = '#553029';
 const furColors: Record<Character, string> = {
   一二: '#ffffff',
   布布: '#e4ad92',
+  WorkBuddy: '#d9e4f0',
+  WorkBuddyBot: '#2b3040',
 };
 const blushColors: Record<Character, string> = {
   一二: '#ffc2bb',
   布布: '#feca8c',
+  WorkBuddy: '#7fe6ff',
+  WorkBuddyBot: '#e8c478',
 };
 const fishBlue = '#88e6f7';
 const deskYellow = '#f8d68d';

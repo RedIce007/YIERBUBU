@@ -11,6 +11,13 @@ import {
 import { clamp, clipAboveKeyboard, mix, oval, smoothStep } from './drawUtils';
 import { drawWhistleEye, drawWhistleMouth, drawWhistleNotes } from './whistle';
 import { drawNosePickEye, drawNosePickMouth, drawNosePickPaw } from './nosePick';
+import {
+  drawRobotAntenna, drawRobotChestPlate, drawRobotEye, drawRobotFaceVisor, robotColors,
+} from './robot';
+import {
+  botColors, botEyeLeft, botEyeRight, botHeadHitArea, botHeadPaths, drawBotEars, drawBotEyes,
+  drawBotHeadphones, drawBotJacket, drawBotScreen,
+} from './robotBot';
 
 export const scene = { width: 600, height: 500 };
 
@@ -18,6 +25,10 @@ export const ink = '#48241c';
 export const colors = {
   一二: { fur: '#fffefd', blush: '#ffc2bb' },
   布布: { fur: '#e4ad92', blush: '#feca8c' },
+  // WorkBuddy：银灰机壳 + 青色能量光。
+  WorkBuddy: { fur: robotColors.shell, blush: robotColors.blush },
+  // WorkBuddy 原生机器人：深藏青机壳 + 金色屏幕。
+  WorkBuddyBot: { fur: botColors.shell, blush: botColors.gold },
 };
 export type Character = keyof typeof colors;
 export const outlineWidth = 3.6;
@@ -205,7 +216,9 @@ function drawBubuEar(ctx: CanvasRenderingContext2D, x: number, tilt: number, y: 
 }
 
 function drawRubbingPaw(ctx: CanvasRenderingContext2D, rub: HeadRubMotion, character: Character): void {
-  const pawColor = character === '布布' ? colors.一二.fur : '#dba88e';
+  const pawColor = character === '布布' ? colors.一二.fur
+    : character === 'WorkBuddy' ? '#c3d2e2'
+    : character === 'WorkBuddyBot' ? botColors.shellLight : '#dba88e';
   ctx.save();
   ctx.globalAlpha *= rub.amount;
   ctx.translate(77 + rub.x * 0.09 - rub.y * 0.06 - 6 * (1 - rub.amount), 43 + rub.y * 0.12);
@@ -324,16 +337,19 @@ function drawHead(
   ctx.save();
   ctx.transform(transform.a, transform.b, transform.c, transform.d, transform.e, transform.f);
   const isBubu = character === '布布';
-  const paths = centered ? bubuHead : isBubu ? bubuHeadWhileRubbing(rub.amount) : sideHead;
+  const isRobot = character === 'WorkBuddy';
+  const isBot = character === 'WorkBuddyBot';
+  const paths = isBot ? botHeadPaths : centered ? bubuHead : isBubu ? bubuHeadWhileRubbing(rub.amount) : sideHead;
   const { outline } = paths;
   const bubuLeftEarX = mix(66, 67, rub.amount);
-  const hitPath = centered ? frontHeadHitArea
+  const hitPath = isBot ? botHeadHitArea
+    : centered ? frontHeadHitArea
     : paths === sideHead ? sideHeadHitArea
     : paths === bubuHead ? bubuSideHitArea
     : headWithEars(outline, bubuLeftEarX, nearEarX);
   // 抬爪时按朝左的原帧排列耳朵、脸颊和视线。
   const mirrored = facing === 'right';
-  const cheekPath = mirrored ? undefined : centered ? frontCheekHitArea : leftCheekHitArea;
+  const cheekPath = isBot || mirrored ? undefined : centered ? frontCheekHitArea : leftCheekHitArea;
   const hitArea: HeadHitArea = { path: hitPath, cheek: cheekPath, transform: ctx.getTransform() };
   const leftEarX = mirrored ? 57 : 85;
   const leftEarY = mirrored ? 50 : 35;
@@ -342,6 +358,8 @@ function drawHead(
   if (isBubu) {
     drawBubuEar(ctx, mix(centered ? 69 : bubuLeftEarX, leftEarX, gather), -0.32, mix(40, leftEarY, gather));
     drawBubuEar(ctx, rightEarX, centered ? 0.32 : nearEarTilt, rightEarY);
+  } else if (isBot) {
+    drawBotEars(ctx);
   } else {
     ctx.fillStyle = ink;
     oval(ctx, mix(centered ? 69 : 67, leftEarX, gather), mix(41, leftEarY, gather), centered ? 15.6 : 15.2, 15.8, -0.32);
@@ -352,25 +370,29 @@ function drawHead(
   ctx.fill(outline);
   ctx.save();
   ctx.clip(outline);
-  ctx.fillStyle = colors[character].blush;
-  const idleBlushDrop = phone ? phone.hunch * 1.6 : boba ? -boba.suck * 0.8 : sleep ? sleep.sleepPose * 2.2 : 0;
-  const idleBlushX = (phone ? phone.gazeX * 0.18 : 0) + (gazeOffset?.x ?? 0) * 0.18;
-  const bobaBlushIn = boba ? boba.suck * 1.4 : 0;
-  const blushDrop = (lookingDown ? 2.5 : 0) + idleBlushDrop;
   const rubFaceY = rub.y * 0.045;
-  const leftBlush = centered ? { x: 72.5, y: 129.5 + blushDrop } : {
-    x: mix(56.5 + idleBlushX + bobaBlushIn, 53, rub.amount), y: mix(128 + blushDrop, 120, rub.amount) + rubFaceY,
-  };
-  const rightBlush = centered ? { x: 171.5, y: 129.5 + blushDrop } : {
-    x: mix(155.5 + idleBlushX - bobaBlushIn * 0.7, 144, rub.amount), y: mix(130.5 + blushDrop, 117, rub.amount) + rubFaceY,
-  };
-  oval(ctx, mix(leftBlush.x, mirrored ? 82 : 65, gather) - 7 * align,
-    mix(leftBlush.y, mirrored ? 124 : 112, gather) - 0.5 * align,
-    centered ? 14.5 : 14.2, centered ? 14.7 : 14.8, centered ? 0 : -0.19);
-  oval(ctx, mix(rightBlush.x, mirrored ? 179 : 162, gather) - 7 * align,
-    mix(rightBlush.y, mirrored ? 112 : 124, gather) + 3 * align,
-    centered ? 14.5 : 14.7, centered ? 14.7 : 14.6);
+  if (!isBot) {
+    ctx.fillStyle = colors[character].blush;
+    const idleBlushDrop = phone ? phone.hunch * 1.6 : boba ? -boba.suck * 0.8 : sleep ? sleep.sleepPose * 2.2 : 0;
+    const idleBlushX = (phone ? phone.gazeX * 0.18 : 0) + (gazeOffset?.x ?? 0) * 0.18;
+    const bobaBlushIn = boba ? boba.suck * 1.4 : 0;
+    const blushDrop = (lookingDown ? 2.5 : 0) + idleBlushDrop;
+    const leftBlush = centered ? { x: 72.5, y: 129.5 + blushDrop } : {
+      x: mix(56.5 + idleBlushX + bobaBlushIn, 53, rub.amount), y: mix(128 + blushDrop, 120, rub.amount) + rubFaceY,
+    };
+    const rightBlush = centered ? { x: 171.5, y: 129.5 + blushDrop } : {
+      x: mix(155.5 + idleBlushX - bobaBlushIn * 0.7, 144, rub.amount), y: mix(130.5 + blushDrop, 117, rub.amount) + rubFaceY,
+    };
+    oval(ctx, mix(leftBlush.x, mirrored ? 82 : 65, gather) - 7 * align,
+      mix(leftBlush.y, mirrored ? 124 : 112, gather) - 0.5 * align,
+      centered ? 14.5 : 14.2, centered ? 14.7 : 14.8, centered ? 0 : -0.19);
+    oval(ctx, mix(rightBlush.x, mirrored ? 179 : 162, gather) - 7 * align,
+      mix(rightBlush.y, mirrored ? 112 : 124, gather) + 3 * align,
+      centered ? 14.5 : 14.7, centered ? 14.7 : 14.6);
+  }
   ctx.restore();
+  if (isBot) drawBotScreen(ctx);
+  if (isRobot) drawRobotFaceVisor(ctx, outline);
   if (isBubu) {
     ctx.save();
     if (!centered) ctx.clip(gather > 0 ? makeEarClip(rightEarX, rightEarY) : bubuHeadStrokeClip, 'evenodd');
@@ -388,11 +410,14 @@ function drawHead(
     ctx.stroke(paths.chin);
     ctx.restore();
   } else {
+    if (isBot) ctx.strokeStyle = botColors.seam;
     ctx.stroke(outline);
+    if (isBot) drawBotHeadphones(ctx);
+    if (isRobot) drawRobotAntenna(ctx);
   }
 
   ctx.fillStyle = ink;
-  if (!isBubu && !centered) oval(ctx, rightEarX, rightEarY, 16.6, 16.1, 0.35);
+  if (!isBubu && !centered && !isBot) oval(ctx, rightEarX, rightEarY, 16.6, 16.1, 0.35);
   if (rub.amount < 1) {
     ctx.save();
     ctx.globalAlpha *= 1 - rub.amount;
@@ -407,7 +432,10 @@ function drawHead(
       ctx.translate(-111, -109);
     }
     ctx.lineWidth = 2.9;
-    if (whistle) {
+    if (isBot) {
+      const asleep = sleep !== null && sleep.eyeOpen < 0.99;
+      drawBotEyes(ctx, botEyeLeft, botEyeRight, centered ? 109 : 108.5, centered ? 109 : 109.5, asleep);
+    } else if (whistle) {
       drawWhistleEye(ctx, 84.5, centered ? 109 : 108.5, whistle);
       drawWhistleEye(ctx, 137.5, centered ? 109 : 109.5, whistle);
     } else if (nosePick) {
@@ -422,27 +450,32 @@ function drawHead(
     } else if (boba) {
       drawBobaEye(ctx, 84.5, centered ? 109 : 108.5, boba.blink, boba.suck);
       drawBobaEye(ctx, 137.5, centered ? 109 : 109.5, boba.blink, boba.suck);
+    } else if (isRobot) {
+      drawRobotEye(ctx, 84.5, centered ? 109 : 108.5);
+      drawRobotEye(ctx, 137.5, centered ? 109 : 109.5);
     } else {
       oval(ctx, 84.5, centered ? 109 : 108.5, centered ? 7 : 6.9, 7.2);
       oval(ctx, 137.5, centered ? 109 : 109.5, centered ? 7 : 7.1, 7.2);
     }
-    if (phone && phone.browAlpha > 0.01) drawPhoneBrows(ctx, phone.browAlpha);
-    if (whistle) {
-      drawWhistleMouth(ctx, smile, whistle);
-    } else if (nosePick) {
-      drawNosePickMouth(ctx, smile, nosePick.expression);
-    } else if (sleep && sleep.sleepMouth > 0.01) {
-      if (sleep.sleepMouth < 0.99) {
-        ctx.save();
-        ctx.globalAlpha *= 1 - sleep.sleepMouth;
+    if (!isBot) {
+      if (phone && phone.browAlpha > 0.01) drawPhoneBrows(ctx, phone.browAlpha);
+      if (whistle) {
+        drawWhistleMouth(ctx, smile, whistle);
+      } else if (nosePick) {
+        drawNosePickMouth(ctx, smile, nosePick.expression);
+      } else if (sleep && sleep.sleepMouth > 0.01) {
+        if (sleep.sleepMouth < 0.99) {
+          ctx.save();
+          ctx.globalAlpha *= 1 - sleep.sleepMouth;
+          ctx.stroke(smile);
+          ctx.restore();
+        }
+        drawSleepMouth(ctx, sleep.sleepMouth, sleep.mouthScale);
+      } else if (tea) {
+        drawTeaMouth(ctx, tea.mouthMode, tea.mouthBlend, smile);
+      } else if (!boba || boba.mouthLatch < 0.5) {
         ctx.stroke(smile);
-        ctx.restore();
       }
-      drawSleepMouth(ctx, sleep.sleepMouth, sleep.mouthScale);
-    } else if (tea) {
-      drawTeaMouth(ctx, tea.mouthMode, tea.mouthBlend, smile);
-    } else if (!boba || boba.mouthLatch < 0.5) {
-      ctx.stroke(smile);
     }
     ctx.restore();
   }
@@ -454,6 +487,10 @@ function drawHead(
     ctx.save();
     ctx.globalAlpha *= rub.amount;
     ctx.translate(0, rubFaceY);
+    if (isBot) {
+      ctx.fillStyle = botColors.goldLight;
+      ctx.strokeStyle = botColors.goldLight;
+    }
     ctx.fill(rubEyes);
     ctx.lineWidth = 1.65;
     ctx.stroke(rubMouth);
@@ -712,18 +749,29 @@ const rightPawMirror = new DOMMatrix([-1, 0, 0, 1, 240, 0]);
 
 function drawPaws(
   ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose | null, above: boolean, overlap: number,
-  bodyPaths: Path2D[] | undefined,
+  bodyPaths: Path2D[] | undefined, character: Character,
 ): void {
+  const bot = character === 'WorkBuddyBot';
   if ((left.reach >= crossover) === above) {
     // 握鼠标时肩位向外打开，把轮廓延伸到脸颊后方，转头够键时也能接上身体。
+    if (bot) {
+      ctx.fillStyle = botColors.sleeve;
+      ctx.strokeStyle = botColors.shellEdge;
+    }
     const paw = drawFrontPaw(ctx, left, Math.max(overlap, left.mouseReach));
+    if (bot) drawBotCuff(ctx, paw, left);
     bodyPaths?.push(paw);
   }
   if (right && (right.reach >= crossover) === above) {
     ctx.save();
     ctx.translate(240, 0);
     ctx.scale(-1, 1);
+    if (bot) {
+      ctx.fillStyle = botColors.sleeve;
+      ctx.strokeStyle = botColors.shellEdge;
+    }
     const paw = drawFrontPaw(ctx, right, overlap);
+    if (bot) drawBotCuff(ctx, paw, right);
     ctx.restore();
     if (bodyPaths) {
       const mirrored = new Path2D();
@@ -733,10 +781,41 @@ function drawPaws(
   }
 }
 
+// 机器人袖口的金色罗纹：深色手臂敲深色键盘时，靠它交代爪子位置和运动方向。
+function drawBotCuff(ctx: CanvasRenderingContext2D, arm: Path2D, pose: PawPose): void {
+  const dx = pose.palm.x - pose.shoulder.x;
+  const dy = pose.palm.y - pose.shoulder.y;
+  const length = Math.hypot(dx, dy) || 1;
+  const dirX = dx / length;
+  const dirY = dy / length;
+  const angle = Math.atan2(dirY, dirX) + Math.PI / 2;
+  ctx.save();
+  ctx.clip(arm);
+  // 掌部提亮一档，敲击时能看出圆掌落在哪个键上；腕口再用金色罗纹收边。
+  ctx.beginPath();
+  ctx.arc(pose.palm.x, pose.palm.y, pose.palmRadius - 0.8, 0, Math.PI * 2);
+  ctx.fillStyle = botColors.shellLight;
+  ctx.fill();
+  for (const [distance, thickness, color] of [
+    [pose.palmRadius * 0.95, 2.6, botColors.goldLight],
+    [pose.palmRadius * 1.55, 2.2, botColors.gold],
+    [pose.palmRadius * 2.1, 1.8, botColors.goldDeep],
+  ] as const) {
+    ctx.save();
+    ctx.translate(pose.palm.x - dirX * distance, pose.palm.y - dirY * distance);
+    ctx.rotate(angle);
+    ctx.fillStyle = color;
+    ctx.fillRect(-17, -thickness / 2, 34, thickness);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
 function applyBearStyle(ctx: CanvasRenderingContext2D, transform: DOMMatrix, character: Character): void {
   ctx.transform(transform.a, transform.b, transform.c, transform.d, transform.e, transform.f);
   ctx.fillStyle = colors[character].fur;
-  ctx.strokeStyle = ink;
+  // 原生机器人的深色机壳配深色描边，避免棕色轮廓在藏青上发脏。
+  ctx.strokeStyle = character === 'WorkBuddyBot' ? botColors.seam : ink;
   ctx.lineWidth = outlineWidth;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -855,10 +934,12 @@ export function drawBearScene(
       const restFade = phone ? 1 - phone.pawBlend : 1;
       const torso = drawTorso(ctx, left, right, neckLift, shoulderOverlap, restFade);
       localBodies?.push(torso);
+      if (character === 'WorkBuddy') drawRobotChestPlate(ctx, torso);
+      else if (character === 'WorkBuddyBot') drawBotJacket(ctx, torso);
       if (restFade > 0.01) {
         ctx.save();
         ctx.globalAlpha *= restFade;
-        drawPaws(ctx, left, right, false, shoulderOverlap, localBodies);
+        drawPaws(ctx, left, right, false, shoulderOverlap, localBodies, character);
         ctx.restore();
       }
     }
@@ -938,7 +1019,7 @@ export function drawBearScene(
   if (seatBlend < 1 && pawFree > 0.01) {
     ctx.save();
     ctx.globalAlpha *= (1 - seatBlend) * pawFree;
-    drawPaws(ctx, left, right, true, shoulderOverlap, bodyPaths);
+    drawPaws(ctx, left, right, true, shoulderOverlap, bodyPaths, character);
     ctx.restore();
   }
   const footContact = chair ? smoothStep((chair.tableReach - 0.79) / 0.21) : 0;
@@ -972,7 +1053,7 @@ export function drawBearScene(
   } else if (sleep) {
     drawRightFoldedForearm(ctx, character, sleep, torsoDx, torsoDy, bearToScene);
     // 用原头轮廓在颈肩交界处精准重描右脸颊下沿，避免右脸边缘露白点或双线。
-    if (sleep.pawFold > 0.01) {
+    if (sleep.pawFold > 0.01 && character !== 'WorkBuddyBot') {
       ctx.save();
       applyBearStyle(ctx, bodyInScene, character);
       ctx.transform(head.transform.a, head.transform.b, head.transform.c, head.transform.d, head.transform.e, head.transform.f);

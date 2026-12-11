@@ -1,18 +1,22 @@
 import type { Character } from './bearScene';
+import type { Language } from './i18n';
 
 interface PetWindow {
   startDragging(): Promise<void>;
+  setTitle(title: string): Promise<void>;
   listen<T>(event: string, callback: (event: { payload: T }) => void): Promise<() => void>;
 }
 
 export interface PetPreferences {
   character: Character;
+  language: Language;
   scale: number;
   opacity: number;
   alwaysOnTop: boolean;
   keyProjection: boolean;
   devicesFacePet: boolean;
   numpad: boolean;
+  imeIndicator: boolean;
 }
 
 export type PreferenceChange =

@@ -25,37 +25,52 @@ use crate::pet_input::macos::{self, InputStatus};
 const SCALE_RANGE: std::ops::RangeInclusive<u16> = 25..=150;
 const OPACITY_RANGE: std::ops::RangeInclusive<u16> = 10..=100;
 #[cfg(target_os = "macos")]
-const MACOS_SETTINGS_HEIGHT: f64 = 722.0;
+const MACOS_SETTINGS_HEIGHT: f64 = 830.0;
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
 pub enum Character {
     #[default]
     一二,
     布布,
+    WorkBuddy,
+    WorkBuddyBot,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+pub enum Language {
+    #[default]
+    #[serde(rename = "zh")]
+    Chinese,
+    #[serde(rename = "en")]
+    English,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Preferences {
     character: Character,
+    language: Language,
     scale: u16,
     opacity: u16,
     always_on_top: bool,
     key_projection: bool,
     devices_face_pet: bool,
     numpad: bool,
+    ime_indicator: bool,
 }
 
 impl Default for Preferences {
     fn default() -> Self {
         Self {
             character: Character::一二,
+            language: Language::Chinese,
             scale: 100,
             opacity: 100,
             always_on_top: true,
             key_projection: false,
             devices_face_pet: false,
             numpad: false,
+            ime_indicator: true,
         }
     }
 }
@@ -64,12 +79,14 @@ impl Default for Preferences {
 #[serde(tag = "kind", content = "value", rename_all = "camelCase")]
 pub enum PreferenceChange {
     Character(Character),
+    Language(Language),
     Scale(u16),
     Opacity(u16),
     AlwaysOnTop(bool),
     KeyProjection(bool),
     DevicesFacePet(bool),
     Numpad(bool),
+    ImeIndicator(bool),
     Autostart(bool),
     #[cfg(target_os = "macos")]
     OverFullscreen(bool),
@@ -295,6 +312,7 @@ pub fn set_pet_preference(
     let mut file = desktop.file.lock().unwrap();
     match change {
         PreferenceChange::Character(value) => file.saved.preferences.character = value,
+        PreferenceChange::Language(value) => file.saved.preferences.language = value,
         PreferenceChange::Scale(value) => file.saved.preferences.scale = value,
         PreferenceChange::Opacity(value) => {
             if !OPACITY_RANGE.contains(&value) {
@@ -309,6 +327,7 @@ pub fn set_pet_preference(
         PreferenceChange::KeyProjection(value) => file.saved.preferences.key_projection = value,
         PreferenceChange::DevicesFacePet(value) => file.saved.preferences.devices_face_pet = value,
         PreferenceChange::Numpad(value) => file.saved.preferences.numpad = value,
+        PreferenceChange::ImeIndicator(value) => file.saved.preferences.ime_indicator = value,
         PreferenceChange::Autostart(_) => unreachable!(),
         #[cfg(target_os = "macos")]
         PreferenceChange::OverFullscreen(value) => file.saved.macos_over_fullscreen = value,
@@ -327,9 +346,11 @@ pub fn set_pet_preference(
     if matches!(
         change,
         PreferenceChange::Character(_)
+            | PreferenceChange::Language(_)
             | PreferenceChange::Opacity(_)
             | PreferenceChange::KeyProjection(_)
             | PreferenceChange::DevicesFacePet(_)
+            | PreferenceChange::ImeIndicator(_)
     ) {
         window
             .emit("pet-preferences", preferences)

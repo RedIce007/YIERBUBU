@@ -1,13 +1,22 @@
 import './petMenu.css';
-import { tauri } from './desktopApi';
+import { tauri, type PetSettings } from './desktopApi';
+import { hydrate, setLanguage, translate } from './i18n';
 
 const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
 const pause = document.querySelector<HTMLButtonElement>('#pause')!;
 
 async function refresh() {
-  if (!tauri) return;
-  const paused = await tauri.core.invoke<boolean>('pet_menu_paused');
-  pause.textContent = paused ? '恢复键鼠响应' : '暂停键鼠响应';
+  if (!tauri) {
+    hydrate();
+    return;
+  }
+  const [paused, settings] = await Promise.all([
+    tauri.core.invoke<boolean>('pet_menu_paused'),
+    tauri.core.invoke<PetSettings>('get_pet_settings'),
+  ]);
+  setLanguage(settings.preferences.language);
+  hydrate();
+  pause.textContent = translate(paused ? 'menu.resume' : 'menu.pause');
   pause.dataset.action = paused ? 'resume' : 'pause';
 }
 

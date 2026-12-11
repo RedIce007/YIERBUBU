@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-page-title="settings.title">
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -7,21 +7,32 @@
   </head>
   <body>
     <main>
-      <h1>桌宠设置</h1>
+      <h1 data-i18n="settings.heading">桌宠设置</h1>
       <form id="settings">
         <fieldset id="settings-fields" disabled>
-          <section aria-labelledby="appearance-title">
-            <h2 id="appearance-title">外观</h2>
+          <section aria-labelledby="language-legend">
             <fieldset class="choice-row">
-              <legend>角色</legend>
+              <legend id="language-legend" data-i18n="settings.language">界面语言</legend>
               <div class="choices">
-                <label><input type="radio" name="character" value="一二"><span>一二</span></label>
-                <label><input type="radio" name="character" value="布布"><span>布布</span></label>
+                <label><input type="radio" name="language" value="zh" checked><span>中文</span></label>
+                <label><input type="radio" name="language" value="en"><span>English</span></label>
+              </div>
+            </fieldset>
+          </section>
+          <section aria-labelledby="appearance-title">
+            <h2 id="appearance-title" data-i18n="settings.appearance">外观</h2>
+            <fieldset class="choice-row">
+              <legend data-i18n="settings.character">角色</legend>
+              <div class="choices">
+                <label><input type="radio" name="character" value="一二"><span data-i18n="character.一二">一二</span></label>
+                <label><input type="radio" name="character" value="布布"><span data-i18n="character.布布">布布</span></label>
+                <label><input type="radio" name="character" value="WorkBuddy"><span data-i18n="character.WorkBuddy">WorkBuddy</span></label>
+                <label><input type="radio" name="character" value="WorkBuddyBot"><span data-i18n="character.WorkBuddyBot">WorkBuddy 机器人</span></label>
               </div>
             </fieldset>
             <div class="range-row">
               <div class="range-heading">
-                <label for="pet-scale">尺寸</label>
+                <label for="pet-scale" data-i18n="settings.scale">尺寸</label>
                 <output id="scale-value" for="pet-scale" aria-live="off">100%</output>
               </div>
               <input type="range" id="pet-scale" name="scale" min="25" max="150" step="1" value="100" aria-valuetext="100%">
@@ -29,7 +40,7 @@
             </div>
             <div class="range-row">
               <div class="range-heading">
-                <label for="pet-opacity">透明度</label>
+                <label for="pet-opacity" data-i18n="settings.opacity">透明度</label>
                 <output id="opacity-value" for="pet-opacity" aria-live="off">100%</output>
               </div>
               <input type="range" id="pet-opacity" name="opacity" min="10" max="100" step="1" value="100" aria-valuetext="100%">
@@ -37,35 +48,36 @@
             </div>
           </section>
           <section aria-labelledby="window-title">
-            <h2 id="window-title">窗口</h2>
-            <label class="switch-row">始终置顶<input type="checkbox" name="alwaysOnTop"></label>
+            <h2 id="window-title" data-i18n="settings.window">窗口</h2>
+            <label class="switch-row"><span data-i18n="settings.alwaysOnTop">始终置顶</span><input type="checkbox" name="alwaysOnTop"></label>
             <div id="macos-over-fullscreen" hidden>
-              <label class="switch-row">在全屏应用上方显示（隐藏程序坞图标）<input type="checkbox" name="overFullscreen"></label>
+              <label class="switch-row"><span data-i18n="settings.overFullscreen">在全屏应用上方显示（隐藏程序坞图标）</span><input type="checkbox" name="overFullscreen"></label>
             </div>
-            <label class="switch-row">开机自启动<input type="checkbox" name="autostart"></label>
+            <label class="switch-row"><span data-i18n="settings.autostart">开机自启动</span><input type="checkbox" name="autostart"></label>
           </section>
           <section id="game-mode" aria-labelledby="game-mode-label" hidden>
             <div class="switch-row">
-              <h2 id="game-mode-label">游戏模式</h2>
-              <button type="button" id="game-mode-action" aria-labelledby="game-mode-label game-mode-action">开启</button>
-              <span id="game-mode-active" hidden>已开启</span>
+              <h2 id="game-mode-label" data-i18n="settings.gameMode">游戏模式</h2>
+              <button type="button" id="game-mode-action" aria-labelledby="game-mode-label game-mode-action" data-i18n="settings.gameModeEnable">开启</button>
+              <span id="game-mode-active" hidden data-i18n="settings.gameModeActive">已开启</span>
             </div>
             <p id="game-mode-status" role="status"></p>
           </section>
           <section aria-labelledby="interaction-title">
-            <h2 id="interaction-title">交互</h2>
-            <label class="switch-row">按键投影<input type="checkbox" name="keyProjection"></label>
-            <label class="switch-row">小键盘<input type="checkbox" name="numpad"></label>
+            <h2 id="interaction-title" data-i18n="settings.interaction">交互</h2>
+            <label class="switch-row"><span data-i18n="settings.keyProjection">按键投影</span><input type="checkbox" name="keyProjection"></label>
+            <label class="switch-row"><span data-i18n="settings.numpad">小键盘</span><input type="checkbox" name="numpad"></label>
             <label class="switch-row">
-              键鼠方向
+              <span data-i18n="settings.deviceDirection">键鼠方向</span>
               <select id="device-direction">
-                <option value="false">正向</option>
-                <option value="true">反向</option>
+                <option value="false" data-i18n="settings.directionForward">正向</option>
+                <option value="true" data-i18n="settings.directionReverse">反向</option>
               </select>
             </label>
+            <label class="switch-row"><span data-i18n="settings.imeIndicator">显示输入法中英文</span><input type="checkbox" name="imeIndicator"></label>
             <div id="macos-input" hidden>
               <div class="switch-row">
-                <span>全局键鼠同步</span>
+                <span data-i18n="settings.globalInput">全局键鼠同步</span>
                 <button type="button" id="macos-input-action" aria-describedby="macos-input-status"></button>
               </div>
               <p id="macos-input-status" role="status"></p>
@@ -77,11 +89,11 @@
       </form>
       <dialog id="game-mode-dialog" aria-labelledby="game-mode-title" aria-describedby="game-mode-description">
         <form method="dialog">
-          <h2 id="game-mode-title">是否重启 YIERBUBU 进入游戏模式？</h2>
-          <p id="game-mode-description">重启后，YIERBUBU 将以管理员身份运行。</p>
+          <h2 id="game-mode-title" data-i18n="settings.dialogTitle">是否重启 YIERBUBU 进入游戏模式？</h2>
+          <p id="game-mode-description" data-i18n="settings.dialogDescription">重启后，YIERBUBU 将以管理员身份运行。</p>
           <div class="dialog-actions">
-            <button value="cancel" autofocus>取消</button>
-            <button value="restart">重启</button>
+            <button value="cancel" autofocus data-i18n="settings.dialogCancel">取消</button>
+            <button value="restart" data-i18n="settings.dialogRestart">重启</button>
           </div>
         </form>
       </dialog>

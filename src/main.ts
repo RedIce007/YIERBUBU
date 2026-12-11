@@ -24,6 +24,7 @@ import {
   addCanvasKeyProjection, drawCanvasKeyProjections, showKeyProjection, type CanvasKeyProjection,
 } from './keyProjection';
 import { tauri, type PetPreferences, type PetSettings } from './desktopApi';
+import { characterName, format, getLanguage, hydrate, idleLabel, setLanguage, translate, type Language } from './i18n';
 
 const contactProgress = 0.75;
 const minTapProgress = 0.94;
@@ -89,7 +90,7 @@ type LongIdleKind = 'fishing' | 'phone';
 const shortIdleActions = {
   tea: { durationMs: teaDurationMs, weight: 2 },
   boba: { durationMs: bobaDurationMs, weight: 2 },
-  stretch: { durationMs: stretchDurationMs, weight: 2, ready: stretchFramesReady },
+  stretch: { durationMs: stretchDurationMs, weight: 2, ready: (character: Character) => character !== 'WorkBuddy' && character !== 'WorkBuddyBot' && stretchFramesReady() },
   whistle: { durationMs: whistleDurationMs, weight: 1 },
   makeup: {
     durationMs: makeupDurationMs, weight: 2, nextFrameIn: makeupNextFrameIn,
@@ -128,18 +129,6 @@ type IdleExit =
   | { kind: 'fishing'; at: number; elapsedMs: number }
   | { kind: 'desk'; at: number; from: DeskIdlePose };
 
-const idleDescriptions: Record<IdleKind, string> = {
-  fishing: '正在摸鱼',
-  phone: '正在偷偷玩手机',
-  tea: '正在喝热茶',
-  boba: '正在喝珍珠奶茶',
-  stretch: '正在伸懒腰',
-  whistle: '正在吹口哨',
-  makeup: '正在补妆',
-  nosePick: '正在抠鼻屎',
-  sleep: '正在打瞌睡',
-};
-
 function idleEnterDuration(kind: IdleKind): number {
   return kind === 'fishing' ? fishingEnterMs : deskIdleEnterMs[kind];
 }
@@ -150,7 +139,49 @@ const characters = document.querySelector<HTMLFieldSetElement>('#characters');
 const context = canvas?.getContext('2d');
 
 if (!canvas || !status || !context || !characters) {
-  throw new Error('一二和布布的画面需要 Canvas 2D、角色选择和按键状态提示。');
+  throw new Error(translate('app.canvasError'));
+}
+
+const imeBadge = document.querySelector<HTMLDivElement>('#ime-indicator');
+const imeBadgeText = document.querySelector<HTMLSpanElement>('#ime-indicator-text');
+let imeIndicatorEnabled = false;
+let imeState: 'zh' | 'en' | null = null;
+let imeTimer: number | undefined;
+
+function renderImeIndicator(): void {
+  if (!imeBadge || !imeBadgeText) return;
+  const visible = imeIndicatorEnabled && imeState !== null;
+  imeBadge.hidden = !visible;
+  if (!visible) return;
+  imeBadgeText.textContent = imeState === 'zh' ? '中' : 'EN';
+  imeBadge.classList.toggle('is-zh', imeState === 'zh');
+  imeBadge.setAttribute('aria-label', translate(imeState === 'zh' ? 'ime.zh' : 'ime.en'));
+}
+
+async function pollImeLanguage(): Promise<void> {
+  if (!tauri || !imeIndicatorEnabled) return;
+  try {
+    const next = await tauri.core.invoke<'zh' | 'en' | null>('ime_language');
+    imeState = next === 'zh' || next === 'en' ? next : null;
+  } catch {
+    imeState = null;
+  }
+  renderImeIndicator();
+}
+
+function setImeIndicator(enabled: boolean): void {
+  if (imeIndicatorEnabled === enabled) return;
+  imeIndicatorEnabled = enabled;
+  window.clearInterval(imeTimer);
+  imeTimer = undefined;
+  if (!enabled) {
+    imeState = null;
+    renderImeIndicator();
+    return;
+  }
+  if (!tauri) return;
+  void pollImeLanguage();
+  imeTimer = window.setInterval(() => void pollImeLanguage(), 600);
 }
 
 void startBearScene(canvas, context, status, characters);
@@ -263,19 +294,29 @@ async function startBearScene(
       numpadEnabled = settings.preferences.numpad;
       setNumpad(numpadEnabled);
       setSceneOpacity(settings.preferences.opacity);
+      setImeIndicator(settings.preferences.imeIndicator);
+      applyLanguage(settings.preferences.language);
     } catch (error) {
-      console.error('读取桌宠设置失败', error);
+      console.error(translate('app.settingsError'), error);
     }
     canvas.tabIndex = 0;
-    canvas.title = '按住头顶揉一揉，按住左脸颊捏一捏，拖动身体或键盘移动桌宠，右键打开桌宠菜单';
+    canvas.title = translate('app.canvasTitle');
     canvas.addEventListener('contextmenu', (event) => {
       event.preventDefault();
       void core.invoke('open_pet_menu', { x: event.clientX, y: event.clientY }).catch((error: unknown) => {
-        console.error('打开桌宠菜单失败', error);
-        status.textContent = '打开桌宠菜单失败';
+        console.error(translate('app.menuError'), error);
+        status.textContent = translate('app.menuError');
       });
     });
   } else {
+    // 浏览器预览：支持 ?lang=en 直接查看英文界面，?ime=zh|en 预览输入法角标。
+    applyLanguage(new URLSearchParams(location.search).get('lang') === 'en' ? 'en' : 'zh');
+    const previewIme = new URLSearchParams(location.search).get('ime');
+    if (previewIme === 'zh' || previewIme === 'en') {
+      imeIndicatorEnabled = true;
+      imeState = previewIme;
+      renderImeIndicator();
+    }
     projectionControl.addEventListener('change', () => setProjectionEnabled(projectionControl.checked));
     characters.addEventListener('change', () => selectCharacter(syncCharacter()));
     numpadEnabled = new URLSearchParams(location.search).get('numpad') === '1';
@@ -387,6 +428,8 @@ async function startBearScene(
   function pickLongIdle(now: number): IdleKind {
     // 深夜（23:00–05:00）满 2 分钟或持续无操作满 8 分钟直接趴睡；常规时段在摸鱼与偷偷玩手机间轮换。
     if (isLateNight() || now - lastActivityAt >= deepSleepIdleMs) return 'sleep';
+    // 原生机器人没有摸鱼图集，长时间待机只玩手机。
+    if (character === 'WorkBuddyBot') return 'phone';
     const next: LongIdleKind = lastLongIdle
       ? (lastLongIdle === 'fishing' ? 'phone' : 'fishing')
       : (Math.random() < 0.5 ? 'fishing' : 'phone');
@@ -407,7 +450,7 @@ async function startBearScene(
     pendingSleep = false;
     clearKeyProjections();
     updateSceneLabel();
-    status.textContent = `${character}${idleDescriptions[kind]}`;
+    status.textContent = idleLabel(character, kind);
   }
 
   function beginIdleExit(now: number, queueSleep = false): void {
@@ -422,7 +465,7 @@ async function startBearScene(
       const from = deskIdlePoseAt(activeIdle.kind, elapsedMs, false, character);
       idleExit = from ? { kind: 'desk', at: now, from } : null;
     }
-    const previousText = `${character}${idleDescriptions[activeIdle.kind]}`;
+    const previousText = idleLabel(character, activeIdle.kind);
     activeIdle = null;
     pendingSleep = queueSleep;
     if (status.textContent === previousText) status.textContent = '';
@@ -538,7 +581,7 @@ async function startBearScene(
       nativeFrameVisible = true;
     } catch (error) {
       nativeFrameEnabled = false;
-      console.error('呈现桌宠帧失败', error);
+      console.error(translate('app.frameError'), error);
       if (nativeFrameVisible) {
         void tauri.core.invoke('present_pet_frame', new ArrayBuffer(0)).catch(console.error);
       }
@@ -637,16 +680,25 @@ async function startBearScene(
   }
 
   function syncCharacter(): Character {
-    return characters.querySelector<HTMLInputElement>('input:checked')?.value === '布布' ? '布布' : '一二';
+    const value = characters.querySelector<HTMLInputElement>('input:checked')?.value;
+    return value === '布布' || value === 'WorkBuddy' || value === 'WorkBuddyBot' ? value : '一二';
   }
 
   function updateSceneLabel(): void {
-    const label = exitStartedAt !== null ? `${character}正在蹬桌下班`
-      : entranceStartedAt !== null ? `${character}正在从键盘后粗现`
-      : characterSwitch ? `${character}正在交接给${characterSwitch.to}`
-      : cheekPinchGesture ? `${character}正在被捏脸`
-      : activeIdle === null ? `${character}坐在键盘和鼠标前` : `${character}${idleDescriptions[activeIdle.kind]}`;
+    const name = characterName(character);
+    const label = exitStartedAt !== null ? format('status.exit', { name })
+      : entranceStartedAt !== null ? format('status.entrance', { name })
+      : characterSwitch ? format('status.handoff', { name, to: characterName(characterSwitch.to) })
+      : cheekPinchGesture ? format('status.pinching', { name })
+      : activeIdle === null ? format('status.sitting', { name }) : idleLabel(character, activeIdle.kind);
     canvas.setAttribute('aria-label', label);
+  }
+
+  function applyLanguage(language: Language): void {
+    setLanguage(language);
+    hydrate();
+    canvas.title = translate('app.canvasTitle');
+    renderImeIndicator();
   }
 
   // 出场动画只在这里结束：播完、切换角色、窗口隐藏或开启「减少动态效果」时。
@@ -660,13 +712,16 @@ async function startBearScene(
   function updateCharacterSwitch(now: number): void {
     if (!characterSwitch && selectedCharacter === character) return;
 
-    const animateSwitch = !reducedMotion.matches && switchSpritesReady();
+    // WorkBuddy 与原生机器人没有换班图集，直接瞬时切换，避免误播一二/布布的帧。
+    const animateSwitch = !reducedMotion.matches && switchSpritesReady()
+      && character !== 'WorkBuddy' && selectedCharacter !== 'WorkBuddy'
+      && character !== 'WorkBuddyBot' && selectedCharacter !== 'WorkBuddyBot';
     if (!animateSwitch) {
       characterSwitch = null;
       idleExit = null;
       character = selectedCharacter;
       updateSceneLabel();
-      status.textContent = `已选择${character}`;
+      status.textContent = format('status.selected', { name: characterName(character) });
       return;
     }
 
@@ -674,14 +729,14 @@ async function startBearScene(
       character = characterSwitch.to;
       characterSwitch = null;
       updateSceneLabel();
-      status.textContent = `已选择${character}`;
+      status.textContent = format('status.selected', { name: characterName(character) });
     }
     // 快速切回时先完成当前交接，再按最后一次选择继续。
     if (!characterSwitch && selectedCharacter !== character && !currentDeskIdleAt(now)
       && !isFishingVisible(fishingMotionAt(now))) {
       characterSwitch = { to: selectedCharacter, startedAt: now };
       updateSceneLabel();
-      status.textContent = `正在切换到${selectedCharacter}`;
+      status.textContent = format('status.switching', { name: characterName(selectedCharacter) });
     }
   }
 
@@ -895,7 +950,9 @@ async function startBearScene(
   }
 
   function updateInput(motion: KeyMotion): void {
-    status.textContent = `${character}${motion.holds > 0 ? '按下' : '松开'} ${motion.key.label} 键`;
+    status.textContent = format(motion.holds > 0 ? 'status.keyDown' : 'status.keyUp', {
+      name: characterName(character), key: motion.key.label,
+    });
     scheduleMotion();
   }
 
@@ -1097,7 +1154,7 @@ async function startBearScene(
       cheekPinchGesture = null;
       if (canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
       canvas.classList.remove('head-rubbing');
-      if (status.textContent === `正在捏${character}的脸`) status.textContent = '';
+      if (status.textContent === format('status.cheek', { name: characterName(character) })) status.textContent = '';
     }
     if (immediate) {
       const wasActive = cheekPinch.amount > 0;
@@ -1143,14 +1200,15 @@ async function startBearScene(
     const key = fishingFrameVisible || characterSwitch || entranceStartedAt !== null
       ? undefined : keyAtPoint(point.x, point.y, workstation.devicesFacePet);
     if (!key) {
-      if (event.isPrimary && event.pointerType === 'mouse' && !activeIdle && !idleExit && isOnCheek(point)) {
+      if (event.isPrimary && event.pointerType === 'mouse' && !activeIdle && !idleExit
+        && character !== 'WorkBuddyBot' && isOnCheek(point)) {
         canvas.setPointerCapture(event.pointerId);
         cheekPinchGesture = { pointerId: event.pointerId, start: point, offset: { x: 0, y: 0 } };
         cheekPinch.returning = false;
         resetPointer();
         canvas.classList.remove('head-rub-hover');
         canvas.classList.add('head-rubbing');
-        status.textContent = `正在捏${character}的脸`;
+        status.textContent = format('status.cheek', { name: characterName(character) });
         updateSceneLabel();
         scheduleMotion();
       } else if (event.isPrimary && event.pointerType === 'mouse' && isOnHead(point)) {
@@ -1159,7 +1217,7 @@ async function startBearScene(
         resetPointer();
         canvas.classList.remove('head-rub-hover');
         canvas.classList.add('head-rubbing');
-        status.textContent = `正在揉${character}的头`;
+        status.textContent = format('status.rubbing', { name: characterName(character) });
         scheduleMotion();
       } else if (petWindow && event.isPrimary) void petWindow.startDragging();
       return;
@@ -1230,6 +1288,10 @@ async function startBearScene(
       clearKeyProjections();
     });
     void petWindow.listen<PetPreferences>('pet-preferences', ({ payload }) => {
+      if (payload.language !== getLanguage()) {
+        applyLanguage(payload.language);
+        updateSceneLabel();
+      }
       setSceneOpacity(payload.opacity);
       if (workstation.devicesFacePet !== payload.devicesFacePet) {
         workstation.devicesFacePet = payload.devicesFacePet;
@@ -1241,6 +1303,7 @@ async function startBearScene(
         scheduleMotion();
       }
       setProjectionEnabled(payload.keyProjection);
+      setImeIndicator(payload.imeIndicator);
       if (payload.numpad !== numpadEnabled) {
         numpadEnabled = payload.numpad;
         setNumpad(payload.numpad);
@@ -1254,6 +1317,10 @@ async function startBearScene(
     // 右键菜单里手动点选的动作，只影响这一次，不改动随机调度。
     void petWindow.listen<string>('pet-play-action', ({ payload }) => {
       const kind = payload === 'style' ? (character === '一二' ? 'makeup' : 'nosePick') : payload;
+      // 化妆、抠鼻、伸懒腰与摸鱼都依赖一二/布布的专属图集或脸部几何，机器人暂不播放。
+      if ((character === 'WorkBuddy' || character === 'WorkBuddyBot')
+        && (kind === 'makeup' || kind === 'nosePick' || kind === 'stretch'
+          || (character === 'WorkBuddyBot' && kind === 'fishing'))) return;
       if (!(kind in shortIdleActions) && kind !== 'fishing' && kind !== 'phone' && kind !== 'sleep') return;
       const now = performance.now();
       if (activeIdle !== null) beginIdleExit(now);
@@ -1287,6 +1354,8 @@ async function startBearScene(
     });
     void petWindow.listen('pet-exit', () => {
       if (exitStartedAt !== null) return;
+      // WorkBuddy 与原生机器人没有「蹬桌下班」图集，跳过退场动画让进程按时退出。
+      if (character === 'WorkBuddy' || character === 'WorkBuddyBot') return;
       endEntrance();
       wakeFromIdle();
       stopCheekPinch(true);

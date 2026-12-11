@@ -134,6 +134,8 @@ const outlineWidth = 3.6;
 const furColors: Record<Character, string> = {
   一二: '#fffefd',
   布布: '#e4ad92',
+  WorkBuddy: '#d9e4f0',
+  WorkBuddyBot: '#2b3040',
 };
 
 const sleepMouthFill = new Path2D('M -7.5 -1.2 C -9.2 3.2 -5.2 6.5 -0.8 5.2 C 0.2 4.9 0.8 4.9 1.6 5.2 C 5.8 6.4 9.2 3.0 7.5 -1.4 C 6.2 -4.2 2.4 -3.2 0 -2.4 C -2.4 -3.2 -6.2 -4.0 -7.5 -1.2 Z');

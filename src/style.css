@@ -89,6 +89,36 @@ h1 {
   container-type: inline-size;
 }
 
+/* 输入法中英文角标：只展示状态，不抢鼠标事件。 */
+.ime-indicator {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  min-width: 34px;
+  height: 26px;
+  padding: 0 9px;
+  border: 2px solid #865a49;
+  border-radius: 999px;
+  background: rgb(255 253 250 / 92%);
+  color: #70493d;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+  transition: background 160ms ease, color 160ms ease;
+}
+
+.ime-indicator[hidden] {
+  display: none;
+}
+
+.ime-indicator.is-zh {
+  background: #865a49;
+  color: #fffaf7;
+}
+
 #bear-scene {
   display: block;
   box-sizing: border-box;

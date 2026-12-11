@@ -10,6 +10,8 @@ const ink = '#48241c';
 const furColors: Record<Character, string> = {
   一二: '#fffefd',
   布布: '#e4ad92',
+  WorkBuddy: '#d9e4f0',
+  WorkBuddyBot: '#2b3040',
 };
 
 const legs = [

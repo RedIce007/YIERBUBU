@@ -3,6 +3,7 @@
 use tauri::Manager;
 
 mod desktop;
+mod ime;
 #[cfg(target_os = "linux")]
 mod linux_presentation;
 #[cfg(target_os = "macos")]
@@ -37,6 +38,7 @@ fn main() {
             desktop::set_pet_preference,
             desktop::open_pet_settings,
             desktop::open_pet_menu,
+            ime::ime_language,
             #[cfg(target_os = "linux")]
             linux_presentation::present_pet_frame,
             #[cfg(windows)]

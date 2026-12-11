@@ -42,6 +42,22 @@ const palettes = {
     secondary: secondaryHighlight,
     accent: { released: '#fff0ae', pressed: '#eacb79' },
   },
+  // WorkBuddy：石墨键盘底座 + 青色主键，给机器人主题留出科技感。
+  WorkBuddy: {
+    ink: '#2f4055', frame: '#93a6ba', deck: '#5b6c81', side: '#48586b',
+    base: { released: '#e6eef7', pressed: '#c9d6e4' },
+    primary: { released: '#7fe3ff', pressed: '#4fc6e8' },
+    secondary: secondaryHighlight,
+    accent: { released: '#a9f0cf', pressed: '#7fd8b4' },
+  },
+  // WorkBuddy 原生机器人：藏青底座 + 金色主键。
+  WorkBuddyBot: {
+    ink: '#232838', frame: '#c9a45f', deck: '#3a4054', side: '#2d3242',
+    base: { released: '#f3e6c8', pressed: '#dcc9a1' },
+    primary: { released: '#e8c478', pressed: '#c9a05a' },
+    secondary: secondaryHighlight,
+    accent: { released: '#f7dfa6', pressed: '#e0c27e' },
+  },
 };
 
 const punctuationCodes: Record<string, string> = {
