@@ -27,6 +27,10 @@ use crate::pet_input::macos::{self, InputStatus};
 
 const SCALE_RANGE: std::ops::RangeInclusive<u16> = 25..=150;
 const OPACITY_RANGE: std::ops::RangeInclusive<u16> = 10..=100;
+const SWEAT_RATE_RANGE: std::ops::RangeInclusive<u16> = 1..=15;
+const SWEAT_DELAY_RANGE: std::ops::RangeInclusive<u16> = 500..=10000;
+// 按键投影升起高度百分比（相对默认值）。
+const PROJECTION_HEIGHT_RANGE: std::ops::RangeInclusive<u16> = 30..=160;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 const PASS_THROUGH_POLL_INTERVAL: Duration = Duration::from_millis(50);
 #[cfg(any(windows, target_os = "macos"))]
@@ -34,7 +38,7 @@ const PET_MENU_ROOT_WIDTH: f64 = 180.0;
 #[cfg(windows)]
 const WEBVIEW_SUSPEND_DELAY: Duration = Duration::from_millis(80);
 #[cfg(target_os = "macos")]
-const MACOS_SETTINGS_HEIGHT: f64 = 860.0;
+const MACOS_SETTINGS_HEIGHT: f64 = 908.0;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 pub enum Character {
@@ -56,6 +60,8 @@ impl Character {
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
 pub enum KeyboardLayout {
     #[default]
+    #[serde(rename = "61")]
+    Layout61,
     #[serde(rename = "87")]
     Layout87,
     #[serde(rename = "98")]
@@ -72,6 +78,14 @@ pub enum UpdateMode {
     #[default]
     Manual,
     Auto,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GazePriority {
+    #[default]
+    Keyboard,
+    Mouse,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
@@ -108,9 +122,14 @@ struct Preferences {
     opacity: u16,
     always_on_top: bool,
     key_projection: bool,
+    projection_height: u16,
     devices_face_pet: bool,
+    sweat_rate_per_sec: u16,
+    sweat_delay_ms: u16,
+    sweat_wipe: bool,
     keyboard_layout: KeyboardLayout,
     update_mode: UpdateMode,
+    gaze_priority: GazePriority,
     rest_reminder: RestReminder,
 }
 
@@ -122,9 +141,15 @@ impl Default for Preferences {
             opacity: 100,
             always_on_top: true,
             key_projection: false,
+            projection_height: 80,
+            // 默认键鼠正面朝向使用者；旧字段名表示是否朝向桌宠，因此默认 false。
             devices_face_pet: false,
+            sweat_rate_per_sec: 4,
+            sweat_delay_ms: 3000,
+            sweat_wipe: false,
             keyboard_layout: KeyboardLayout::default(),
             update_mode: UpdateMode::Manual,
+            gaze_priority: GazePriority::Keyboard,
             rest_reminder: RestReminder::default(),
         }
     }
@@ -138,9 +163,14 @@ pub enum PreferenceChange {
     Opacity(u16),
     AlwaysOnTop(bool),
     KeyProjection(bool),
+    ProjectionHeight(u16),
     DevicesFacePet(bool),
+    SweatRatePerSec(u16),
+    SweatDelayMs(u16),
+    SweatWipe(bool),
     KeyboardLayout(KeyboardLayout),
     UpdateMode(UpdateMode),
+    GazePriority(GazePriority),
     RestReminder(RestReminder),
     #[cfg(target_os = "macos")]
     OverFullscreen(bool),
@@ -190,6 +220,15 @@ impl SettingsFile {
         }
         if !OPACITY_RANGE.contains(&saved.preferences.opacity) {
             saved.preferences.opacity = 100;
+        }
+if !SWEAT_RATE_RANGE.contains(&saved.preferences.sweat_rate_per_sec) {
+            saved.preferences.sweat_rate_per_sec = 5;
+        }
+        if !SWEAT_DELAY_RANGE.contains(&saved.preferences.sweat_delay_ms) {
+            saved.preferences.sweat_delay_ms = 3000;
+        }
+        if !PROJECTION_HEIGHT_RANGE.contains(&saved.preferences.projection_height) {
+            saved.preferences.projection_height = 80;
         }
         if saved.preferences.rest_reminder.minutes == 0 {
             saved.preferences.rest_reminder.minutes = RestReminder::default().minutes;
@@ -399,6 +438,51 @@ pub fn get_pet_settings(app: AppHandle, desktop: State<'_, Desktop>) -> PetSetti
     }
 }
 
+/// 桌面光标在窗口内的归一化坐标（0–1），窗口外返回 None。
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct CursorPosition {
+    x: f64,
+    y: f64,
+}
+
+/// 读取系统光标相对桌宠窗口的位置，供「注视优先级：鼠标」时视线跟随真实光标。
+#[tauri::command]
+pub fn get_cursor_position(window: WebviewWindow) -> Option<CursorPosition> {
+    let cursor = window.cursor_position().ok()?;
+    let origin = window.inner_position().ok()?;
+    let size = window.inner_size().ok()?;
+    #[cfg(target_os = "macos")]
+    let (cursor_x, cursor_y, origin_x, origin_y, width, height) = {
+        let window_scale = window.scale_factor().ok()?;
+        let cursor_scale = window
+            .primary_monitor()
+            .ok()
+            .flatten()
+            .map(|monitor| monitor.scale_factor())
+            .unwrap_or(window_scale);
+        let cursor = cursor.to_logical::<f64>(cursor_scale);
+        let origin = origin.to_logical::<f64>(window_scale);
+        let size = size.to_logical::<f64>(window_scale);
+        (cursor.x, cursor.y, origin.x, origin.y, size.width, size.height)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let (cursor_x, cursor_y, origin_x, origin_y, width, height) = (
+        cursor.x,
+        cursor.y,
+        f64::from(origin.x),
+        f64::from(origin.y),
+        f64::from(size.width),
+        f64::from(size.height),
+    );
+    if width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    Some(CursorPosition {
+        x: (cursor_x - origin_x) / width,
+        y: (cursor_y - origin_y) / height,
+    })
+}
+
 #[tauri::command]
 pub async fn set_autostart(
     window: WebviewWindow,
@@ -540,9 +624,38 @@ pub fn set_pet_preference(
         }
         PreferenceChange::AlwaysOnTop(value) => file.saved.preferences.always_on_top = value,
         PreferenceChange::KeyProjection(value) => file.saved.preferences.key_projection = value,
+        PreferenceChange::ProjectionHeight(value) => {
+            if !PROJECTION_HEIGHT_RANGE.contains(&value) {
+                return Err("投影高度需在 30% 到 160% 之间".into());
+            }
+            if file.saved.preferences.projection_height == value {
+                return Ok(());
+            }
+            file.saved.preferences.projection_height = value;
+        }
         PreferenceChange::DevicesFacePet(value) => file.saved.preferences.devices_face_pet = value,
+        PreferenceChange::SweatRatePerSec(value) => {
+            if !SWEAT_RATE_RANGE.contains(&value) {
+                return Err("打字频率需在 1 到 15 个/秒之间".into());
+            }
+            if file.saved.preferences.sweat_rate_per_sec == value {
+                return Ok(());
+            }
+            file.saved.preferences.sweat_rate_per_sec = value;
+        }
+        PreferenceChange::SweatDelayMs(value) => {
+            if !SWEAT_DELAY_RANGE.contains(&value) {
+                return Err("连续时长需在 500 到 10000 毫秒之间".into());
+            }
+            if file.saved.preferences.sweat_delay_ms == value {
+                return Ok(());
+            }
+            file.saved.preferences.sweat_delay_ms = value;
+        }
+        PreferenceChange::SweatWipe(value) => file.saved.preferences.sweat_wipe = value,
         PreferenceChange::KeyboardLayout(value) => file.saved.preferences.keyboard_layout = value,
         PreferenceChange::UpdateMode(value) => file.saved.preferences.update_mode = value,
+        PreferenceChange::GazePriority(value) => file.saved.preferences.gaze_priority = value,
         PreferenceChange::RestReminder(value) => {
             if value.minutes == 0 {
                 return Err("提醒间隔至少为 1 分钟".into());
@@ -569,7 +682,14 @@ pub fn set_pet_preference(
         PreferenceChange::OverFullscreen(value) => file.saved.macos_over_fullscreen = value,
     }
     let preferences = file.saved.preferences;
-    let saved = if matches!(change, PreferenceChange::Scale(_) | PreferenceChange::Opacity(_)) {
+    let saved = if matches!(
+        change,
+        PreferenceChange::Scale(_)
+            | PreferenceChange::Opacity(_)
+            | PreferenceChange::ProjectionHeight(_)
+            | PreferenceChange::SweatRatePerSec(_)
+            | PreferenceChange::SweatDelayMs(_)
+    ) {
         schedule_settings_save(&app, &mut file);
         Ok(())
     } else {
@@ -595,8 +715,13 @@ pub fn set_pet_preference(
         PreferenceChange::Character(_)
             | PreferenceChange::Opacity(_)
             | PreferenceChange::KeyProjection(_)
+            | PreferenceChange::ProjectionHeight(_)
             | PreferenceChange::DevicesFacePet(_)
+            | PreferenceChange::SweatRatePerSec(_)
+            | PreferenceChange::SweatDelayMs(_)
+            | PreferenceChange::SweatWipe(_)
             | PreferenceChange::KeyboardLayout(_)
+            | PreferenceChange::GazePriority(_)
     ) {
         app.emit("pet-preferences", preferences)
             .map_err(|error| error.to_string())?;
@@ -604,8 +729,19 @@ pub fn set_pet_preference(
     saved.map_err(|error| error.to_string())
 }
 
+/// 悬挂贴图的挂钩顶部中心，以窗口客户区为原点的逻辑像素坐标。
+/// 前端传 `{ x, y }` 对象，必须用 struct 接收（serde 元组只接受数组）。
+#[derive(Deserialize)]
+pub struct DragHook {
+    pub x: f64,
+    pub y: f64,
+}
+
 #[tauri::command]
-pub fn start_pet_dragging(window: WebviewWindow) -> Result<(), String> {
+pub fn start_pet_dragging(
+    window: WebviewWindow,
+    hook: Option<DragHook>,
+) -> Result<(), String> {
     if window.label() != "main" {
         return Ok(());
     }
@@ -619,11 +755,18 @@ pub fn start_pet_dragging(window: WebviewWindow) -> Result<(), String> {
                 },
                 WindowsAndMessaging::{
                     GetCursorPos, GetSystemMetrics, PostMessageW, HTCAPTION, SM_SWAPBUTTON,
-                    WM_NCLBUTTONDOWN,
+                    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, WM_NCLBUTTONDOWN,
                 },
             },
         };
         let hwnd = window.hwnd().map_err(|error| error.to_string())?.0 as isize;
+        // `hook` is where the hanging artwork's hook tip sits, in logical pixels relative to
+        // the window's client area. The system move loop keeps the cursor at a fixed offset
+        // from the window, so the window is first placed with the hook tip under the cursor.
+        let hook = hook.map(|DragHook { x, y }| {
+            let factor = window.scale_factor().unwrap_or(1.0);
+            (x * factor, y * factor)
+        });
         // Bypass tao's `window_state.dragging` lock, which never clears if a quick click
         // never triggers WM_EXITSIZEMOVE, and pass packed cursor coordinates in LPARAM.
         window
@@ -638,6 +781,17 @@ pub fn start_pet_dragging(window: WebviewWindow) -> Result<(), String> {
                 }
                 let mut pos = POINT::default();
                 let _ = GetCursorPos(&mut pos);
+                if let Some((hook_x, hook_y)) = hook {
+                    let _ = SetWindowPos(
+                        HWND(hwnd as *mut _),
+                        None,
+                        pos.x - hook_x.round() as i32,
+                        pos.y - hook_y.round() as i32,
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
                 let lparam = LPARAM(
                     ((pos.x as u16 as usize) | ((pos.y as u16 as usize) << 16)) as isize,
                 );
@@ -649,12 +803,58 @@ pub fn start_pet_dragging(window: WebviewWindow) -> Result<(), String> {
                     lparam,
                 );
             })
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+        watch_drag_release(&window);
     }
     #[cfg(not(windows))]
     {
-        window.start_dragging().map_err(|error| error.to_string())
+        let _ = hook;
+        return window.start_dragging().map_err(|error| error.to_string());
     }
+    #[cfg(windows)]
+    Ok(())
+}
+
+/// The system move loop swallows the pointer-up, so poll the primary button and emit
+/// `pet-drag-ended` once it is released, letting the webview leave the hanging artwork.
+#[cfg(windows)]
+fn watch_drag_release(window: &WebviewWindow) {
+    use windows::Win32::{
+        Foundation::HWND,
+        UI::{
+            Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON},
+            WindowsAndMessaging::{GetSystemMetrics, IsWindow, SM_SWAPBUTTON},
+        },
+    };
+    let Ok(handle) = window.hwnd() else {
+        return;
+    };
+    // HWND wraps a raw pointer, which is not `Send`; carry it across the thread as an integer.
+    let hwnd = handle.0 as isize;
+    let app = window.app_handle().clone();
+    std::thread::spawn(move || unsafe {
+        let hwnd = HWND(hwnd as *mut _);
+        let primary_button = if GetSystemMetrics(SM_SWAPBUTTON) != 0 {
+            VK_RBUTTON
+        } else {
+            VK_LBUTTON
+        };
+        // The button is normally still down when polling starts; give a quick click time to
+        // register so it is not mistaken for a finished drag.
+        let started = std::time::Instant::now();
+        let mut was_down = false;
+        loop {
+            if !IsWindow(Some(hwnd)).as_bool() {
+                return;
+            }            if GetAsyncKeyState(i32::from(primary_button.0)) < 0 {
+                was_down = true;
+            } else if was_down || started.elapsed() > Duration::from_millis(400) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        let _ = app.emit("pet-drag-ended", ());
+    });
 }
 
 #[tauri::command]
@@ -1098,6 +1298,12 @@ pub fn flush_settings(app: &AppHandle) {
                 eprintln!("failed to save pet settings: {error}");
             }
         }
+        drop(file);
+        // 中止轮询任务后必须重新拉起，否则保存设置（例如重置位置触发的
+        // remember_position）会让悬停光标事件永久停发，导致配置了鼠标穿透时
+        // 悬停变暗彻底失效。sync_pass_through_hover 会按当前穿透状态决定是否重建。
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        sync_pass_through_hover(app);
     }
 }
 
@@ -1299,11 +1505,15 @@ fn set_visible(window: &WebviewWindow, desktop: &Desktop, visible: bool) -> taur
     if let Some(task) = desktop.pending_suspend.lock().unwrap().take() {
         task.abort();
     }
-    desktop.visible.store(visible, Ordering::Relaxed);
+    let was_visible = desktop.visible.swap(visible, Ordering::Relaxed);
     if visible {
         #[cfg(windows)]
         set_webview_suspended(window, false);
         window.show()?;
+        // 从隐藏状态重新显示时，让前端重播出场动画。
+        if !was_visible {
+            let _ = window.emit("pet-show", ());
+        }
         if desktop.click_through.load(Ordering::Relaxed) {
             let _ = window.set_ignore_cursor_events(true);
         }
@@ -1383,6 +1593,7 @@ pub enum MenuAction {
     EnablePassThrough,
     DisablePassThrough,
     Reset,
+    RandomAction,
     Quit,
 }
 
@@ -1439,8 +1650,12 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
             MenuAction::Interact(interaction) => {
                 window.emit("pet-interact", interaction)?;
             }
-            MenuAction::Hide | MenuAction::Show => {
-                set_visible(&window, &desktop, matches!(action, MenuAction::Show))?;
+            MenuAction::Hide => {
+                // 先让前端播放倒放出场的隐藏动画，播完再真正隐藏窗口。
+                let _ = window.emit("pet-hide", ());
+            }
+            MenuAction::Show => {
+                set_visible(&window, &desktop, true)?;
             }
             MenuAction::Pause | MenuAction::Resume => {
                 let paused = matches!(action, MenuAction::Pause);
@@ -1493,6 +1708,24 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
                 let scale = desktop.file.lock().unwrap().saved.preferences.scale;
                 reset_position(&window, desktop.size(scale))?;
                 set_visible(&window, &desktop, true)?;
+                // set_position 是异步投递到主线程执行的，这里同步读取窗口原点会拿到移动前的旧值，
+                // 导致推送给前端的悬停光标坐标按旧原点归一化而错位。把同步推迟到主线程队列末尾，
+                // 保证位置命令生效后按新原点重推悬停状态。
+                let handle = app.clone();
+                let _ = window.run_on_main_thread(move || {
+                    let Some(desktop) = handle.try_state::<Desktop>() else {
+                        return;
+                    };
+                    let Some(window) = handle.get_webview_window("main") else {
+                        return;
+                    };
+                    sync_pass_through_cursor(&window, &desktop);
+                });
+            }
+            MenuAction::RandomAction => {
+                // 随机动作由主窗口按当前角色挑选可播放的动作。
+                set_visible(&window, &desktop, true)?;
+                let _ = window.emit("pet-random-action", ());
             }
             MenuAction::Quit => unreachable!(),
         }
@@ -1731,6 +1964,27 @@ pub async fn open_pet_menu(window: WebviewWindow, x: f64, y: f64) -> Result<(), 
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+#[tauri::command]
+pub fn pet_menu_paused(desktop: State<'_, Desktop>) -> bool {
+    desktop.paused.load(Ordering::Relaxed)
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+#[tauri::command]
+pub fn pet_menu_character(desktop: State<'_, Desktop>) -> Character {
+    desktop.file.lock().unwrap().saved.preferences.character
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+#[tauri::command]
+pub fn hide_pet_window(window: WebviewWindow, desktop: State<'_, Desktop>) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("请从桌宠主窗口隐藏".into());
+    }
+    set_visible(&window, &desktop, false).map_err(|e| e.to_string())
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn normalize_pass_through_cursor(
     cursor_x: f64,
     cursor_y: f64,
@@ -1789,6 +2043,12 @@ fn current_pass_through_cursor(
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+fn sync_pass_through_cursor(window: &WebviewWindow, desktop: &Desktop) {
+    let next = current_pass_through_cursor(window, desktop);
+    let _ = window.emit("pet-pass-through-cursor", next);
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn sync_pass_through_hover(app: &AppHandle) {
     let Some(desktop) = app.try_state::<Desktop>() else {
         return;
@@ -1810,6 +2070,7 @@ fn sync_pass_through_hover(app: &AppHandle) {
     let handle = app.clone();
     *watcher = Some(async_runtime::spawn(async move {
         let mut last = None;
+        let mut last_origin: Option<(i32, i32)> = None;
         loop {
             let Some(desktop) = handle.try_state::<Desktop>() else {
                 break;
@@ -1818,7 +2079,15 @@ fn sync_pass_through_hover(app: &AppHandle) {
                 break;
             };
             let next = current_pass_through_cursor(&window, &desktop);
-            if next != last {
+            // 窗口移动（拖动 / 重置位置）后即使归一化坐标没变也要重新推送，
+            // 否则前端的悬停状态会与光标实际位置脱节。
+            let origin = window
+                .inner_position()
+                .ok()
+                .map(|position| (position.x, position.y));
+            let moved = origin != last_origin;
+            last_origin = origin;
+            if moved || next != last {
                 last = next;
                 let _ = window.emit("pet-pass-through-cursor", next);
             }
@@ -1941,7 +2210,7 @@ mod windows_topmost {
         windows::Win32::UI::WindowsAndMessaging::GetWindowLongW(hwnd, GWL_EXSTYLE) as isize
     }
 
-    #[cfg(target_pointer_width = "64")]
+#[cfg(target_pointer_width = "64")]
     unsafe fn set_ex_style(hwnd: HWND, value: isize) -> isize {
         windows::Win32::UI::WindowsAndMessaging::SetWindowLongPtrW(hwnd, GWL_EXSTYLE, value)
     }

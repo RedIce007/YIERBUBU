@@ -92,6 +92,13 @@ h2 {
   font-size: 12px;
 }
 
+.range-hint {
+  margin: 2px 0 10px;
+  color: #9b8075;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 .choices,
 .switch-row {
   display: flex;

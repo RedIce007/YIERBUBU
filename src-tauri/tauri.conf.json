@@ -32,7 +32,7 @@
       "focus": false,
       "acceptFirstMouse": true,
       "width": 426,
-      "height": 234,
+      "height": 290,
       "transparent": true,
       "decorations": false,
       "resizable": false,
@@ -48,11 +48,12 @@
       "focus": false,
       "skipTaskbar": true,
       "width": 440,
-      "height": 710,
+      "height": 742,
       "minWidth": 340,
       "minHeight": 320,
       "center": true,
-      "maximizable": false
+      "maximizable": false,
+      "minimizable": false
     }, {
       "label": "update",
       "title": "一二和布布 · 发现新版本",

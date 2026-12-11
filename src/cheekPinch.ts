@@ -9,6 +9,9 @@ export interface CheekPinchMotion {
   y: number;
   amount: number;
   returning: boolean;
+  returnElapsedMs: number;
+  returnX: number;
+  returnY: number;
 }
 
 interface Point {
@@ -574,18 +577,24 @@ export function drawCheekPinchFrame(
     transform: ctx.getTransform(),
   };
 
-  if (amount <= 0.001) {
+  if (amount <= 0.001 && (!returning || pinch.returnElapsedMs >= 450)) {
     return drawBearScene(ctx, null, null, workstation, character, 'left', zeroRub, null);
   }
 
   const p = clamp(amount);
+  const returnT = clamp(pinch.returnElapsedMs / 450);
+  const bounce = returning
+    ? Math.sin(returnT * Math.PI * 5) * Math.exp(-5 * returnT) * (1 - returnT)
+    : 0;
   const easeAmount = returning ? 1 - easeOutBack(1 - p, 1.25) : easeOutCubic(p);
 
   // 左脸颊为主的大幅软弹拉程（左拉可达 49 单位突出饱满脸颊，上提 31、下拽 22、右挤 12）。
   const rawBx = x * 0.5;
   const rawBy = y * 0.5;
-  const pullX = (rawBx < 0 ? -49 * Math.tanh(-rawBx / 36) : 12 * Math.tanh(rawBx / 24)) * easeAmount;
-  const pullY = (rawBy < 0 ? -31 * Math.tanh(-rawBy / 30) : 22 * Math.tanh(rawBy / 28)) * easeAmount;
+  const pullXBase = rawBx < 0 ? -49 * Math.tanh(-rawBx / 36) : 12 * Math.tanh(rawBx / 24);
+  const pullYBase = rawBy < 0 ? -31 * Math.tanh(-rawBy / 30) : 22 * Math.tanh(rawBy / 28);
+  const pullX = pullXBase * easeAmount + (returning ? -pinch.returnX * 0.22 * bounce : 0);
+  const pullY = pullYBase * easeAmount + (returning ? -pinch.returnY * 0.18 * bounce : 0);
 
   const warp = createHeadWarp(pullX, pullY, easeAmount);
 

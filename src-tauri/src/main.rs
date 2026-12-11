@@ -76,6 +76,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             desktop::get_pet_settings,
+            desktop::get_cursor_position,
             desktop::set_pet_preference,
             desktop::set_autostart,
             desktop::open_pet_settings,
@@ -90,6 +91,12 @@ fn main() {
             linux_presentation::present_pet_frame,
             #[cfg(windows)]
             game_mode::restart_in_game_mode,
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            desktop::pet_menu_paused,
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            desktop::pet_menu_character,
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            desktop::hide_pet_window,
             #[cfg(any(windows, target_os = "macos"))]
             desktop::pet_menu_state,
             #[cfg(any(windows, target_os = "macos"))]

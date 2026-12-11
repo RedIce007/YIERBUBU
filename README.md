@@ -246,8 +246,10 @@
         <li>开启<strong>开机自启动</strong>后，登录系统时会启动桌宠。Windows 可选「以游戏模式自启动」</li>
         <li>Windows 的<strong>游戏模式</strong>会以管理员身份重启桌宠，可在使用以管理员身份运行的应用或游戏时继续同步键鼠</li>
         <li><strong>按键投影</strong>：一键开关立体光柱与浮起键帽投影（默认关闭）</li>
+        <li><strong>流汗设置</strong>：可调「打字频率」（每秒按键数阈值）与「连续时长」；消退时默认平滑淡出，也可开启抬臂擦汗并将汗滴甩飞</li>
         <li><strong>键鼠方向</strong>：默认「正向」，选择「反向」可将键盘和鼠标转向一二或布布</li>
-        <li><strong>键盘布局</strong>支持 87、98、104 和 108 键，默认 87 键</li>
+        <li><strong>注视优先级</strong>：默认「键盘」时视线跟随正在敲击的键位；选择「鼠标」后，有鼠标输入（移动 / 点击 / 滚轮）或键鼠同时输入时优先注视真实光标，仅键盘输入时回落到按键视线</li>
+        <li><strong>键盘布局</strong>支持 61、87、98、104 和 108 键，默认 87 键</li>
       </ul>
     </td>
     <td width="50%" valign="top">
@@ -356,13 +358,3 @@ sudo apt install ./src-tauri/target/release/bundle/deb/*.deb
 ## 📄 开源协议
 
 本项目基于 [MIT License](./LICENSE) 开源。
-
----
-
-## 赞赏作者
-
-<p align="center">
-  <a href="docs/wechat-appreciation.jpg">
-    <img src="docs/wechat-appreciation.jpg" alt="微信赞赏码" width="360" />
-  </a>
-</p>
