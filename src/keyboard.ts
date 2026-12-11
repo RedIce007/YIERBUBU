@@ -498,6 +498,16 @@ function drawKeycap(
   roundedBox(ctx, x, y + capDepth, key.width, key.height, 5, palette.side, 1.5);
   const fill = palette[key.fill ?? 'base'];
   roundedBox(ctx, x, y + pressed, key.width, key.height, 5, pressed > 0 ? fill.pressed : fill.released, 1.7);
+  if (depth > 0) {
+    // 短爪轻拍时，按下的实际键位仍能从远处看清。
+    ctx.save();
+    ctx.globalAlpha *= depth * 0.85;
+    ctx.fillStyle = palette.primary.pressed;
+    ctx.beginPath();
+    ctx.roundRect(x + 2, y + pressed + 2, key.width - 4, key.height - 4, 3);
+    ctx.fill();
+    ctx.restore();
+  }
   ctx.fillStyle = palette.ink;
   ctx.font = `700 ${keyFontSize(key)}px system-ui, sans-serif`;
   const labelX = x + key.width / 2;
