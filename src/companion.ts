@@ -1,7 +1,7 @@
 import { colors, drawBearScene, scene, type Character, type HeadHitArea, type HeadRubMotion, type PawMotion, type Workstation } from './bearScene';
 import { deskIdlePoseAt } from './idleActions';
-import { mouseHome } from './mouse';
-import { keyForCode, keyPoint, type KeyPlacement } from './keyboard';
+import { mouseHomeFor } from './mouse';
+import { defaultKeyboardLayout, keyForCode, keyPoint, type KeyPlacement } from './keyboard';
 
 export type CompanionState = 'idle' | 'typing' | 'playing' | 'slacking' | 'sleeping';
 
@@ -75,16 +75,17 @@ export function drawCompanion(
   }
   const elapsed = Math.max(0, now - stateStartedAt);
   const idlePose = state === 'sleeping'
-    ? deskIdlePoseAt('sleep', elapsed, false, character)
+    ? deskIdlePoseAt('sleep', elapsed, character)
     : state === 'slacking'
-      ? deskIdlePoseAt('phone', elapsed, false, character)
+      ? deskIdlePoseAt('phone', elapsed, character)
       : null;
   const deskIdle = idlePose?.kind === 'phone' || idlePose?.kind === 'sleep' ? idlePose : null;
   const paws = touched || state !== 'typing' ? { left: null, right: null } : typingPose(now);
   const workstation: Workstation = {
     pressDepths: state === 'typing' ? typingDepths : emptyDepths,
-    mouse: mouseHome,
+    mouse: mouseHomeFor(),
     devicesFacePet: false,
+    keyboardLayout: defaultKeyboardLayout,
   };
   const play = wave(now, 700);
   const rub: HeadRubMotion = touched
@@ -117,6 +118,7 @@ export function drawCompanion(
     deskIdle,
     false,
     undefined,
+    0,
     touched !== null,
   );
   ctx.restore();
