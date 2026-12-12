@@ -81,6 +81,29 @@ export interface UpdatePromptState {
 export type MacosInputStatus = 'running' | 'paused' | 'needsPermission' | 'unavailable' | 'unsupported';
 export type LinuxInputStatus = 'running' | 'wayland' | 'unavailable';
 
+export type CoarseState = 'idle' | 'typing' | 'playing' | 'slacking' | 'sleeping';
+export type PairRole = 'host' | 'guest';
+export type PairPhase = 'idle' | 'waiting' | 'connected' | 'addressChanged' | 'failed';
+
+export interface Ipv6Check {
+  hasGlobal: boolean;
+  global?: string | null;
+  outboundOk: boolean;
+  detail: string;
+}
+
+export interface PairStatus {
+  phase: PairPhase;
+  role?: PairRole | null;
+  code?: string | null;
+  detail: string;
+  peerState?: CoarseState | null;
+  hostCharacter?: Character | null;
+  remainingSecs?: number | null;
+  canHost?: boolean;
+  peerAgeSecs?: number | null;
+}
+
 declare global {
   interface Window {
     __TAURI__?: {

@@ -13,6 +13,7 @@ mod game_mode;
 mod windows_autostart;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod pet_input;
+mod link;
 mod updater;
 
 fn main() {
@@ -47,6 +48,7 @@ fn main() {
 
     let builder = tauri::Builder::default()
         .manage(updater::UpdaterManager::default())
+        .manage(link::PairLink::default())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             desktop::focus_existing(app);
         }))
@@ -80,6 +82,18 @@ fn main() {
             desktop::set_autostart,
             desktop::open_pet_settings,
             desktop::open_pet_menu,
+            desktop::set_pair_side_desk,
+            link::get_pair_status,
+            link::check_ipv6_connectivity,
+            link::pair_create,
+            link::pair_reset,
+            link::pair_refresh,
+            link::pair_join,
+            link::pair_disconnect,
+            link::pair_retry,
+            link::pair_set_local_state,
+            link::pair_set_rub,
+            link::pair_set_host_character,
             desktop::start_pet_dragging,
             updater::check_for_updates,
             updater::get_update_state,

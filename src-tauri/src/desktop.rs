@@ -27,6 +27,8 @@ use crate::pet_input::macos::{self, InputStatus};
 
 const SCALE_RANGE: std::ops::RangeInclusive<u16> = 25..=150;
 const OPACITY_RANGE: std::ops::RangeInclusive<u16> = 10..=100;
+/// Wide layout for a neighboring desk while IPv6 pairing is connected.
+const PAIR_WIDTH_FACTOR: f64 = 980.0 / 600.0;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 const PASS_THROUGH_POLL_INTERVAL: Duration = Duration::from_millis(50);
 #[cfg(any(windows, target_os = "macos"))]
@@ -163,6 +165,7 @@ struct SavedSettings {
     macos_input_paused: bool,
     #[cfg(target_os = "macos")]
     macos_over_fullscreen: bool,
+    pair: Option<crate::link::SavedPair>,
 }
 
 struct SettingsFile {
@@ -217,6 +220,7 @@ pub struct Desktop {
     file: Mutex<SettingsFile>,
     base_size: LogicalSize<f64>,
     settings_window: Mutex<()>,
+    pair_wide: AtomicBool,
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     visible: AtomicBool,
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -248,8 +252,13 @@ pub struct Desktop {
 impl Desktop {
     fn size(&self, scale: u16) -> LogicalSize<f64> {
         let factor = f64::from(scale) / 100.0;
+        let width_factor = if self.pair_wide.load(Ordering::Relaxed) {
+            PAIR_WIDTH_FACTOR
+        } else {
+            1.0
+        };
         LogicalSize::new(
-            self.base_size.width * factor,
+            self.base_size.width * factor * width_factor,
             self.base_size.height * factor,
         )
     }
@@ -294,6 +303,30 @@ impl Desktop {
             return Err(error.to_string());
         }
         Ok(())
+    }
+
+    pub fn save_pair(&self, pair: crate::link::SavedPair) {
+        let mut file = self.file.lock().unwrap();
+        file.saved.pair = Some(pair);
+        if let Some(task) = file.pending_save.take() {
+            task.abort();
+        }
+        if let Err(error) = file.save() {
+            eprintln!("failed to save pair settings: {error}");
+        }
+    }
+
+    pub fn clear_saved_pair(&self) {
+        let mut file = self.file.lock().unwrap();
+        if file.saved.pair.take().is_none() {
+            return;
+        }
+        if let Some(task) = file.pending_save.take() {
+            task.abort();
+        }
+        if let Err(error) = file.save() {
+            eprintln!("failed to clear pair settings: {error}");
+        }
     }
 }
 
@@ -759,6 +792,18 @@ pub fn set_settings_focus(app: &AppHandle, focused: bool) {
     }
 }
 
+#[tauri::command]
+pub fn set_pair_side_desk(
+    app: AppHandle,
+    desktop: State<'_, Desktop>,
+    enabled: bool,
+) -> Result<(), String> {
+    desktop.pair_wide.store(enabled, Ordering::Relaxed);
+    let window = app.get_webview_window("main").ok_or("找不到桌宠窗口")?;
+    let scale = desktop.file.lock().unwrap().saved.preferences.scale;
+    resize_window(&window, desktop.size(scale)).map_err(|error| error.to_string())
+}
+
 pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let mut config = app
         .config()
@@ -771,6 +816,7 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let file = SettingsFile::load(app.path().app_config_dir()?.join("desktop.json"));
     let initial = file.saved.preferences;
     let position = file.saved.position;
+    let saved_pair = file.saved.pair.clone();
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     let click_through = file.saved.click_through;
     #[cfg(target_os = "macos")]
@@ -781,6 +827,7 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         file: Mutex::new(file),
         base_size: LogicalSize::new(config.width, config.height),
         settings_window: Mutex::new(()),
+        pair_wide: AtomicBool::new(false),
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         visible: AtomicBool::new(true),
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -915,6 +962,9 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     }
     #[cfg(target_os = "macos")]
     macos::sync(app.handle(), macos_input_paused);
+    if let Some(pair) = saved_pair {
+        crate::link::resume_saved_pair(app.handle(), pair);
+    }
     if let Ok(position) = window.outer_position() {
         remember_position(app.handle(), position);
     }

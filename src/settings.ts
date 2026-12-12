@@ -6,6 +6,7 @@ import {
   type AutostartState,
   type LinuxInputStatus,
   type MacosInputStatus,
+  type PairStatus,
   type ManualCheckResult,
   type PetPreferences,
   type PetSettings,
@@ -43,6 +44,14 @@ const macosInput = document.querySelector<HTMLDivElement>('#macos-input')!;
 const macosInputAction = document.querySelector<HTMLButtonElement>('#macos-input-action')!;
 const macosInputStatus = document.querySelector<HTMLParagraphElement>('#macos-input-status')!;
 const macosOverFullscreen = document.querySelector<HTMLDivElement>('#macos-over-fullscreen')!;
+const pairLocal = document.querySelector<HTMLElement>('#pair-local')!;
+const pairCopy = document.querySelector<HTMLButtonElement>('#pair-copy')!;
+const pairReset = document.querySelector<HTMLButtonElement>('#pair-reset')!;
+const pairRemoteLabel = document.querySelector<HTMLLabelElement>('#pair-remote-label')!;
+const pairCode = document.querySelector<HTMLInputElement>('#pair-code')!;
+const pairToggle = document.querySelector<HTMLButtonElement>('#pair-toggle')!;
+const pairRefresh = document.querySelector<HTMLButtonElement>('#pair-refresh')!;
+const pairPeer = document.querySelector<HTMLParagraphElement>('#pair-peer')!;
 const linuxInputStatus = document.querySelector<HTMLParagraphElement>('#linux-input-status')!;
 const restReminderEnabled = document.querySelector<HTMLInputElement>('#rest-reminder-enabled')!;
 const restReminderOptions = document.querySelector<HTMLFieldSetElement>('#rest-reminder-options')!;
@@ -197,6 +206,101 @@ function showError(message: string, error?: unknown): void {
   status.hidden = false;
 }
 
+let currentPair: PairStatus | undefined;
+let ageBase: number | null = null;
+let ageMarkedAt = 0;
+let localDeskCode = '';
+
+function otherCharacter(): '一二' | '布布' {
+  return selectedCharacter() === '布布' ? '一二' : '布布';
+}
+
+function paired(statusValue: PairStatus): boolean {
+  return statusValue.phase === 'connected' || statusValue.role === 'guest';
+}
+
+function rememberAge(statusValue: PairStatus): void {
+  if (statusValue.phase !== 'connected' || statusValue.peerAgeSecs == null) {
+    ageBase = null;
+    return;
+  }
+  if (ageBase !== statusValue.peerAgeSecs) {
+    ageBase = statusValue.peerAgeSecs;
+    ageMarkedAt = performance.now();
+  }
+}
+
+function peerLine(): string {
+  if (!currentPair) return '对方状态未知';
+  if (currentPair.phase === 'connected' && ageBase != null) {
+    const name =
+      currentPair.peerState === 'typing' ? '打字'
+        : currentPair.peerState === 'playing' ? '在玩'
+          : currentPair.peerState === 'slacking' ? '摸鱼'
+            : currentPair.peerState === 'sleeping' ? '睡觉'
+              : '停手';
+    const secs = ageBase + Math.floor((performance.now() - ageMarkedAt) / 1000);
+    return `对方${name} · ${secs}秒前`;
+  }
+  if (currentPair.phase === 'waiting' || currentPair.phase === 'failed' || currentPair.phase === 'addressChanged') {
+    return currentPair.detail || '对方状态未知';
+  }
+  return '对方状态未知';
+}
+
+function shortenDeskCode(code: string): string {
+  const match = /^yb1-\[([^\]]+)\]:(\d+)\/([0-9a-fA-F]+)$/.exec(code.trim());
+  if (!match) return code;
+  const compact = match[1].replaceAll(':', '');
+  const head = compact.slice(0, 2);
+  const tail = compact.slice(-2);
+  const address = compact.length <= 4 ? compact : `${head}xxxxxxxxxx${tail}`;
+  const token = `${match[3].slice(0, 4)}xx`;
+  return `yb1-[${address}]:${match[2]}/${token}`;
+}
+
+function displayPair(statusValue: PairStatus): void {
+  currentPair = statusValue;
+  rememberAge(statusValue);
+  localDeskCode = statusValue.role === 'host' && statusValue.code ? statusValue.code : '';
+  pairLocal.textContent = localDeskCode ? shortenDeskCode(localDeskCode) : '未挂出';
+  pairCopy.disabled = !localDeskCode;
+  pairRemoteLabel.textContent = `${otherCharacter()}工位号`;
+  if (statusValue.role === 'guest' && statusValue.code && document.activeElement !== pairCode) {
+    pairCode.value = statusValue.code;
+  }
+  pairToggle.textContent = paired(statusValue) ? '断开' : '结伴';
+  pairPeer.textContent = peerLine();
+}
+
+async function refreshPair(): Promise<void> {
+  if (!tauri) return;
+  try {
+    displayPair(await tauri.core.invoke<PairStatus>('get_pair_status'));
+  } catch (error) {
+    showError('读取结伴状态失败。', error);
+  }
+}
+
+async function copyText(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const input = document.createElement('textarea');
+    input.value = text;
+    document.body.append(input);
+    input.select();
+    document.execCommand('copy');
+    input.remove();
+  }
+}
+
+function selectedCharacter(): '一二' | '布布' {
+  return form.querySelector<HTMLInputElement>('input[name="character"]:checked')?.value === '布布'
+    ? '布布'
+    : '一二';
+}
+
 async function loadSettings(): Promise<void> {
   if (!tauri) {
     showError('请从桌宠打开设置。');
@@ -224,6 +328,7 @@ async function loadSettings(): Promise<void> {
     linuxInputStatus.hidden = linuxInput === undefined;
     linuxInputStatus.textContent = linuxInput === undefined ? '' : linuxInputLabels[linuxInput];
     fields.disabled = false;
+    await refreshPair();
   } catch (error) {
     showError('读取设置失败。', error);
   }
@@ -363,6 +468,10 @@ autostartGameModeInput.addEventListener('change', () => {
 async function savePreference(change: PreferenceChange): Promise<boolean> {
   try {
     await tauri?.core.invoke('set_pet_preference', { change });
+    if (change.kind === 'character') {
+      await tauri?.core.invoke('pair_set_host_character', { character: change.value });
+      pairRemoteLabel.textContent = `${otherCharacter()}工位号`;
+    }
     status.hidden = true;
     return true;
   } catch (error) {
@@ -430,5 +539,65 @@ void tauri?.window.getCurrentWindow().listen<PetPreferences>('pet-preferences', 
     input.checked = input.value === payload.character;
   }
 }).catch(console.error);
+
+pairCopy.addEventListener('click', () => {
+  if (!localDeskCode.startsWith('yb1-')) return;
+  void copyText(localDeskCode);
+});
+
+pairReset.addEventListener('click', () => {
+  void (async () => {
+    if (!tauri) return;
+    try {
+      displayPair(await tauri.core.invoke<PairStatus>('pair_reset', { character: selectedCharacter() }));
+      status.hidden = true;
+    } catch (error) {
+      showError(typeof error === 'string' ? error : '重置失败。', error);
+    }
+  })();
+});
+
+pairToggle.addEventListener('click', () => {
+  void (async () => {
+    if (!tauri) return;
+    try {
+      if (pairToggle.textContent === '断开') {
+        displayPair(await tauri.core.invoke<PairStatus>('pair_disconnect'));
+      } else {
+        const code = pairCode.value.trim();
+        if (!code) {
+          showError('请先粘贴对方工位号。');
+          pairCode.focus();
+          return;
+        }
+        displayPair(await tauri.core.invoke<PairStatus>('pair_join', { code }));
+      }
+      status.hidden = true;
+    } catch (error) {
+      showError(typeof error === 'string' ? error : '结伴失败。', error);
+    }
+  })();
+});
+
+pairRefresh.addEventListener('click', () => {
+  void (async () => {
+    if (!tauri) return;
+    try {
+      displayPair(await tauri.core.invoke<PairStatus>('pair_refresh'));
+    } catch (error) {
+      showError(typeof error === 'string' ? error : '刷新失败。', error);
+    }
+  })();
+});
+
+window.setInterval(() => {
+  pairPeer.textContent = peerLine();
+}, 1000);
+
+if (tauri) {
+  void tauri.window.getCurrentWindow().listen<PairStatus>('pair-status', ({ payload }) => {
+    displayPair(payload);
+  });
+}
 
 void loadSettings();
