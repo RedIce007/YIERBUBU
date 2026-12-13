@@ -110,6 +110,19 @@ window.addEventListener('load', () => {
           if (code === 'Digit1' && !current.scratchPixels()) throw new Error('Missed obstructed key');
         }
       }
+      for (const codes of [['ShiftLeft', 'KeyO', 'Digit2'], ['Digit1', 'Digit2'], ['ShiftLeft', 'Backspace']]) {
+        for (const depth of [.3, 1, 1, .2]) {
+          check('chord ' + codes + ' ' + depth, (lib, ctx) => {
+            const work = desk(lib);
+            for (const code of codes) work.pressDepths.set(lib.keyForCode(code, layout), depth);
+            lib.drawBearScene(ctx, null, null, work, character, 'left', { x: 0, y: 0, amount: 0 },
+              null, undefined, 1, null, false, undefined, 0, lib === current);
+          });
+        }
+        if (codes.length === 3 && !(current.scratchPixels() > 0 && current.scratchPixels() <= 128 * 64)) {
+          throw new Error('Distant keys retained an oversized working layer: ' + current.scratchPixels());
+        }
+      }
       current.releaseInteractionLayers(true);
       if (current.scratchPixels() || !current.basePixels()) throw new Error('Incorrect transient cache state');
       check('resume after brief occlusion', (lib, ctx) => lib.paintKeys(ctx, new Map(), character, reverse, layout));

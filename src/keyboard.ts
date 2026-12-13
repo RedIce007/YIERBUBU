@@ -679,6 +679,8 @@ interface KeyboardLayer {
   opaque: boolean;
   scratchContent: 'patches' | 'compact' | null;
   region: PixelRect;
+  packedWidth: number;
+  packedHeight: number;
   bitmap: HTMLCanvasElement;
   character: keyof typeof palettes;
   layout: KeyboardLayout;
@@ -767,7 +769,25 @@ function updateKeys(layer: KeyboardLayer, depths: ReadonlyMap<KeyPlacement, numb
       marked[neighbours[j]] |= neighbours[j + 1];
     }
   }
+  // Distant keys (e.g. Shift + Enter) leave a large empty rectangle.
+  // Pack disjoint patches side by side. Overlaps must be composited once.
+  layer.packedWidth = 0;
+  layer.packedHeight = 0;
   if (!dirty.length) releaseScratchLater(layer);
+  if (dirty.length < 2) return;
+  let width = 0;
+  let height = 0;
+  for (let i = 0; i < dirty.length; i++) {
+    const patch = dirty[i];
+    width += patch.right - patch.left;
+    if (width > layer.bitmap.width) return;
+    height = Math.max(height, patch.bottom - patch.top);
+    for (let j = 0; j < i; j++) if (touches(patch, dirty[j])) return;
+  }
+  if (width * height < (region.right - region.left) * (region.bottom - region.top)) {
+    layer.packedWidth = width;
+    layer.packedHeight = height;
+  }
 }
 
 // Subtract each patch separately. Combining overlapping holes in a single
@@ -811,35 +831,47 @@ export function beginKeyboard(
     }
   }
   const { scratch, bitmap, originX, originY } = layer;
-  ctx.save();
   drawKeys(ctx, depths, character, devicesFacePet, layout, layer.marked, layer.opaque);
+  ctx.save();
   ctx.resetTransform();
-  excludeKeys(ctx, layer);
-  ctx.clearRect(originX, originY, bitmap.width, bitmap.height);
-  ctx.restore();
+  // A single patch or a packed row only samples painted pixels. Only the
+  // uncompressed union needs the gaps between keys cleared before copying.
+  const packed = layer.packedWidth > 0;
+  if (!behind || (!packed && layer.dirty.length > 1)) {
+    ctx.save();
+    excludeKeys(ctx, layer);
+    ctx.clearRect(originX, originY, bitmap.width, bitmap.height);
+    ctx.restore();
+  }
   if (behind) {
-    // Keep only the union of the moving patches. Copy at integer device
-    // coordinates after rasterizing, since moving the vector origin in
-    // WebKit changes the antialiasing of glyphs and key edges.
     cancelScratchRelease();
     const r = layer.region;
-    const w = r.right - r.left;
-    const h = r.bottom - r.top;
-    // Grow in blocks, never reallocate for each frame of a chord.
+    const w = layer.packedWidth || r.right - r.left;
+    const h = layer.packedHeight || r.bottom - r.top;
     const canvas = scratch.canvas;
     if (canvas.width < w || canvas.width > bitmap.width) canvas.width = Math.min(bitmap.width, Math.ceil(w / 64) * 64);
     if (canvas.height < h || canvas.height > bitmap.height) canvas.height = Math.min(bitmap.height, Math.ceil(h / 32) * 32);
     scratch.resetTransform();
     scratch.clearRect(0, 0, w, h);
-    scratch.drawImage(ctx.canvas, originX + r.left, originY + r.top, w, h, 0, 0, w, h);
+    // Rasterize before copying at integer coordinates. Moving the vector
+    // origin changes glyphs and antialiasing in WebKit.
+    if (packed) {
+      let x = 0;
+      for (const box of layer.dirty) {
+        const width = box.right - box.left;
+        const height = box.bottom - box.top;
+        scratch.drawImage(ctx.canvas, originX + box.left, originY + box.top, width, height, x, 0, width, height);
+        x += width;
+      }
+    } else {
+      scratch.drawImage(ctx.canvas, originX + r.left, originY + r.top, w, h, 0, 0, w, h);
+    }
     layer.scratchContent = 'compact';
-    ctx.save();
-    ctx.resetTransform();
     ctx.clearRect(originX, originY, bitmap.width, bitmap.height);
-    ctx.restore();
   } else {
     releaseScratchLater(layer);
   }
+  ctx.restore();
   return layer;
 }
 
@@ -850,12 +882,20 @@ export function finishKeyboard(ctx: CanvasRenderingContext2D, layer: KeyboardLay
   ctx.drawImage(layer.bitmap, layer.originX, layer.originY);
   ctx.restore();
   if (layer.scratchContent === 'compact') {
-    const { left, top, right, bottom } = layer.region;
-    const w = right - left;
-    const h = bottom - top;
     ctx.save();
     ctx.resetTransform();
-    ctx.drawImage(layer.scratch.canvas, 0, 0, w, h, layer.originX + left, layer.originY + top, w, h);
+    if (layer.packedWidth) {
+      let x = 0;
+      for (const { left, top, right, bottom } of layer.dirty) {
+        const w = right - left, h = bottom - top;
+        ctx.drawImage(layer.scratch.canvas, x, 0, w, h, layer.originX + left, layer.originY + top, w, h);
+        x += w;
+      }
+    } else {
+      const { left, top, right, bottom } = layer.region;
+      const w = right - left, h = bottom - top;
+      ctx.drawImage(layer.scratch.canvas, 0, 0, w, h, layer.originX + left, layer.originY + top, w, h);
+    }
     ctx.restore();
   }
 }
@@ -951,7 +991,7 @@ export function drawKeyboard(
       bitmap, character, layout, devicesFacePet, scaleX: transform.a, scaleY: transform.d,
       scratch, width, height, originX, originY, bounds, starts, neighbours,
       marked: new Uint8Array(bounds.length), dirty: [], opaque: false, scratchContent: null,
-      region: { left: 0, top: 0, right: 0, bottom: 0 },
+      region: { left: 0, top: 0, right: 0, bottom: 0 }, packedWidth: 0, packedHeight: 0,
     };
     keyboardLayer = cached;
     if (!pressDepths.size) scratchCanvas.width = 0;
