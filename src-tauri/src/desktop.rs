@@ -351,6 +351,8 @@ pub struct PetSettings {
     #[cfg(windows)]
     game_mode: bool,
     #[cfg(target_os = "macos")]
+    low_power_mode: bool,
+    #[cfg(target_os = "macos")]
     macos_input: InputStatus,
     #[cfg(target_os = "macos")]
     over_fullscreen: bool,
@@ -387,6 +389,8 @@ pub fn get_pet_settings(app: AppHandle, desktop: State<'_, Desktop>) -> PetSetti
         pass_through_cursor,
         #[cfg(windows)]
         game_mode: crate::game_mode::is_elevated(),
+        #[cfg(target_os = "macos")]
+        low_power_mode: crate::dock_menu::low_power_mode(),
         #[cfg(target_os = "macos")]
         macos_input,
         #[cfg(target_os = "macos")]

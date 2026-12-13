@@ -2,6 +2,7 @@
 #import <objc/runtime.h>
 #include <stdbool.h>
 
+extern void pet_power_changed(bool enabled);
 extern bool pet_resume_input(bool afterWake);
 extern void pet_dock_settings(void);
 extern void pet_dock_show(void);
@@ -52,7 +53,20 @@ static void checkPetInput(bool reset) {
     if (pet_resume_input(reset)) schedule_pet_input_retry();
 }
 
+bool pet_low_power_mode(void) {
+    if (@available(macOS 12.0, *)) return NSProcessInfo.processInfo.lowPowerModeEnabled;
+    return false;
+}
+
 bool install_pet_dock_menu(void) {
+    if (@available(macOS 12.0, *)) {
+        [NSNotificationCenter.defaultCenter addObserverForName:NSProcessInfoPowerStateDidChangeNotification
+                                                       object:nil queue:NSOperationQueue.mainQueue
+                                                   usingBlock:^(NSNotification *note) {
+            (void)note;
+            pet_power_changed(pet_low_power_mode());
+        }];
+    }
     NSNotificationCenter *center = NSWorkspace.sharedWorkspace.notificationCenter;
     for (NSNotificationName name in @[NSWorkspaceDidWakeNotification, NSWorkspaceScreensDidWakeNotification,
                                       NSWorkspaceSessionDidBecomeActiveNotification]) {

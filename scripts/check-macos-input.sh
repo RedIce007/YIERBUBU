@@ -19,6 +19,12 @@ cat > "$work/check.m" <<'OBJC'
 extern bool install_pet_dock_menu(void);
 static unsigned wakes, retries;
 static bool unavailable;
+extern bool pet_low_power_mode(void);
+static unsigned powerChanges;
+void pet_power_changed(bool enabled) {
+    assert(NSThread.isMainThread && enabled == pet_low_power_mode());
+    ++powerChanges;
+}
 
 bool pet_resume_input(bool afterWake) {
     assert(NSThread.isMainThread);
@@ -39,6 +45,12 @@ static void drain(double seconds) {
 int main(void) {
     @autoreleasepool {
         install_pet_dock_menu();
+        if (@available(macOS 12.0, *)) {
+            assert(pet_low_power_mode() == NSProcessInfo.processInfo.lowPowerModeEnabled);
+            [NSNotificationCenter.defaultCenter postNotificationName:NSProcessInfoPowerStateDidChangeNotification
+                                                              object:NSProcessInfo.processInfo];
+            assert(powerChanges == 1);
+        }
         NSNotificationCenter *center = NSWorkspace.sharedWorkspace.notificationCenter;
         [center postNotificationName:NSWorkspaceDidWakeNotification object:nil];
         [center postNotificationName:NSWorkspaceSessionDidBecomeActiveNotification object:nil];

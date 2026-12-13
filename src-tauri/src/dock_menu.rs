@@ -1,5 +1,5 @@
 use std::sync::{mpsc, OnceLock};
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter, EventTarget};
 
 use crate::desktop::{run_menu_action, MenuAction};
 
@@ -8,6 +8,19 @@ static APP: OnceLock<AppHandle> = OnceLock::new();
 extern "C" {
     fn set_pet_overlay(window: *mut std::ffi::c_void, enabled: bool);
     fn install_pet_dock_menu() -> bool;
+    fn pet_low_power_mode() -> bool;
+}
+
+pub fn low_power_mode() -> bool {
+    // The AppKit bridge checks availability on pre-Monterey systems.
+    unsafe { pet_low_power_mode() }
+}
+
+#[no_mangle]
+extern "C" fn pet_power_changed(enabled: bool) {
+    if let Some(app) = APP.get() {
+        let _ = app.emit_to(EventTarget::window("main"), "pet-low-power", enabled);
+    }
 }
 
 pub fn set_overlay(window: &tauri::WebviewWindow, enabled: bool) -> tauri::Result<()> {

@@ -56,6 +56,7 @@ export interface PetSettings {
   passThroughCursor?: PassThroughCursor | null;
   gameMode?: boolean;
   macosInput?: MacosInputStatus;
+  lowPowerMode?: boolean;
   overFullscreen?: boolean;
   linuxInput?: LinuxInputStatus;
 }

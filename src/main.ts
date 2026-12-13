@@ -1,4 +1,5 @@
 import './style.css';
+import { idleInterval, MotionCadence } from './renderCadence';
 import {
   defaultKeyboardLayout, isKeyboardLayout, isMainTypingKey, keyAtPoint, keyForCode, keyHand, keyPoint, keyPosition,
   type KeyboardLayout, type KeyPlacement,
@@ -283,6 +284,9 @@ async function startBearScene(
   positionRestReminderButton(restButton);
   const canvasProjections: CanvasKeyProjection[] = [];
   let inputEnabled = true;
+  let lowPowerMode = false;
+  const cadence = new MotionCadence();
+  let adaptive = false;
   const displayContext = ctx;
   let frameBuffer: HTMLCanvasElement | undefined;
   let baseOpacity = 100;
@@ -362,7 +366,16 @@ async function startBearScene(
   if (tauri) {
     const { core } = tauri;
     try {
+      // Subscribe before fetching the initial state so a change during startup isn't lost.
+      let powerEvent = false;
+      await petWindow?.listen<boolean>('pet-low-power', ({ payload }) => {
+        powerEvent = true;
+        lowPowerMode = payload;
+        cadence.reset();
+      }).catch(console.error);
       const settings = await core.invoke<PetSettings>('get_pet_settings');
+      adaptive = settings.lowPowerMode !== undefined;
+      if (!powerEvent) lowPowerMode = settings.lowPowerMode ?? false;
       inputEnabled = settings.inputEnabled;
       if (settings.linuxInput !== undefined && settings.linuxInput !== 'wayland') {
         const buffer = document.createElement('canvas');
@@ -725,10 +738,12 @@ async function startBearScene(
       return;
     }
 
+    // Leave sprite deadlines and the end of each action on their original clock.
+    const interval = adaptive ? idleInterval(deskIdleFrameMs, activeIdle.kind === 'sleep', lowPowerMode) : deskIdleFrameMs;
     if (restReminder?.phase === 'rubbing') {
       const elapsed = now - activeIdle.startedAt;
       const titleWait = reducedMotion.matches ? Infinity : restReminderTitleFrameMs - elapsed % restReminderTitleFrameMs;
-      const nextFrameAt = now + Math.min(deskIdleFrameMs, titleWait);
+      const nextFrameAt = now + Math.min(interval, titleWait);
       const time = performance.now();
       armIdleTimer(time, nextFrameAt - time);
       return;
@@ -749,7 +764,7 @@ async function startBearScene(
       }
       const enterMs = deskIdleEnterMs[activeIdle.kind];
       if (elapsed < enterMs) scheduleMotion();
-      const wait = elapsed < enterMs ? enterMs - elapsed : deskIdleFrameMs;
+      const wait = elapsed < enterMs ? enterMs - elapsed : interval;
       armIdleTimer(now, Math.min(wait, remaining));
       return;
     }
@@ -768,7 +783,7 @@ async function startBearScene(
       ? enterMs - elapsed
       : activeIdle.kind === 'fishing'
         ? fishingFrameMs - (elapsed - fishingCycleStartMs + fishingEntryOffsetMs) % fishingFrameMs
-        : deskIdleFrameMs;
+        : interval;
     armIdleTimer(now, Math.min(wait, deepSleepRemaining));
   }
 
@@ -1217,6 +1232,10 @@ async function startBearScene(
       previousTime = 0;
       return;
     }
+    if (adaptive && !cadence.due(time, lowPowerMode)) {
+      scheduleMotion();
+      return;
+    }
     const seconds = previousTime === 0 ? 1 / 60 : Math.min((time - previousTime) / 1_000, 0.05);
     previousTime = time;
     let keysMoving = false;
@@ -1300,7 +1319,10 @@ async function startBearScene(
   function scheduleMotion(): void {
     if (isHidden() && exitStartedAt === null) return;
     if (heldFrameTimer !== undefined) cancelMotion();
-    if (frameId === null) frameId = requestAnimationFrame(animate);
+    if (frameId === null) {
+      if (previousTime === 0) cadence.reset();
+      frameId = requestAnimationFrame(animate);
+    }
   }
 
   function updateInput(motion: KeyMotion): void {
@@ -1353,6 +1375,7 @@ async function startBearScene(
 
   function hold(source: string, key: KeyPlacement, fromKeyboard = false): void {
     if (inputs.has(source)) return;
+    cadence.reset();
     if (fromKeyboard) recordKeyPress();
     const motion = motions.get(key) ?? { key, holds: 0, progress: 0, completingTap: false, expandedMousePaw: false };
     inputs.set(source, motion);
@@ -1438,6 +1461,7 @@ async function startBearScene(
       clearTypingIdle();
       refreshMouseIdleTimer();
       if (!motion.held) {
+        cadence.reset();
         motion.held = true;
         motion.completingTap = true;
         if (!fishingFrameVisible && !characterSwitch && entranceStartedAt === null && exitStartedAt === null) {
@@ -1630,6 +1654,7 @@ async function startBearScene(
       ? undefined : keyAtPoint(point.x, point.y, workstation.devicesFacePet, workstation.keyboardLayout);
     if (!key) {
       if (event.isPrimary && event.pointerType === 'mouse' && !activeIdle && !idleExit && isOnCheek(point)) {
+        cadence.reset();
         canvas.setPointerCapture(event.pointerId);
         cheekPinchGesture = { pointerId: event.pointerId, start: point, offset: { x: 0, y: 0 } };
         cheekPinch.returning = false;
@@ -1642,6 +1667,7 @@ async function startBearScene(
         updateSceneLabel();
         scheduleMotion();
       } else if (event.isPrimary && event.pointerType === 'mouse' && isOnHead(point)) {
+        cadence.reset();
         canvas.setPointerCapture(event.pointerId);
         headRubGesture = { pointerId: event.pointerId, start: point, offset: { x: 0, y: 0 } };
         resetPointer();
@@ -1847,7 +1873,8 @@ async function startBearScene(
       return;
     }
     armRestTimer(restDueAt);
-    render();
+    // updateIdleScene paints an active idle animation itself.
+    if (!activeIdle || exitStartedAt !== null) render();
     updateIdleScene();
     if (characterSwitch || idleExit || pendingSleep || exitStartedAt !== null) scheduleMotion();
   }
