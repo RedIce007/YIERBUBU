@@ -1502,10 +1502,17 @@ async function startBearScene(
 
   window.addEventListener('pointermove', (event) => {
     if (event.pointerType !== 'mouse' || !inputEnabled) return;
-    recordActivity();
-    if (isManualInteractionActive()) return;
     const gesture = cheekPinchGesture?.pointerId === event.pointerId ? cheekPinchGesture
       : headRubGesture?.pointerId === event.pointerId ? headRubGesture : null;
+    // Capture and activity have already been handled for this frame.
+    // A release must still end the gesture even with a pending sample.
+    if (gesture?.sample?.pending && frameId !== null && (event.buttons & 1)) {
+      gesture.sample.clientX = event.clientX;
+      gesture.sample.clientY = event.clientY;
+      return;
+    }
+    recordActivity();
+    if (isManualInteractionActive()) return;
     if (gesture) {
       if ((event.buttons & 1) === 0) {
         const stopped = gesture === cheekPinchGesture ? stopCheekPinch() : stopHeadRub();
