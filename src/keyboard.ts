@@ -677,7 +677,7 @@ interface KeyboardLayer {
   marked: Uint8Array;
   dirty: KeyBounds[];
   opaque: boolean;
-  scratchValid: boolean;
+  scratchContent: 'patches' | 'keyboard' | null;
   bitmap: HTMLCanvasElement;
   character: keyof typeof palettes;
   layout: KeyboardLayout;
@@ -692,12 +692,17 @@ let keyboardLayer: KeyboardLayer | undefined;
 // the next visible frame can be painted without rebuilding the layout.
 let releaseTimer: number | undefined;
 
-export function releaseKeyboardScratch(): void {
+function cancelScratchRelease(): void {
+  if (releaseTimer === undefined) return;
   window.clearTimeout(releaseTimer);
   releaseTimer = undefined;
+}
+
+export function releaseKeyboardScratch(): void {
+  cancelScratchRelease();
   if (!keyboardLayer) return;
   keyboardLayer.scratch.canvas.width = 0;
-  keyboardLayer.scratchValid = false;
+  keyboardLayer.scratchContent = null;
 }
 
 function releaseScratchLater(layer: KeyboardLayer): void {
@@ -720,14 +725,14 @@ function updateKeys(layer: KeyboardLayer, depths: ReadonlyMap<KeyPlacement, numb
         break;
       }
       if (depth !== box.depth) {
-        layer.scratchValid = false;
+        layer.scratchContent = null;
         box.depth = depth;
       }
     }
     if (sameKeys) return;
   }
 
-  layer.scratchValid = false;
+  layer.scratchContent = null;
   dirty.length = 0;
   if (!depths.size) {
     releaseScratchLater(layer);
@@ -755,7 +760,7 @@ function excludeKeys(ctx: CanvasRenderingContext2D, layer: KeyboardLayer): void 
   for (const box of layer.dirty) {
     if (!box.cutout) {
       const path = new Path2D();
-      path.rect(0, 0, layer.width, layer.height);
+      path.rect(layer.originX, layer.originY, layer.bitmap.width, layer.bitmap.height);
       path.rect(box.left + layer.originX, box.top + layer.originY, box.right - box.left, box.bottom - box.top);
       box.cutout = path;
     }
@@ -763,7 +768,7 @@ function excludeKeys(ctx: CanvasRenderingContext2D, layer: KeyboardLayer): void 
   }
 }
 
-// Paint only opaque patches below the chair and torso on a cleared scene.
+// Rasterize moving keys on the empty scene at their exact device coordinates.
 // Never leave the key cutouts active on vector art. WebKit can change the
 // antialiasing of a distant outline even when it misses every cutout.
 export function beginKeyboard(
@@ -777,32 +782,59 @@ export function beginKeyboard(
   if (ctx.globalAlpha !== 1 || ctx.globalCompositeOperation !== 'source-over' || transform.b || transform.c ||
       transform.e || transform.f || transform.a !== layer.scaleX || transform.d !== layer.scaleY) return;
   updateKeys(layer, depths);
-  if (!layer.dirty.length || !layer.opaque) return;
+  if (!layer.dirty.length) return;
+  if (layer.scratchContent === 'keyboard') return layer;
   // Both clips slope down to the right. Leave a two-device-pixel margin.
+  let behind = false;
   for (const patch of layer.dirty) {
     const right = (patch.right + layer.originX) / layer.scaleX;
     const top = (patch.top + layer.originY - 2) / layer.scaleY;
-    if (top < backgroundBottom(right)) return;
+    if (top < backgroundBottom(right)) {
+      behind = true;
+      break;
+    }
   }
-  releaseScratchLater(layer);
+  const { scratch, bitmap, originX, originY } = layer;
   ctx.save();
-  drawKeys(ctx, depths, character, devicesFacePet, layout, layer.marked, true);
+  drawKeys(ctx, depths, character, devicesFacePet, layout, layer.marked, layer.opaque);
   ctx.resetTransform();
   excludeKeys(ctx, layer);
-  ctx.clearRect(0, layer.originY, layer.width, layer.bitmap.height);
+  ctx.clearRect(originX, originY, bitmap.width, bitmap.height);
+  if (behind) ctx.drawImage(bitmap, originX, originY);
   ctx.restore();
+  if (behind) {
+    // A chair or torso can cover these keys. Set the completed keyboard
+    // aside until after the background, keeping just its device-pixel bounds.
+    cancelScratchRelease();
+    if (scratch.canvas.width !== bitmap.width) scratch.canvas.width = bitmap.width;
+    if (scratch.canvas.height !== bitmap.height) scratch.canvas.height = bitmap.height;
+    scratch.resetTransform();
+    scratch.clearRect(0, 0, bitmap.width, bitmap.height);
+    scratch.drawImage(ctx.canvas, -originX, -originY);
+    layer.scratchContent = 'keyboard';
+    ctx.save();
+    ctx.resetTransform();
+    ctx.clearRect(originX, originY, bitmap.width, bitmap.height);
+    ctx.restore();
+  } else {
+    releaseScratchLater(layer);
+  }
   return layer;
 }
 
 export function finishKeyboard(ctx: CanvasRenderingContext2D, layer: KeyboardLayer): void {
   ctx.save();
   ctx.resetTransform();
-  excludeKeys(ctx, layer);
-  ctx.drawImage(layer.bitmap, layer.originX, layer.originY);
+  if (layer.scratchContent === 'keyboard') {
+    ctx.drawImage(layer.scratch.canvas, layer.originX, layer.originY);
+  } else {
+    excludeKeys(ctx, layer);
+    ctx.drawImage(layer.bitmap, layer.originX, layer.originY);
+  }
   ctx.restore();
 }
 
-// Translucent edges and scenes already in progress need a separate layer.
+// Scenes already in progress cannot borrow the empty main canvas.
 // WebKit rounds vector strokes differently on a smaller or clipped surface.
 function compositeKeys(ctx: CanvasRenderingContext2D, layer: KeyboardLayer, depths: ReadonlyMap<KeyPlacement, number>): void {
   const { originX, originY, bitmap, dirty, scratch } = layer;
@@ -810,17 +842,19 @@ function compositeKeys(ctx: CanvasRenderingContext2D, layer: KeyboardLayer, dept
     ctx.drawImage(bitmap, originX, originY);
     return;
   }
-  if (releaseTimer !== undefined) {
-    window.clearTimeout(releaseTimer);
-    releaseTimer = undefined;
+  cancelScratchRelease();
+  if (layer.scratchContent === 'keyboard') {
+    ctx.drawImage(scratch.canvas, originX, originY);
+    return;
   }
-  if (!layer.scratchValid) {
-    if (!scratch.canvas.width) scratch.canvas.width = layer.width;
+  if (!layer.scratchContent) {
+    if (scratch.canvas.width !== layer.width) scratch.canvas.width = layer.width;
+    if (scratch.canvas.height !== layer.height) scratch.canvas.height = layer.height;
     scratch.resetTransform();
     if (!layer.opaque) scratch.clearRect(0, originY, layer.width, bitmap.height);
     scratch.scale(layer.scaleX, layer.scaleY);
     drawKeys(scratch, depths, layer.character, layer.devicesFacePet, layer.layout, layer.marked, layer.opaque);
-    layer.scratchValid = true;
+    layer.scratchContent = 'patches';
   }
   if (layer.opaque) {
     ctx.drawImage(bitmap, originX, originY);
@@ -894,7 +928,7 @@ export function drawKeyboard(
     cached = {
       bitmap, character, layout, devicesFacePet, scaleX: transform.a, scaleY: transform.d,
       scratch, width, height, originX, originY, bounds, starts, neighbours,
-      marked: new Uint8Array(bounds.length), dirty: [], opaque: false, scratchValid: false,
+      marked: new Uint8Array(bounds.length), dirty: [], opaque: false, scratchContent: null,
     };
     keyboardLayer = cached;
     if (!pressDepths.size) scratchCanvas.width = 0;

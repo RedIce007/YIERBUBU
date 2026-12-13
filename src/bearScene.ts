@@ -528,9 +528,14 @@ function shoulderUnderHead(shoulder: Point, control: Point, overlap: number): Po
   return mixPoint(shoulder, control, -overlap * Math.min(1, 15 / length));
 }
 
-function drawTorso(
-  ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose | null, neckLift: number, overlap: number,
-): Path2D {
+interface Silhouette {
+  edge: Path2D;
+  fill: Path2D;
+}
+
+function torsoPaths(
+  left: PawPose, right: PawPose | null, neckLift: number, overlap: number,
+): Silhouette {
   const { armpit } = left;
   const edge = new Path2D();
   edge.moveTo(armpit.x, armpit.y);
@@ -558,9 +563,7 @@ function drawTorso(
   if (right) torso.bezierCurveTo(238 - right.armpit.x, right.armpit.y - 5, 162, 153 - neckLift, 157, 145 - neckLift);
   torso.bezierCurveTo(134, 139 - neckLift, 104, 139 - neckLift, 82, 145 - neckLift);
   torso.bezierCurveTo(78, 153 - neckLift, armpit.x + 2, armpit.y - 5, armpit.x, armpit.y);
-  ctx.fill(torso);
-  ctx.stroke(edge);
-  return torso;
+  return { edge, fill: torso };
 }
 
 const palmRadius = 11.5;
@@ -626,7 +629,7 @@ function poseCenterReach(pose: PawPose, keyX: number, keyY: number, bothExtended
   };
 }
 
-function drawFrontPaw(ctx: CanvasRenderingContext2D, pose: PawPose, overlap: number): Path2D {
+function pawPaths(pose: PawPose, overlap: number): Silhouette {
   const { palm, shoulder, outerControl, innerShoulder = pose.armpit, innerControl, chest, angle, palmRadius, palmTangent } = pose;
   const acrossX = Math.cos(angle);
   const acrossY = Math.sin(angle);
@@ -652,9 +655,7 @@ function drawFrontPaw(ctx: CanvasRenderingContext2D, pose: PawPose, overlap: num
   const filledArm = new Path2D(arm);
   filledArm.lineTo(chest.x, chest.y);
   filledArm.closePath();
-  ctx.fill(filledArm);
-  ctx.stroke(arm);
-  return filledArm;
+  return { edge: arm, fill: filledArm };
 }
 
 function posePaw(motion: PawMotion | null, reach: number, mirrored: boolean, bothExtended: number, toBear: DOMMatrix): PawPose {
@@ -766,6 +767,20 @@ function positionShoulder(pose: PawPose, neckLift: number, frontOverlap = 0): vo
 // With no left-hand target bothExtended and neckLift are zero. This pose
 // does not depend on the current lean and must not go through positionShoulder.
 const restingPaw = posePaw(null, 0, false, 0, sceneToBear);
+// WebKit can round a reused path differently under a moving camera.
+// Reuse only the untransformed resting pose on the regular desk.
+const restingTorso = torsoPaths(restingPaw, null, 0, 0);
+const restingArm = pawPaths(restingPaw, 0);
+const restingCollar = new Path2D();
+restingCollar.addPath(restingTorso.fill);
+restingCollar.addPath(restingArm.fill);
+
+function paintSilhouette(ctx: CanvasRenderingContext2D, shape: Silhouette): Path2D {
+  ctx.fill(shape.fill);
+  ctx.stroke(shape.edge);
+  return shape.fill;
+}
+
 const rightPawMirror = new DOMMatrix([-1, 0, 0, 1, 240, 0]);
 
 function drawPaws(
@@ -774,14 +789,15 @@ function drawPaws(
 ): void {
   if ((left.reach >= crossover) === above) {
     // 握鼠标时肩位向外打开，把轮廓延伸到脸颊后方，转头够键时也能接上身体。
-    const paw = drawFrontPaw(ctx, left, Math.max(overlap, left.mouseReach));
+    const paw = paintSilhouette(ctx, bodyPaths?.[0] === restingTorso.fill
+      ? restingArm : pawPaths(left, Math.max(overlap, left.mouseReach)));
     bodyPaths?.push(paw);
   }
   if (right && (right.reach >= crossover) === above) {
     ctx.save();
     ctx.translate(240, 0);
     ctx.scale(-1, 1);
-    const paw = drawFrontPaw(ctx, right, overlap);
+    const paw = paintSilhouette(ctx, pawPaths(right, overlap));
     ctx.restore();
     if (bodyPaths) {
       const mirrored = new Path2D();
@@ -1068,7 +1084,8 @@ export function drawBearScene(
         ctx.restore();
       }
     } else {
-      const torso = drawTorso(ctx, left, right, neckLift, shoulderOverlap);
+      const torso = paintSilhouette(ctx, plainDesk && left === restingPaw && !right && !shoulderOverlap
+        ? restingTorso : torsoPaths(left, right, neckLift, shoulderOverlap));
       localBodies?.push(torso);
       const restFade = phone ? pawFree : 1;
       if (restFade > 0.01) {
@@ -1109,9 +1126,13 @@ export function drawBearScene(
   if (character === '一二' && collarVis > 0.01) {
     ctx.save();
     if ((rub.amount > 0 || noodle !== null) && bodyPaths) {
-      const collarClip = new Path2D();
-      for (const path of bodyPaths) collarClip.addPath(path);
-      ctx.clip(collarClip);
+      if (bodyPaths[0] === restingTorso.fill && bodyPaths[1] === restingArm.fill) {
+        ctx.clip(restingCollar);
+      } else {
+        const collarClip = new Path2D();
+        for (const path of bodyPaths) collarClip.addPath(path);
+        ctx.clip(collarClip);
+      }
     }
     ctx.globalAlpha *= collarVis;
     ctx.fillStyle = ink;

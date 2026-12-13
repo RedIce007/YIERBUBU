@@ -29,7 +29,11 @@ export { mouseHomeFor } from './src/mouse';
 export { fishingChairMotion } from './src/fishingChairMotion';
 TS
   if [[ "$version" == current ]]; then
-    echo "export { releaseInteractionLayers } from './src/bearScene';" >> "$work/$version/run.ts"
+    echo "export const scratchPixels = () => { const c = keyboardLayer?.scratch.canvas; return c ? c.width * c.height : 0; };" >> "$work/$version/src/keyboard.ts"
+    cat >> "$work/$version/run.ts" <<'TS'
+export { scratchPixels } from './src/keyboard';
+export { releaseInteractionLayers } from './src/bearScene';
+TS
   fi
   node_modules/.bin/esbuild "$work/$version/run.ts" --bundle --format=iife \
     --global-name="$version" --outfile="$work/$version.js" --log-level=warning

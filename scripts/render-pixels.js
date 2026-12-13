@@ -94,6 +94,25 @@
       });
     }
 
+    if (width === 672 && layout === '87' && !reverse) {
+      const desk = lib => ({
+        mouse: lib.mouseHomeFor(layout), keyboardLayout: layout, devicesFacePet: reverse, pressDepths: new Map(),
+      });
+      for (const code of ['Space', 'Digit1', 'Backspace']) {
+        for (const depth of [.37, 1, 1, .68]) {
+          check('compact ' + code + ' ' + depth, (lib, ctx) => {
+            const work = desk(lib);
+            work.pressDepths.set(lib.keyForCode(code, layout), depth);
+            lib.drawBearScene(ctx, null, null, work, character, 'left', { x: 0, y: 0, amount: 0 },
+              null, undefined, 1, null, false, undefined, 0, lib === current);
+          });
+          if (current.scratchPixels() >= width * height) throw new Error('Full-scene buffer retained for ' + code);
+        }
+      }
+      current.releaseInteractionLayers();
+      if (current.scratchPixels()) throw new Error('Scratch survived hide');
+    }
+
     // Reuse a key across frames, including held depth, overlaps and a cold restart.
     for (const [i, depth] of [0.08, .42, .8, 1, 1, 1, .78, .16, 0, .63, 0].entries()) {
       if (i === 5) current.releaseInteractionLayers(); // hidden during a chord
@@ -146,8 +165,9 @@
   }
 
   try {
-    // Regression at a non-integer device scale, with the 87-key layout.
+    // Fractional device scales that exercise subpixel key edges.
     compare(337, '一二', '87', false);
+    compare(670, '一二', '104', true);
     for (const width of [84, 168, 333, 445, 498, 520, 650, 672, 1008]) {
       for (const name of ['一二', '布布']) {
         for (const layout of ['87', '98', '104', '108']) {
