@@ -1,6 +1,6 @@
 import {
   beginKeyboard, drawKeyboard, finishKeyboard, keyboardCenterX, keyboardLeftAt, referenceKeyPoint,
-  releaseKeyboardScratch, typingShiftFor, type Facing, type KeyboardLayout, type KeyPlacement,
+  releaseKeyboardLayer, typingShiftFor, type Facing, type KeyboardLayout, type KeyPlacement,
 } from './keyboard';
 import { drawMouse, mouseHome, type MouseButtonDepths, type MousePosition } from './mouse';
 import { drawSwivelChair, type ChairMotion } from './swivelChair';
@@ -885,7 +885,7 @@ function releaseDeskStrip(): void {
 
 export function releaseInteractionLayers(): void {
   releaseDeskStrip();
-  releaseKeyboardScratch();
+  releaseKeyboardLayer();
 }
 
 function stationaryProps(

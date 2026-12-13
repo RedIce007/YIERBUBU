@@ -106,11 +106,13 @@ window.addEventListener('load', () => {
             lib.drawBearScene(ctx, null, null, work, character, 'left', { x: 0, y: 0, amount: 0 },
               null, undefined, 1, null, false, undefined, 0, lib === current);
           });
-          if (current.scratchPixels() >= width * height) throw new Error('Full-scene buffer retained for ' + code);
+          if (current.scratchPixels() > 128 * 64) throw new Error('Oversized key buffer for ' + code);
+          if (code === 'Digit1' && !current.scratchPixels()) throw new Error('Missed obstructed key');
         }
       }
       current.releaseInteractionLayers();
-      if (current.scratchPixels()) throw new Error('Scratch survived hide');
+      if (current.scratchPixels() || current.basePixels()) throw new Error('Keyboard cache survived hide');
+      check('resume after hide', (lib, ctx) => lib.paintKeys(ctx, new Map(), character, reverse, layout));
 
       const to = character === '一二' ? '布布' : '一二';
       const swap = (lib, ctx, t) => lib.drawCharacterSwitch(ctx, t, character, to, 'left', desk(lib));

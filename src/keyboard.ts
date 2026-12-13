@@ -677,7 +677,8 @@ interface KeyboardLayer {
   marked: Uint8Array;
   dirty: KeyBounds[];
   opaque: boolean;
-  scratchContent: 'patches' | 'keyboard' | null;
+  scratchContent: 'patches' | 'compact' | null;
+  region: PixelRect;
   bitmap: HTMLCanvasElement;
   character: keyof typeof palettes;
   layout: KeyboardLayout;
@@ -688,8 +689,7 @@ interface KeyboardLayer {
 
 let keyboardLayer: KeyboardLayer | undefined;
 
-// A window can be hidden mid-press. Retain only the released keyboard so
-// the next visible frame can be painted without rebuilding the layout.
+// The working canvas can outlive a brief gap between keystrokes.
 let releaseTimer: number | undefined;
 
 function cancelScratchRelease(): void {
@@ -698,11 +698,18 @@ function cancelScratchRelease(): void {
   releaseTimer = undefined;
 }
 
-export function releaseKeyboardScratch(): void {
+function releaseKeyboardScratch(): void {
   cancelScratchRelease();
   if (!keyboardLayer) return;
   keyboardLayer.scratch.canvas.width = 0;
   keyboardLayer.scratchContent = null;
+}
+
+export function releaseKeyboardLayer(): void {
+  if (!keyboardLayer) return;
+  releaseKeyboardScratch();
+  keyboardLayer.bitmap.width = 0;
+  keyboardLayer = undefined;
 }
 
 function releaseScratchLater(layer: KeyboardLayer): void {
@@ -740,12 +747,20 @@ function updateKeys(layer: KeyboardLayer, depths: ReadonlyMap<KeyPlacement, numb
   }
   marked.fill(0);
   layer.opaque = true;
+  const region = layer.region;
+  region.left = layer.bitmap.width;
+  region.top = layer.bitmap.height;
+  region.right = region.bottom = 0;
   for (let i = 0; i < bounds.length; i++) {
     const box = bounds[i];
     const depth = depths.get(box.key);
     if (!depth) continue;
     box.depth = depth;
     dirty.push(box);
+    region.left = Math.min(region.left, box.left);
+    region.top = Math.min(region.top, box.top);
+    region.right = Math.max(region.right, box.right);
+    region.bottom = Math.max(region.bottom, box.bottom);
     layer.opaque &&= box.interior;
     for (let j = starts[i]; j < starts[i + 1]; j += 2) {
       marked[neighbours[j]] |= neighbours[j + 1];
@@ -783,7 +798,7 @@ export function beginKeyboard(
       transform.e || transform.f || transform.a !== layer.scaleX || transform.d !== layer.scaleY) return;
   updateKeys(layer, depths);
   if (!layer.dirty.length) return;
-  if (layer.scratchContent === 'keyboard') return layer;
+  if (layer.scratchContent === 'compact') return layer;
   // Both clips slope down to the right. Leave a two-device-pixel margin.
   let behind = false;
   for (const patch of layer.dirty) {
@@ -800,18 +815,23 @@ export function beginKeyboard(
   ctx.resetTransform();
   excludeKeys(ctx, layer);
   ctx.clearRect(originX, originY, bitmap.width, bitmap.height);
-  if (behind) ctx.drawImage(bitmap, originX, originY);
   ctx.restore();
   if (behind) {
-    // A chair or torso can cover these keys. Set the completed keyboard
-    // aside until after the background, keeping just its device-pixel bounds.
+    // Keep only the union of the moving patches. Copy at integer device
+    // coordinates after rasterizing, since moving the vector origin in
+    // WebKit changes the antialiasing of glyphs and key edges.
     cancelScratchRelease();
-    if (scratch.canvas.width !== bitmap.width) scratch.canvas.width = bitmap.width;
-    if (scratch.canvas.height !== bitmap.height) scratch.canvas.height = bitmap.height;
+    const r = layer.region;
+    const w = r.right - r.left;
+    const h = r.bottom - r.top;
+    // Grow in blocks, never reallocate for each frame of a chord.
+    const canvas = scratch.canvas;
+    if (canvas.width < w || canvas.width > bitmap.width) canvas.width = Math.min(bitmap.width, Math.ceil(w / 64) * 64);
+    if (canvas.height < h || canvas.height > bitmap.height) canvas.height = Math.min(bitmap.height, Math.ceil(h / 32) * 32);
     scratch.resetTransform();
-    scratch.clearRect(0, 0, bitmap.width, bitmap.height);
-    scratch.drawImage(ctx.canvas, -originX, -originY);
-    layer.scratchContent = 'keyboard';
+    scratch.clearRect(0, 0, w, h);
+    scratch.drawImage(ctx.canvas, originX + r.left, originY + r.top, w, h, 0, 0, w, h);
+    layer.scratchContent = 'compact';
     ctx.save();
     ctx.resetTransform();
     ctx.clearRect(originX, originY, bitmap.width, bitmap.height);
@@ -825,13 +845,18 @@ export function beginKeyboard(
 export function finishKeyboard(ctx: CanvasRenderingContext2D, layer: KeyboardLayer): void {
   ctx.save();
   ctx.resetTransform();
-  if (layer.scratchContent === 'keyboard') {
-    ctx.drawImage(layer.scratch.canvas, layer.originX, layer.originY);
-  } else {
-    excludeKeys(ctx, layer);
-    ctx.drawImage(layer.bitmap, layer.originX, layer.originY);
-  }
+  if (layer.scratchContent !== 'compact' || !layer.opaque) excludeKeys(ctx, layer);
+  ctx.drawImage(layer.bitmap, layer.originX, layer.originY);
   ctx.restore();
+  if (layer.scratchContent === 'compact') {
+    const { left, top, right, bottom } = layer.region;
+    const w = right - left;
+    const h = bottom - top;
+    ctx.save();
+    ctx.resetTransform();
+    ctx.drawImage(layer.scratch.canvas, 0, 0, w, h, layer.originX + left, layer.originY + top, w, h);
+    ctx.restore();
+  }
 }
 
 // Scenes already in progress cannot borrow the empty main canvas.
@@ -843,8 +868,8 @@ function compositeKeys(ctx: CanvasRenderingContext2D, layer: KeyboardLayer, dept
     return;
   }
   cancelScratchRelease();
-  if (layer.scratchContent === 'keyboard') {
-    ctx.drawImage(scratch.canvas, originX, originY);
+  if (layer.scratchContent === 'compact') {
+    finishKeyboard(ctx, layer);
     return;
   }
   if (!layer.scratchContent) {
@@ -897,11 +922,7 @@ export function drawKeyboard(
   if (!cached || cached.character !== character || cached.layout !== layout ||
       cached.devicesFacePet !== devicesFacePet || cached.scaleX !== transform.a || cached.scaleY !== transform.d ||
       cached.width !== width || cached.height !== height) {
-    if (cached) {
-      releaseKeyboardScratch();
-      cached.bitmap.width = 0;
-      keyboardLayer = undefined;
-    }
+    releaseKeyboardLayer();
     // Crop in device pixels to retain the exact subpixel placement of text and strokes.
     const { projection, deckWidth, deckHeight } = layoutFor(layout);
     const matrix = transform.multiply(projection);
@@ -929,6 +950,7 @@ export function drawKeyboard(
       bitmap, character, layout, devicesFacePet, scaleX: transform.a, scaleY: transform.d,
       scratch, width, height, originX, originY, bounds, starts, neighbours,
       marked: new Uint8Array(bounds.length), dirty: [], opaque: false, scratchContent: null,
+      region: { left: 0, top: 0, right: 0, bottom: 0 },
     };
     keyboardLayer = cached;
     if (!pressDepths.size) scratchCanvas.width = 0;

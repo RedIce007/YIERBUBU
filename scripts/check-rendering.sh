@@ -11,8 +11,8 @@ ref=${ref:-$PWD}
 work=$(mktemp -d "${TMPDIR:-/tmp}/yierbubu-render.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/reference" "$work/current"
-cp -R "$ref/src" "$work/reference/"
-cp -R src "$work/current/"
+cp -RH "$ref/src" "$work/reference/"
+cp -RH src "$work/current/"
 for version in reference current; do
   # Inline the local sheets in the test bundle. WKWebView treats separate
   # file: URLs as different origins and would block reading the canvas.
@@ -39,8 +39,9 @@ export { fishingChairMotion } from './src/fishingChairMotion';
 TS
   if [[ "$version" == current ]]; then
     echo "export const scratchPixels = () => { const c = keyboardLayer?.scratch.canvas; return c ? c.width * c.height : 0; };" >> "$work/$version/src/keyboard.ts"
+    echo 'export const basePixels = () => keyboardLayer ? keyboardLayer.bitmap.width * keyboardLayer.bitmap.height : 0;' >> "$work/$version/src/keyboard.ts"
     cat >> "$work/$version/run.ts" <<'TS'
-export { scratchPixels } from './src/keyboard';
+export { scratchPixels, basePixels } from './src/keyboard';
 export { releaseInteractionLayers } from './src/bearScene';
 export { switchHoldUntil } from './src/characterSwitch';
 export { exitHoldUntil } from './src/exit';
