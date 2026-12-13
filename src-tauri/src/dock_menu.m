@@ -4,6 +4,7 @@
 
 extern void pet_screens_changed(void);
 extern void pet_power_changed(bool enabled);
+extern void pet_session_active(bool active);
 extern bool pet_resume_input(bool afterWake);
 extern void pet_dock_settings(void);
 extern void pet_dock_show(void);
@@ -54,6 +55,17 @@ static void checkPetInput(bool reset) {
     if (pet_resume_input(reset)) schedule_pet_input_retry();
 }
 
+// Locking the screen need not switch users or put the display to sleep.
+// Treat the distributed signal only as a hint. Never trust its payload or
+// change the session, permission or manual-pause state based on it.
+static void observePetUnlock(NSNotificationCenter *center) {
+    [center addObserverForName:@"com.apple.screenIsUnlocked" object:nil queue:NSOperationQueue.mainQueue
+                  usingBlock:^(NSNotification *note) {
+        (void)note;
+        checkPetInput(true);
+    }];
+}
+
 bool pet_low_power_mode(void) {
     if (@available(macOS 12.0, *)) return NSProcessInfo.processInfo.lowPowerModeEnabled;
     return false;
@@ -81,12 +93,20 @@ bool install_pet_dock_menu(void) {
             pet_screens_changed();
         });
     }];
+    observePetUnlock(NSDistributedNotificationCenter.defaultCenter);
     NSNotificationCenter *center = NSWorkspace.sharedWorkspace.notificationCenter;
+    [center addObserverForName:NSWorkspaceSessionDidResignActiveNotification object:nil
+                        queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        (void)note;
+        pet_session_active(false);
+    }];
     for (NSNotificationName name in @[NSWorkspaceDidWakeNotification, NSWorkspaceScreensDidWakeNotification,
                                       NSWorkspaceSessionDidBecomeActiveNotification]) {
         [center addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
                        usingBlock:^(NSNotification *note) {
-            (void)note;
+            if ([note.name isEqualToString:NSWorkspaceSessionDidBecomeActiveNotification]) {
+                pet_session_active(true);
+            }
             checkPetInput(true);
         }];
     }

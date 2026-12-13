@@ -55,6 +55,13 @@ pub fn install(app: &AppHandle) {
 }
 
 #[no_mangle]
+extern "C" fn pet_session_active(active: bool) {
+    if let Some(app) = APP.get() {
+        crate::pet_input::macos::set_session_active(app, active);
+    }
+}
+
+#[no_mangle]
 extern "C" fn pet_resume_input(after_wake: bool) -> bool {
     APP.get()
         .is_some_and(|app| crate::pet_input::macos::resume(app, after_wake))

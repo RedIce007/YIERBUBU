@@ -18,6 +18,11 @@ cat > "$work/check.m" <<'OBJC'
 
 extern bool install_pet_dock_menu(void);
 static unsigned wakes, retries;
+static bool active = true;
+void pet_session_active(bool next) {
+    assert(NSThread.isMainThread);
+    active = next;
+}
 static bool unavailable;
 static unsigned displayChanges;
 void pet_screens_changed(void) {
@@ -63,9 +68,12 @@ int main(void) {
         drain(0.05);
         assert(displayChanges == 1);
         NSNotificationCenter *center = NSWorkspace.sharedWorkspace.notificationCenter;
+        [center postNotificationName:NSWorkspaceSessionDidResignActiveNotification object:nil];
+        assert(!active);
         [center postNotificationName:NSWorkspaceDidWakeNotification object:nil];
+        assert(!active);
         [center postNotificationName:NSWorkspaceSessionDidBecomeActiveNotification object:nil];
-        assert(wakes == 2);
+        assert(active && wakes == 2);
         drain(0.75);
         assert(retries == 0);
 
@@ -90,10 +98,15 @@ int main(void) {
         [center postNotificationName:NSWorkspaceDidDeactivateApplicationNotification object:nil
                             userInfo:@{NSWorkspaceApplicationKey: (id)SettingsApp.new}];
         assert(wakes == 6 && retries == 4);
-        puts("PASS macOS wake, screen wake, session, app activation, privacy settings and bounded retry");
+        // An isolated center never sends a synthetic unlock to other apps.
+        NSNotificationCenter *local = [NSNotificationCenter new];
+        observePetUnlock(local);
+        [local postNotificationName:@"com.apple.screenIsUnlocked" object:nil];
+        assert(active && wakes == 7 && retries == 4);
+        puts("PASS macOS wake, unlock, session, app activation, privacy settings and bounded retry");
     }
 }
 OBJC
 clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit \
-  "$work/check.m" src-tauri/src/dock_menu.m -o "$work/check"
+  -include src-tauri/src/dock_menu.m "$work/check.m" -o "$work/check"
 "$work/check"

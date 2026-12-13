@@ -46,6 +46,8 @@ thread_local! {
     static TAP: RefCell<Option<EventTap>> = const { RefCell::new(None) };
     // No tap can mean either a failed creation or a deliberate pause/exit.
     static LISTEN_REQUESTED: Cell<bool> = const { Cell::new(false) };
+    // A deferred retry must not recreate a tap while this session is inactive.
+    static SESSION_INACTIVE: Cell<bool> = const { Cell::new(false) };
 }
 
 #[derive(Serialize)]
@@ -101,6 +103,13 @@ pub fn sync(app: &AppHandle, paused: bool) -> InputStatus {
     status
 }
 
+pub fn set_session_active(app: &AppHandle, active: bool) {
+    SESSION_INACTIVE.set(!active);
+    if !active && TAP.take().is_some() {
+        PetAction::Reset.emit(app);
+    }
+}
+
 // Only temporary creation failures warrant a retry. Never request permission
 // or undo a pause/shutdown while a deferred check is queued.
 pub fn resume(app: &AppHandle, after_wake: bool) -> bool {
@@ -108,6 +117,7 @@ pub fn resume(app: &AppHandle, after_wake: bool) -> bool {
 }
 
 fn sync_tap(app: &AppHandle, paused: bool, after_wake: bool) -> InputStatus {
+    let paused = paused || SESSION_INACTIVE.get();
     let permission = listen_api(c"CGPreflightListenEventAccess");
     if paused || permission != Some(true) {
         if TAP.take().is_some() {
@@ -237,8 +247,8 @@ unsafe extern "C" fn tap_callback(
         CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput => {
             state.reset_mouse();
             PetAction::Reset.emit(&state.app);
-            if listen_api(c"CGPreflightListenEventAccess") == Some(true) {
-                let resumed = TAP.with_borrow(|tap| {
+            let resumed = listen_api(c"CGPreflightListenEventAccess") == Some(true)
+                && TAP.with_borrow(|tap| {
                     tap.as_ref().is_some_and(|tap| {
                         if !tap.port.is_valid() {
                             return false;
@@ -247,10 +257,10 @@ unsafe extern "C" fn tap_callback(
                         CGEvent::tap_is_enabled(&tap.port)
                     })
                 });
-                if !resumed {
-                    // Dropping the tap here would free the borrowed callback state.
-                    unsafe { schedule_pet_input_retry() };
-                }
+            if !resumed {
+                // Recheck even on revocation. Dropping a disabled tap here
+                // would free the callback state that is still borrowed.
+                unsafe { schedule_pet_input_retry() };
             }
         }
         _ => {
