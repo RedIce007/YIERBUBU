@@ -785,8 +785,12 @@ const rightPawMirror = new DOMMatrix([-1, 0, 0, 1, 240, 0]);
 
 function drawPaws(
   ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose | null, above: boolean, overlap: number,
-  bodyPaths: Path2D[] | undefined,
+  bodyPaths: Path2D[] | undefined, opacity = 1,
 ): void {
+  if (opacity !== 1) {
+    ctx.save();
+    ctx.globalAlpha *= opacity;
+  }
   if ((left.reach >= crossover) === above) {
     // 握鼠标时肩位向外打开，把轮廓延伸到脸颊后方，转头够键时也能接上身体。
     const paw = paintSilhouette(ctx, bodyPaths?.[0] === restingTorso.fill
@@ -805,6 +809,7 @@ function drawPaws(
       bodyPaths.push(mirrored);
     }
   }
+  if (opacity !== 1) ctx.restore();
 }
 
 function applyBearStyle(ctx: CanvasRenderingContext2D, transform: DOMMatrix, character: Character): void {
@@ -1043,7 +1048,7 @@ export function drawBearScene(
   const strip = plainDesk && interactive && !mouseReach && (typingLean === 0 || typingLean === 1)
     && !buttons?.left && !buttons?.right && !buttons?.middle
     ? stationaryProps(ctx, character, chairShiftX, workstation) : undefined;
-  const earlyKeys = plainDesk && workstation.pressDepths.size > 0
+  const earlyKeys = plainDesk
     ? beginKeyboard(ctx, workstation.pressDepths, character, workstation.devicesFacePet, workstation.keyboardLayout, backgroundBottom)
     : undefined;
   if (strip) {
@@ -1077,23 +1082,13 @@ export function drawBearScene(
       const torso = drawNoodleTorso(ctx, noodle.armReach);
       localBodies?.push(torso);
       const idleLeftFade = 1 - smoothStep(noodle.armReach / 0.42);
-      if (idleLeftFade > 0.01) {
-        ctx.save();
-        ctx.globalAlpha *= idleLeftFade;
-        drawPaws(ctx, left, right, false, shoulderOverlap, localBodies);
-        ctx.restore();
-      }
+      if (idleLeftFade > 0.01) drawPaws(ctx, left, right, false, shoulderOverlap, localBodies, idleLeftFade);
     } else {
       const torso = paintSilhouette(ctx, plainDesk && left === restingPaw && !right && !shoulderOverlap
         ? restingTorso : torsoPaths(left, right, neckLift, shoulderOverlap));
       localBodies?.push(torso);
       const restFade = phone ? pawFree : 1;
-      if (restFade > 0.01) {
-        ctx.save();
-        ctx.globalAlpha *= restFade;
-        drawPaws(ctx, left, right, false, shoulderOverlap, localBodies);
-        ctx.restore();
-      }
+      if (restFade > 0.01) drawPaws(ctx, left, right, false, shoulderOverlap, localBodies, restFade);
     }
     if (localBodies) {
       if (torsoDx !== 0 || torsoDy !== 0) {
@@ -1186,10 +1181,7 @@ export function drawBearScene(
   ctx.save();
   applyBearStyle(ctx, bodyInScene, character);
   if (seatBlend < 1 && pawFree > 0.01) {
-    ctx.save();
-    ctx.globalAlpha *= (1 - seatBlend) * pawFree;
-    drawPaws(ctx, left, right, true, shoulderOverlap, bodyPaths);
-    ctx.restore();
+    drawPaws(ctx, left, right, true, shoulderOverlap, bodyPaths, (1 - seatBlend) * pawFree);
   }
   const footContact = chair ? smoothStep((chair.tableReach - 0.79) / 0.21) : 0;
   if (chair && tabletop && footContact < 1) {

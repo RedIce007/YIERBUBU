@@ -98,6 +98,22 @@ window.addEventListener('load', () => {
       const desk = lib => ({
         mouse: lib.mouseHomeFor(layout), keyboardLayout: layout, devicesFacePet: reverse, pressDepths: new Map(),
       });
+      // On the first visible frame after a hide, a key can already be down.
+      // Borrow the blank scene without retaining a full-size key buffer.
+      for (const code of ['KeyA', 'Digit1']) {
+        current.releaseInteractionLayers();
+        for (const depth of [.43, .91, 0]) {
+          check('resume with ' + code + ' ' + depth, (lib, ctx) => {
+            const work = desk(lib);
+            if (depth) work.pressDepths.set(lib.keyForCode(code, layout), depth);
+            lib.drawBearScene(ctx, null, null, work, character, 'left', { x: 0, y: 0, amount: 0 },
+              null, undefined, 1, null, false, undefined, 0, lib === current);
+          });
+          if (current.scratchPixels() > 128 * 64) throw new Error('Full-size buffer on resume with ' + code);
+        }
+        release();
+        if (current.scratchPixels()) throw new Error('Key buffer survived the release timer');
+      }
       for (const code of ['Space', 'Digit1', 'Backspace']) {
         for (const depth of [.37, 1, 1, .68]) {
           check('compact ' + code + ' ' + depth, (lib, ctx) => {

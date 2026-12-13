@@ -311,6 +311,8 @@ const fRowGap = 5;
 const padding = 8;
 const keyHeight = 20;
 const capDepth = 4;
+const capRadius = 5;
+const capStroke = 1.7;
 const skewMatrix = new DOMMatrix([1, 0.047, -0.22, 0.78, 0, 0]);
 const referenceDeckWidth = 15 * unitWidth - keyGap + padding * 2;
 const referenceDeckHeight = 4 * rowPitch + keyHeight + capDepth + padding * 2;
@@ -513,10 +515,10 @@ function drawKeycap(
 ): void {
   const pressed = capDepth * depth;
   // 键帽侧壁的位置固定，上表面和字一起下移。按到底时露出的侧壁消失。
-  if (parts & capSide) roundedBox(ctx, x, y + capDepth, key.width, key.height, 5, palette.side, 1.5);
+  if (parts & capSide) roundedBox(ctx, x, y + capDepth, key.width, key.height, capRadius, palette.side, 1.5);
   if (parts & capFace) {
     const fill = palette[key.fill ?? 'base'];
-    roundedBox(ctx, x, y + pressed, key.width, key.height, 5, pressed > 0 ? fill.pressed : fill.released, 1.7);
+    roundedBox(ctx, x, y + pressed, key.width, key.height, capRadius, pressed > 0 ? fill.pressed : fill.released, capStroke);
   }
   if (!(parts & capLabel)) return;
   ctx.fillStyle = palette.ink;
@@ -588,18 +590,19 @@ function capBounds(key: KeyPlacement, reverse: boolean, m: DOMMatrix, travel: nu
   const pos = keyPosition(key, reverse);
   const x = pos.x + key.width / 2;
   const y = pos.y + key.height / 2 + travel;
-  const radius = 5;
-  const hx = key.width / 2 - radius;
-  const hy = key.height / 2 - radius;
+  const hx = key.width / 2 - capRadius;
+  const hy = key.height / 2 - capRadius;
   const cx = m.a * x + m.c * y + m.e;
   const cy = m.b * x + m.d * y + m.f;
-  const dx = m.a * hx - m.c * hy + Math.hypot(m.a, m.c) * (radius + 0.85) + 0.5;
-  const dy = m.b * hx + m.d * hy + Math.hypot(m.b, m.d) * (radius + 0.85) + 0.5;
+  // Round the final patch outwards. Keep a small extra margin for rasterization.
+  const padding = 0.1;
+  const dx = m.a * hx - m.c * hy + Math.hypot(m.a, m.c) * (capRadius + capStroke / 2) + padding;
+  const dy = m.b * hx + m.d * hy + Math.hypot(m.b, m.d) * (capRadius + capStroke / 2) + padding;
   return { left: cx - dx, top: cy - dy, right: cx + dx, bottom: cy + dy };
 }
 
-// Text shaping is relatively expensive. Account for both orientations, the
-// label's baseline offset and its full travel before excluding a neighbour.
+// A pressed key always paints its own legend. Only released neighbours
+// need text bounds, including the half-unit baseline offset in either orientation.
 function labelBounds(
   ctx: CanvasRenderingContext2D, box: KeyBounds, reverse: boolean, matrix: DOMMatrix,
 ): PixelRect {
@@ -613,11 +616,21 @@ function labelBounds(
   const ry = Math.max(text.actualBoundingBoxAscent, text.actualBoundingBoxDescent) + 1.5;
   if (!Number.isFinite(rx + ry)) return box;
   return {
-    left: matrix.a * (cx - rx) + matrix.c * (cy + ry + capDepth) + matrix.e - 1,
+    left: matrix.a * (cx - rx) + matrix.c * (cy + ry) + matrix.e - 1,
     top: matrix.b * (cx - rx) + matrix.d * (cy - ry) + matrix.f - 1,
     right: matrix.a * (cx + rx) + matrix.c * (cy - ry) + matrix.e + 1,
-    bottom: matrix.b * (cx + rx) + matrix.d * (cy + ry + capDepth) + matrix.f + 1,
+    bottom: matrix.b * (cx + rx) + matrix.d * (cy + ry) + matrix.f + 1,
   };
+}
+
+// Check the rounded corner in keyboard coordinates as well as the
+// projected bounds. The inset rectangle plus its radius covers the cap.
+function touchesCap(area: PixelRect, key: KeyPlacement, reverse: boolean, travel: number): boolean {
+  const { x, y } = keyPosition(key, reverse);
+  const dx = Math.max(0, x + capRadius - area.right, area.left - (x + key.width - capRadius));
+  const dy = Math.max(0, y + travel + capRadius - area.bottom, area.top - (y + travel + key.height - capRadius));
+  const radius = capRadius + Math.ceil(capStroke / 2);
+  return dx * dx + dy * dy <= radius * radius;
 }
 
 function touches(area: PixelRect, box: PixelRect): boolean {
@@ -630,7 +643,8 @@ function keyPatches(ctx: CanvasRenderingContext2D, layout: KeyboardLayout, rever
   const { positions, deckWidth, deckHeight } = layoutFor(layout);
   const faces = positions.map(key => capBounds(key, reverse, matrix, 0));
   const sides = positions.map(key => capBounds(key, reverse, matrix, capDepth));
-  const inverse = matrix.inverse();
+  const { a, b, c, d, e, f } = matrix.inverse();
+  const localAreas: PixelRect[] = [];
   // Keep the full device-pixel patch clear of both corners and strokes.
   const inset = deckRadius + 2;
   const bounds = positions.map((key, i) => {
@@ -638,10 +652,14 @@ function keyPatches(ctx: CanvasRenderingContext2D, layout: KeyboardLayout, rever
     const right = Math.ceil(faces[i].right);
     const top = Math.floor(faces[i].top);
     const bottom = Math.ceil(sides[i].bottom);
-    const interior = inverse.transformPoint({ x: left, y: top }).x >= inset &&
-      inverse.transformPoint({ x: right, y: bottom }).x <= deckWidth - inset &&
-      inverse.transformPoint({ x: right, y: top }).y >= inset &&
-      inverse.transformPoint({ x: left, y: bottom }).y <= deckHeight - inset;
+    // The signs of the keyboard skew are fixed for every layout.
+    const local = {
+      left: a * left + c * top + e, right: a * right + c * bottom + e,
+      top: b * right + d * top + f, bottom: b * left + d * bottom + f,
+    };
+    localAreas.push(local);
+    const interior = local.left >= inset && local.right <= deckWidth - inset &&
+      local.top >= inset && local.bottom <= deckHeight - inset;
     return { key, left, top, right, bottom, interior, depth: 0 };
   });
   ctx.textAlign = 'center';
@@ -654,9 +672,13 @@ function keyPatches(ctx: CanvasRenderingContext2D, layout: KeyboardLayout, rever
   for (let index = 0; index < bounds.length; index++) {
     const area = bounds[index];
     for (let i = 0; i < bounds.length; i++) {
-      let parts = i === index ? wholeKey : 0;
-      if (touches(area, faces[i])) parts |= capFace;
-      if (touches(area, sides[i])) parts |= capSide;
+      if (i === index) {
+        entries.push(i, wholeKey);
+        continue;
+      }
+      let parts = 0;
+      if (touches(area, faces[i]) && touchesCap(localAreas[index], positions[i], reverse, 0)) parts |= capFace;
+      if (touches(area, sides[i]) && touchesCap(localAreas[index], positions[i], reverse, capDepth)) parts |= capSide;
       if (touches(area, labels[i])) parts |= capLabel;
       if (parts) entries.push(i, parts);
     }
@@ -811,15 +833,10 @@ export function beginKeyboard(
   ctx: CanvasRenderingContext2D, depths: ReadonlyMap<KeyPlacement, number>, character: keyof typeof palettes,
   devicesFacePet: boolean, layout: KeyboardLayout, backgroundBottom: (x: number) => number,
 ): KeyboardLayer | undefined {
-  const layer = keyboardLayer;
-  if (!depths.size || !layer || layer.layout !== layout || layer.character !== character ||
-      layer.devicesFacePet !== devicesFacePet || layer.width !== ctx.canvas.width || layer.height !== ctx.canvas.height) return;
-  const transform = ctx.getTransform();
-  if (ctx.globalAlpha !== 1 || ctx.globalCompositeOperation !== 'source-over' || transform.b || transform.c ||
-      transform.e || transform.f || transform.a !== layer.scaleX || transform.d !== layer.scaleY) return;
+  const layer = getKeyboardLayer(ctx, depths, character, devicesFacePet, layout, true);
+  if (!layer) return;
   updateKeys(layer, depths);
-  if (!layer.dirty.length) return;
-  if (layer.scratchContent === 'compact') return layer;
+  if (!layer.dirty.length || layer.scratchContent === 'compact') return layer;
   // Both clips slope down to the right. Leave a two-device-pixel margin.
   let behind = false;
   for (const patch of layer.dirty) {
@@ -878,7 +895,7 @@ export function beginKeyboard(
 export function finishKeyboard(ctx: CanvasRenderingContext2D, layer: KeyboardLayer): void {
   ctx.save();
   ctx.resetTransform();
-  if (layer.scratchContent !== 'compact' || !layer.opaque) excludeKeys(ctx, layer);
+  if (layer.dirty.length && (layer.scratchContent !== 'compact' || !layer.opaque)) excludeKeys(ctx, layer);
   ctx.drawImage(layer.bitmap, layer.originX, layer.originY);
   ctx.restore();
   if (layer.scratchContent === 'compact') {
@@ -945,20 +962,15 @@ function compositeKeys(ctx: CanvasRenderingContext2D, layer: KeyboardLayer, dept
   ctx.drawImage(scratch.canvas, 0, 0);
 }
 
-export function drawKeyboard(
-  ctx: CanvasRenderingContext2D, pressDepths: ReadonlyMap<KeyPlacement, number>, character: keyof typeof palettes,
-  devicesFacePet: boolean, layout: KeyboardLayout = defaultKeyboardLayout,
-): void {
-  if (ctx.globalAlpha !== 1 || ctx.globalCompositeOperation !== 'source-over') {
-    drawKeys(ctx, pressDepths, character, devicesFacePet, layout);
-    return;
-  }
+function getKeyboardLayer(
+  ctx: CanvasRenderingContext2D, depths: ReadonlyMap<KeyPlacement, number>, character: keyof typeof palettes,
+  devicesFacePet: boolean, layout: KeyboardLayout, cleanFrame: boolean,
+): KeyboardLayer | undefined {
+  if (ctx.globalAlpha !== 1 || ctx.globalCompositeOperation !== 'source-over') return;
   const transform = ctx.getTransform();
   const { width, height } = ctx.canvas;
-  if (transform.a <= 0 || transform.d <= 0 || transform.b || transform.c || transform.e || transform.f || !width || !height) {
-    drawKeys(ctx, pressDepths, character, devicesFacePet, layout);
-    return;
-  }
+  if (transform.a <= 0 || transform.d <= 0 || transform.b || transform.c ||
+      transform.e || transform.f || !width || !height) return;
   let cached = keyboardLayer;
   if (!cached || cached.character !== character || cached.layout !== layout ||
       cached.devicesFacePet !== devicesFacePet || cached.scaleX !== transform.a || cached.scaleY !== transform.d ||
@@ -974,19 +986,25 @@ export function drawKeyboard(
     bitmap.height = Math.ceil(matrix.f + (deckWidth + 4) * matrix.b + (deckHeight + 10) * matrix.d) + 5 - originY;
     const layer = bitmap.getContext('2d');
     const scratchCanvas = document.createElement('canvas');
-    scratchCanvas.width = width;
-    scratchCanvas.height = height;
+    scratchCanvas.width = cleanFrame ? 0 : width;
+    scratchCanvas.height = cleanFrame ? 0 : height;
     const scratch = scratchCanvas.getContext('2d');
-    if (!layer || !scratch) {
-      drawKeys(ctx, pressDepths, character, devicesFacePet, layout);
-      return;
-    }
-    scratch.setTransform(transform);
-    drawKeys(scratch, new Map(), character, devicesFacePet, layout);
-    layer.drawImage(scratchCanvas, -originX, -originY);
+    if (!layer || !scratch) return;
+    // A blank live scene already has the exact size and origin WebKit
+    // needs. Borrow it for the first keyboard too, before painting the bear.
+    const source = cleanFrame ? ctx : scratch;
+    if (!cleanFrame) scratch.setTransform(transform);
+    source.save();
+    drawKeys(source, new Map(), character, devicesFacePet, layout);
+    layer.drawImage(source.canvas, -originX, -originY);
     matrix.e -= originX;
     matrix.f -= originY;
-    const { bounds, starts, neighbours } = keyPatches(scratch, layout, devicesFacePet, matrix);
+    const { bounds, starts, neighbours } = keyPatches(source, layout, devicesFacePet, matrix);
+    if (cleanFrame) {
+      source.resetTransform();
+      source.clearRect(originX, originY, bitmap.width, bitmap.height);
+    }
+    source.restore();
     cached = {
       bitmap, character, layout, devicesFacePet, scaleX: transform.a, scaleY: transform.d,
       scratch, width, height, originX, originY, bounds, starts, neighbours,
@@ -994,7 +1012,19 @@ export function drawKeyboard(
       region: { left: 0, top: 0, right: 0, bottom: 0 }, packedWidth: 0, packedHeight: 0,
     };
     keyboardLayer = cached;
-    if (!pressDepths.size) scratchCanvas.width = 0;
+    if (!cleanFrame && !depths.size) scratchCanvas.width = 0;
+  }
+  return cached;
+}
+
+export function drawKeyboard(
+  ctx: CanvasRenderingContext2D, pressDepths: ReadonlyMap<KeyPlacement, number>, character: keyof typeof palettes,
+  devicesFacePet: boolean, layout: KeyboardLayout = defaultKeyboardLayout,
+): void {
+  const cached = getKeyboardLayer(ctx, pressDepths, character, devicesFacePet, layout, false);
+  if (!cached) {
+    drawKeys(ctx, pressDepths, character, devicesFacePet, layout);
+    return;
   }
   updateKeys(cached, pressDepths);
   ctx.save();
