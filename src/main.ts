@@ -429,6 +429,9 @@ async function startBearScene(
   let pointer: MousePosition | null = null;
   let nativeMouse = false;
   let mouseIdleTimer: number | undefined;
+  let mouseIdleAt = 0;
+  let mouseScaleX = 1;
+  let mouseScaleY = 1;
   let leftMainUntil = -Infinity;
   let rightMainUntil = -Infinity;
   let typingIdleTimer: number | undefined;
@@ -817,6 +820,8 @@ async function startBearScene(
     }
   }
 
+  const restingChair = fishingChairMotion(0);
+
   function drawFrame(): void {
     const now = performance.now();
     if (frameBuffer) ctx.reset?.();
@@ -928,7 +933,7 @@ async function startBearScene(
       return;
     }
     headHitArea = drawBearScene(ctx, left.pose, right.pose, workstation, character, facing,
-      headRub, sweatMotion, fishingChairMotion(amount), 1, null, false, undefined, typingLean);
+      headRub, sweatMotion, amount === 0 ? restingChair : fishingChairMotion(amount), 1, null, false, undefined, typingLean);
     drawMouseClickEffects(ctx, mouseClickEffects, character === '一二', now, scene.width);
   }
 
@@ -1076,6 +1081,8 @@ async function startBearScene(
 
   function resizeCanvas(): void {
     const box = canvas.getBoundingClientRect();
+    mouseScaleX = scene.width / Math.max(1, canvas.clientWidth) * 0.18;
+    mouseScaleY = scene.height / Math.max(1, canvas.clientHeight) * 0.18;
     const scale = Math.min(window.devicePixelRatio || 1, 2);
     const width = Math.max(1, Math.round(box.width * scale));
     const height = Math.max(1, Math.round(box.height * scale));
@@ -1366,12 +1373,19 @@ async function startBearScene(
     mouseIdleTimer = undefined;
   }
 
+  function checkMouseIdle(): void {
+    const remaining = mouseIdleAt - performance.now();
+    if (remaining > 0) {
+      mouseIdleTimer = window.setTimeout(checkMouseIdle, Math.ceil(remaining));
+      return;
+    }
+    mouseIdleTimer = undefined;
+    scheduleMotion();
+  }
+
   function refreshMouseIdleTimer(): void {
-    window.clearTimeout(mouseIdleTimer);
-    mouseIdleTimer = window.setTimeout(() => {
-      mouseIdleTimer = undefined;
-      scheduleMotion();
-    }, mouseIdleDelayMs);
+    mouseIdleAt = performance.now() + mouseIdleDelayMs;
+    if (mouseIdleTimer === undefined) mouseIdleTimer = window.setTimeout(checkMouseIdle, mouseIdleDelayMs);
   }
 
   function setMouseButton(button: MouseButton, down: boolean): void {
@@ -1399,18 +1413,21 @@ async function startBearScene(
 
   function moveMouse(deltaX: number, deltaY: number): void {
     if (headRubGesture || cheekPinchGesture) return;
-    clearTypingIdle();
+    const wasIdle = mouseIdleTimer === undefined;
+    const previousX = mouse.x;
+    const previousY = mouse.y;
+    if (wasIdle) clearTypingIdle();
     if (!keyForMousePaw(true)) {
       // 换算桌面上的相对位移，在键盘左侧给鼠标留一小块活动范围；键鼠反向时轨迹同步旋转 180°。
       const home = mouseHomeFor(workstation.keyboardLayout);
       const direction = workstation.devicesFacePet ? -1 : 1;
-      const dx = direction * deltaX * scene.width / Math.max(1, canvas.clientWidth) * 0.18;
-      const dy = direction * deltaY * scene.height / Math.max(1, canvas.clientHeight) * 0.18;
+      const dx = direction * deltaX * mouseScaleX;
+      const dy = direction * deltaY * mouseScaleY;
       mouse.x = Math.max(home.x - 10, Math.min(home.x + 10, mouse.x + dx));
       mouse.y = Math.max(home.y - 12, Math.min(home.y + 12, mouse.y + dy));
     }
     refreshMouseIdleTimer();
-    scheduleMotion();
+    if (wasIdle || mouse.x !== previousX || mouse.y !== previousY) scheduleMotion();
   }
 
   window.addEventListener('pointermove', (event) => {

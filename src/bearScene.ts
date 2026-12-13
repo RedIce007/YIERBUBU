@@ -808,6 +808,8 @@ export function drawWorkstation(
   ctx.restore();
 }
 
+const identityScale = new DOMMatrix();
+
 export function drawBearScene(
   ctx: CanvasRenderingContext2D, leftMotion: PawMotion | null, rightMotion: PawMotion | null,
   workstation: Workstation, character: Character, facing: Facing, rub: HeadRubMotion,
@@ -871,10 +873,13 @@ export function drawBearScene(
   const headFacing = rub.amount > 0 || deskIdle ? 'left' : facing;
   // 头抬高时肩线向上延伸一小段，身体下方的轮廓仍沿用坐姿。
   const shoulderOverlap = rub.amount * clamp(-rub.y / 55, 0, 1);
-  const bodyInScene = chair ? chair.camera.multiply(bodyTransform).multiply(seatedWeight(chair)) : bodyTransform;
-  const seatedScale = new DOMMatrix().translate(132, 190)
-    .scale(chair?.bodyScale ?? 1).translate(-132, -190);
-  const tabletop = ctx.getTransform().multiply(bearToScene);
+  const bodyInScene = chair && (!chair.camera.isIdentity || chair.weightShift || chair.hipsForward)
+    ? chair.camera.multiply(bodyTransform).multiply(seatedWeight(chair))
+    : bodyTransform;
+  const seatedScale = chair && chair.bodyScale !== 1
+    ? new DOMMatrix().translate(132, 190).scale(chair.bodyScale).translate(-132, -190)
+    : identityScale;
+  const tabletop = seatBlend > 0 ? ctx.getTransform().multiply(bearToScene) : null;
 
   const torsoDx = phone ? phone.hunch * 1.2 + phone.headExtraX * 0.25
     : tea ? tea.headDx * 0.25 : boba ? boba.headDx * 0.25 : sleep ? sleep.headDx * 0.22 : 0;
@@ -939,7 +944,7 @@ export function drawBearScene(
     }
     ctx.restore();
   }
-  if (chair && seatBlend > 0) {
+  if (chair && tabletop) {
     ctx.save();
     ctx.transform(seatedScale.a, 0, 0, seatedScale.d, seatedScale.e, seatedScale.f);
     ctx.globalAlpha *= seatBlend;
@@ -1005,7 +1010,7 @@ export function drawBearScene(
     ctx.restore();
   }
   const footContact = chair ? smoothStep((chair.tableReach - 0.79) / 0.21) : 0;
-  if (chair && seatBlend > 0 && footContact < 1) {
+  if (chair && tabletop && footContact < 1) {
     ctx.save();
     ctx.transform(seatedScale.a, 0, 0, seatedScale.d, seatedScale.e, seatedScale.f);
     ctx.globalAlpha *= 1 - footContact;

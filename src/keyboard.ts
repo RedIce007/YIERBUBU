@@ -544,11 +544,175 @@ export function createKeycapProjection(
   return { canvas, center, width, light: palette.primary };
 }
 
+// Cache the keyboard at device resolution. Moving and partially transparent keyboards
+// need the original per-key compositing and bypass this cache.
+interface KeyBounds {
+  key: KeyPlacement;
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+function keyBounds(key: KeyPlacement, reverse: boolean, matrix: DOMMatrix): KeyBounds {
+  const { x, y } = keyPosition(key, reverse);
+  const bottom = y + key.height + capDepth;
+  const right = x + key.width;
+  // The keyboard skews left and down. Include the stroke and antialiasing fringe.
+  return {
+    key,
+    left: Math.floor(matrix.a * x + matrix.c * bottom + matrix.e) - 5,
+    right: Math.ceil(matrix.a * right + matrix.c * y + matrix.e) + 5,
+    top: Math.floor(matrix.b * x + matrix.d * y + matrix.f) - 5,
+    bottom: Math.ceil(matrix.b * right + matrix.d * bottom + matrix.f) + 5,
+  };
+}
+
+interface KeyboardLayer {
+  context: CanvasRenderingContext2D;
+  scratch: CanvasRenderingContext2D;
+  width: number;
+  height: number;
+  bounds: KeyBounds[];
+  originX: number;
+  originY: number;
+  neighbours: number[][];
+  depths: Float64Array;
+  marked: Uint8Array;
+  dirty: KeyBounds[];
+  keys: KeyPlacement[];
+  pressed: boolean;
+  bitmap: HTMLCanvasElement;
+  character: keyof typeof palettes;
+  layout: KeyboardLayout;
+  devicesFacePet: boolean;
+  scaleX: number;
+  scaleY: number;
+}
+
+let keyboardLayer: KeyboardLayer | undefined;
+
+// Keep the original raster dimensions while typing. WebKit rounds strokes
+// differently on a smaller surface. Release the backing store between bursts.
+let releaseTimer: number | undefined;
+
+function releaseScratchLater(): void {
+  window.clearTimeout(releaseTimer);
+  releaseTimer = window.setTimeout(() => {
+    if (keyboardLayer && !keyboardLayer.pressed) keyboardLayer.scratch.canvas.width = 0;
+  }, 5000);
+}
+
+function updateKeys(layer: KeyboardLayer, depths: ReadonlyMap<KeyPlacement, number>): void {
+  if (!depths.size && !layer.pressed) return;
+  const { bounds, dirty, keys, marked } = layer;
+  dirty.length = 0;
+  layer.pressed = depths.size > 0;
+  if (!layer.pressed) releaseScratchLater();
+  for (let i = 0; i < bounds.length; i++) {
+    const depth = depths.get(bounds[i].key) ?? 0;
+    if (layer.depths[i] === depth) continue;
+    layer.depths[i] = depth;
+    dirty.push(bounds[i]);
+    for (const neighbour of layer.neighbours[i]) marked[neighbour] = 1;
+  }
+  if (!dirty.length) return;
+  // Preserve the original paint order even when neighbouring keys overlap.
+  keys.length = 0;
+  for (let i = 0; i < bounds.length; i++) {
+    if (marked[i]) keys.push(bounds[i].key);
+  }
+  marked.fill(0);
+  // Clipping vector paths changes WebKit antialiasing. Rasterize first, then
+  // replace only the affected integer pixel rectangles in the persistent layer.
+  const { scratch, context, originX, originY } = layer;
+  if (!scratch.canvas.width) scratch.canvas.width = layer.width;
+  scratch.resetTransform();
+  scratch.clearRect(0, 0, layer.width, layer.height);
+  scratch.scale(layer.scaleX, layer.scaleY);
+  drawKeys(scratch, depths, layer.character, layer.devicesFacePet, layer.layout, keys);
+  context.resetTransform();
+  for (const { left, top, right, bottom } of dirty) {
+    const width = right - left;
+    const height = bottom - top;
+    context.clearRect(left, top, width, height);
+    context.drawImage(scratch.canvas, left + originX, top + originY, width, height, left, top, width, height);
+  }
+}
+
 export function drawKeyboard(
   ctx: CanvasRenderingContext2D, pressDepths: ReadonlyMap<KeyPlacement, number>, character: keyof typeof palettes,
   devicesFacePet: boolean, layout: KeyboardLayout = defaultKeyboardLayout,
 ): void {
-  const { deckWidth, deckHeight, projection, positions } = layouts[layout];
+  if (ctx.globalAlpha !== 1 || ctx.globalCompositeOperation !== 'source-over') {
+    drawKeys(ctx, pressDepths, character, devicesFacePet, layout);
+    return;
+  }
+  const transform = ctx.getTransform();
+  const { width, height } = ctx.canvas;
+  if (transform.a <= 0 || transform.d <= 0 || transform.b || transform.c || transform.e || transform.f || !width || !height) {
+    drawKeys(ctx, pressDepths, character, devicesFacePet, layout);
+    return;
+  }
+  let cached = keyboardLayer;
+  if (!cached || cached.character !== character || cached.layout !== layout ||
+      cached.devicesFacePet !== devicesFacePet || cached.scaleX !== transform.a || cached.scaleY !== transform.d ||
+      cached.width !== width || cached.height !== height) {
+    // Crop in device pixels to retain the exact subpixel placement of text and strokes.
+    const { projection, deckWidth, deckHeight, positions } = layouts[layout];
+    const matrix = transform.multiply(projection);
+    const originX = Math.floor(matrix.e + matrix.c * (deckHeight + 10) - 4 * matrix.a) - 5;
+    const originY = Math.floor(matrix.f - 4 * (matrix.b + matrix.d)) - 5;
+    const bitmap = document.createElement('canvas');
+    bitmap.width = Math.ceil(matrix.e + (deckWidth + 4) * matrix.a - 4 * matrix.c) + 5 - originX;
+    bitmap.height = Math.ceil(matrix.f + (deckWidth + 4) * matrix.b + (deckHeight + 10) * matrix.d) + 5 - originY;
+    const layer = bitmap.getContext('2d');
+    const scratchCanvas = document.createElement('canvas');
+    scratchCanvas.width = width;
+    scratchCanvas.height = height;
+    const scratch = scratchCanvas.getContext('2d');
+    if (!layer || !scratch) {
+      drawKeys(ctx, pressDepths, character, devicesFacePet, layout);
+      return;
+    }
+    scratch.setTransform(transform);
+    drawKeys(scratch, pressDepths, character, devicesFacePet, layout);
+    layer.drawImage(scratchCanvas, -originX, -originY);
+    matrix.e -= originX;
+    matrix.f -= originY;
+    const bounds = positions.map(key => keyBounds(key, devicesFacePet, matrix));
+    const neighbours = bounds.map(area => {
+      const indices: number[] = [];
+      for (let i = 0; i < bounds.length; i++) {
+        const box = bounds[i];
+        if (box.left < area.right && box.right > area.left && box.top < area.bottom && box.bottom > area.top) {
+          indices.push(i);
+        }
+      }
+      return indices;
+    });
+    cached = {
+      bitmap, character, layout, devicesFacePet, scaleX: transform.a, scaleY: transform.d,
+      context: layer, scratch, width, height, originX, originY, bounds, neighbours,
+      depths: Float64Array.from(positions, key => pressDepths.get(key) ?? 0),
+      marked: new Uint8Array(bounds.length), dirty: [], keys: [], pressed: pressDepths.size > 0,
+    };
+    keyboardLayer = cached;
+    if (!cached.pressed) releaseScratchLater();
+  } else {
+    updateKeys(cached, pressDepths);
+  }
+  ctx.save();
+  ctx.resetTransform();
+  ctx.drawImage(cached.bitmap, cached.originX, cached.originY);
+  ctx.restore();
+}
+
+function drawKeys(
+  ctx: CanvasRenderingContext2D, pressDepths: ReadonlyMap<KeyPlacement, number>, character: keyof typeof palettes,
+  devicesFacePet: boolean, layout: KeyboardLayout, positions = layouts[layout].positions,
+): void {
+  const { deckWidth, deckHeight, projection } = layouts[layout];
   const palette = palettes[character];
   ctx.save();
   ctx.transform(projection.a, projection.b, projection.c, projection.d, projection.e, projection.f);
