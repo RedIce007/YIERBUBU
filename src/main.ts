@@ -116,7 +116,7 @@ interface HeadRubGesture {
   pointerId: number;
   start: MousePosition;
   offset: MousePosition;
-  pending?: { clientX: number; clientY: number; bounds: DOMRect };
+  sample?: { clientX: number; clientY: number; bounds: DOMRect; pending: boolean };
 }
 
 interface PendingKeyTap {
@@ -1111,8 +1111,11 @@ async function startBearScene(
 
   function resizeCanvas(): void {
     // Resolve pending moves in the coordinate system in which they arrived.
-    updateGestureOffset(headRubGesture);
-    updateGestureOffset(cheekPinchGesture);
+    for (const gesture of [headRubGesture, cheekPinchGesture]) {
+      if (!gesture) continue;
+      updateGestureOffset(gesture);
+      gesture.sample = undefined;
+    }
     const box = canvas.getBoundingClientRect();
     mouseScaleX = scene.width / Math.max(1, canvas.clientWidth) * 0.18;
     mouseScaleY = scene.height / Math.max(1, canvas.clientHeight) * 0.18;
@@ -1512,9 +1515,15 @@ async function startBearScene(
       if (!canvas.hasPointerCapture(event.pointerId)) canvas.setPointerCapture(event.pointerId);
       // Multiple pointer samples can arrive between two animation frames.
       // Keep the last coordinates without retaining the DOM event or its target.
-      const pending = gesture.pending ??= { clientX: 0, clientY: 0, bounds: canvas.getBoundingClientRect() };
-      pending.clientX = event.clientX;
-      pending.clientY = event.clientY;
+      // The desktop canvas fills its window until resizeCanvas invalidates it.
+      // A browser preview may have scrolled between animation frames.
+      const sample = gesture.sample ??= {
+        clientX: event.clientX, clientY: event.clientY, bounds: canvas.getBoundingClientRect(), pending: true,
+      };
+      if (!sample.pending && !petWindow) sample.bounds = canvas.getBoundingClientRect();
+      sample.clientX = event.clientX;
+      sample.clientY = event.clientY;
+      sample.pending = true;
       // A settled pose can receive identical points, including at the drag limit.
       if (frameId === null && !updateGestureOffset(gesture)) return;
       scheduleMotion();
@@ -1558,11 +1567,12 @@ async function startBearScene(
   }
 
   function updateGestureOffset(gesture: HeadRubGesture | null): boolean {
-    if (!gesture?.pending) return false;
-    const point = scenePoint(gesture.pending, gesture.pending.bounds);
-    gesture.pending = undefined;
-    const dx = point.x - gesture.start.x;
-    const dy = point.y - gesture.start.y;
+    if (!gesture?.sample?.pending) return false;
+    const sample = gesture.sample;
+    sample.pending = false;
+    const box = sample.bounds;
+    const dx = (sample.clientX - box.left) * scene.width / box.width - gesture.start.x;
+    const dy = (sample.clientY - box.top) * scene.height / box.height - gesture.start.y;
     // 保留鼠标移动方向，限制拖出头部后颈部的摆幅。
     const scale = Math.max(1, Math.hypot(dx, dy) / headRubRadius);
     const x = dx / scale;
