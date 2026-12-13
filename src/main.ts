@@ -7,7 +7,10 @@ import {
   addMouseClickEffect, drawMouseClickEffects, emptyMouseButtonDepths, mouseGripPoint, mouseHomeFor,
   type MouseButton, type MouseClickEffect, type MousePosition,
 } from './mouse';
-import { drawBearScene, drawSceneChair, scene, type Character, type HeadHitArea, type HeadRubMotion, type PawMotion } from './bearScene';
+import {
+  drawBearScene, drawSceneChair, releaseInteractionLayers, scene,
+  type Character, type HeadHitArea, type HeadRubMotion, type PawMotion,
+} from './bearScene';
 import { drawFishingFrame, fishingEntryFrame, fishingFrameMs } from './fishing';
 import { fishingChairMotion, fishingEnterMs, fishingHandoff } from './fishingChairMotion';
 import { smoothStep } from './drawUtils';
@@ -112,6 +115,7 @@ interface HeadRubGesture {
   pointerId: number;
   start: MousePosition;
   offset: MousePosition;
+  pending?: { clientX: number; clientY: number; bounds: DOMRect };
 }
 
 interface PendingKeyTap {
@@ -435,13 +439,13 @@ async function startBearScene(
   let leftMainUntil = -Infinity;
   let rightMainUntil = -Infinity;
   let typingIdleTimer: number | undefined;
+  let typingIdleAt = Infinity;
   let typingLean = 0;
   let frameId: number | null = null;
   let previousTime = 0;
   let typingStartedAt = -Infinity;
   let lastKeyPressAt = -Infinity;
   let sweat: { startedAt: number; lastPressAt: number } | null = null;
-  let sweatIdleTimer: number | undefined;
   let lastActivityAt = performance.now();
   let activeIdle: { kind: IdleKind; startedAt: number; manual?: boolean } | null = null;
   let idleExit: IdleExit | null = null;
@@ -845,6 +849,8 @@ async function startBearScene(
       endEntrance(now);
     }
     updateCharacterSwitch(now);
+    // Sweat already keeps animation frames running throughout its fade.
+    if (sweat && now - sweat.lastPressAt >= rapidKeyGapMs + sweatFadeMs) sweat = null;
     const sweatMotion = sweat && {
       elapsedMs: now - sweat.startedAt,
       opacity: 1 - Math.min(1, Math.max(0, (now - sweat.lastPressAt - rapidKeyGapMs) / sweatFadeMs)),
@@ -911,7 +917,7 @@ async function startBearScene(
     }
     if (!fishing || amount === 0) {
       headHitArea = drawBearScene(ctx, left.pose, right.pose, workstation, character, facing, headRub, sweatMotion,
-        undefined, 1, deskIdle, false, undefined, typingLean);
+        undefined, 1, deskIdle, false, undefined, typingLean, true);
       drawMouseClickEffects(ctx, mouseClickEffects, character === '一二', now, scene.width);
       return;
     }
@@ -1080,6 +1086,9 @@ async function startBearScene(
   }
 
   function resizeCanvas(): void {
+    // Resolve pending moves in the coordinate system in which they arrived.
+    updateGestureOffset(headRubGesture);
+    updateGestureOffset(cheekPinchGesture);
     const box = canvas.getBoundingClientRect();
     mouseScaleX = scene.width / Math.max(1, canvas.clientWidth) * 0.18;
     mouseScaleY = scene.height / Math.max(1, canvas.clientHeight) * 0.18;
@@ -1166,6 +1175,8 @@ async function startBearScene(
     const typingBlend = immediate ? 1 : 1 - Math.exp(-(typingGoal > typingLean ? 12 : 8) * seconds);
     typingLean = approach(typingLean, typingGoal, typingBlend, 0.004);
     const typingMoving = typingLean !== typingGoal;
+    updateGestureOffset(headRubGesture);
+    updateGestureOffset(cheekPinchGesture);
     const rubX = headRubGesture?.offset.x ?? 0;
     const rubY = headRubGesture?.offset.y ?? 0;
     const rubAmount = headRubGesture ? 1 : 0;
@@ -1234,6 +1245,7 @@ async function startBearScene(
     }
     else {
       previousTime = 0;
+      if (!isHidden() && exitStartedAt === null) scheduleTypingIdle(time);
       if (exitStartedAt !== null && performance.now() - exitStartedAt >= exitMs) releaseExitBuffer();
       if (!isHidden() && !activeIdle && !idleExit && !pendingSleep) scheduleIdleTick(performance.now());
     }
@@ -1265,6 +1277,7 @@ async function startBearScene(
   function clearTypingIdle(): void {
     window.clearTimeout(typingIdleTimer);
     typingIdleTimer = undefined;
+    typingIdleAt = Infinity;
     leftMainUntil = -Infinity;
     rightMainUntil = -Infinity;
   }
@@ -1274,24 +1287,24 @@ async function startBearScene(
     const until = isMainTypingKey(key) && mouseIdleTimer === undefined && !hasHeldMouseButton() ? now + typingIdleDelayMs : -Infinity;
     if (keyHand(key, workstation.devicesFacePet, expandedMousePaw) === 'left') leftMainUntil = until;
     else rightMainUntil = until;
-    window.clearTimeout(typingIdleTimer);
-    typingIdleTimer = undefined;
-    const nextExpiry = Math.min(
+    if (typingIdleTimer !== undefined) {
+      window.clearTimeout(typingIdleTimer);
+      typingIdleTimer = undefined;
+    }
+    // Keep the original first deadline, including when one hand remains held.
+    typingIdleAt = Math.min(
       leftMainUntil > now ? leftMainUntil : Infinity,
       rightMainUntil > now ? rightMainUntil : Infinity,
     );
-    if (Number.isFinite(nextExpiry)) {
-      typingIdleTimer = window.setTimeout(() => {
-        typingIdleTimer = undefined;
-        scheduleMotion();
-      }, Math.ceil(nextExpiry - now));
-    }
   }
 
-  function clearSweat(): void {
-    window.clearTimeout(sweatIdleTimer);
-    sweatIdleTimer = undefined;
-    sweat = null;
+  // Active frames already check the typing pose. Only wake a sleeping loop.
+  function scheduleTypingIdle(frameTime: number): void {
+    if (typingIdleTimer !== undefined || !Number.isFinite(typingIdleAt) || typingIdleAt <= frameTime) return;
+    typingIdleTimer = window.setTimeout(() => {
+      typingIdleTimer = undefined;
+      scheduleMotion();
+    }, Math.max(0, Math.ceil(typingIdleAt - performance.now())));
   }
 
   function recordKeyPress(): void {
@@ -1300,12 +1313,8 @@ async function startBearScene(
     lastKeyPressAt = now;
     if (now - typingStartedAt <= sweatDelayMs) return;
 
-    sweat = { startedAt: sweat?.startedAt ?? now, lastPressAt: now };
-    window.clearTimeout(sweatIdleTimer);
-    sweatIdleTimer = window.setTimeout(() => {
-      clearSweat();
-      scheduleMotion();
-    }, rapidKeyGapMs + sweatFadeMs);
+    if (sweat) sweat.lastPressAt = now;
+    else sweat = { startedAt: now, lastPressAt: now };
   }
 
   function hold(source: string, key: KeyPlacement, fromKeyboard = false): void {
@@ -1434,32 +1443,20 @@ async function startBearScene(
     if (event.pointerType !== 'mouse' || !inputEnabled) return;
     recordActivity();
     if (isManualInteractionActive()) return;
-    if (cheekPinchGesture?.pointerId === event.pointerId) {
+    const gesture = cheekPinchGesture?.pointerId === event.pointerId ? cheekPinchGesture
+      : headRubGesture?.pointerId === event.pointerId ? headRubGesture : null;
+    if (gesture) {
       if ((event.buttons & 1) === 0) {
-        if (stopCheekPinch()) scheduleMotion();
+        const stopped = gesture === cheekPinchGesture ? stopCheekPinch() : stopHeadRub();
+        if (stopped) scheduleMotion();
         return;
       }
       if (!canvas.hasPointerCapture(event.pointerId)) canvas.setPointerCapture(event.pointerId);
-      const point = scenePoint(event);
-      const dx = point.x - cheekPinchGesture.start.x;
-      const dy = point.y - cheekPinchGesture.start.y;
-      const scale = Math.max(1, Math.hypot(dx, dy) / headRubRadius);
-      cheekPinchGesture.offset = { x: dx / scale, y: dy / scale };
-      scheduleMotion();
-      return;
-    }
-    if (headRubGesture?.pointerId === event.pointerId) {
-      if ((event.buttons & 1) === 0) {
-        if (stopHeadRub()) scheduleMotion();
-        return;
-      }
-      if (!canvas.hasPointerCapture(event.pointerId)) canvas.setPointerCapture(event.pointerId);
-      const point = scenePoint(event);
-      const dx = point.x - headRubGesture.start.x;
-      const dy = point.y - headRubGesture.start.y;
-      // 保留鼠标移动方向，限制拖出头部后颈部的摆幅。
-      const scale = Math.max(1, Math.hypot(dx, dy) / headRubRadius);
-      headRubGesture.offset = { x: dx / scale, y: dy / scale };
+      // Multiple pointer samples can arrive between two animation frames.
+      // Keep the last coordinates without retaining the DOM event or its target.
+      const pending = gesture.pending ??= { clientX: 0, clientY: 0, bounds: canvas.getBoundingClientRect() };
+      pending.clientX = event.clientX;
+      pending.clientY = event.clientY;
       scheduleMotion();
       return;
     }
@@ -1491,12 +1488,25 @@ async function startBearScene(
     scheduleMotion();
   });
 
-  function scenePoint(event: PointerEvent): MousePosition {
-    const box = canvas.getBoundingClientRect();
+  function scenePoint(
+    { clientX, clientY }: Pick<PointerEvent, 'clientX' | 'clientY'>, box = canvas.getBoundingClientRect(),
+  ): MousePosition {
     return {
-      x: (event.clientX - box.left) * scene.width / box.width,
-      y: (event.clientY - box.top) * scene.height / box.height,
+      x: (clientX - box.left) * scene.width / box.width,
+      y: (clientY - box.top) * scene.height / box.height,
     };
+  }
+
+  function updateGestureOffset(gesture: HeadRubGesture | null): void {
+    if (!gesture?.pending) return;
+    const point = scenePoint(gesture.pending, gesture.pending.bounds);
+    gesture.pending = undefined;
+    const dx = point.x - gesture.start.x;
+    const dy = point.y - gesture.start.y;
+    // 保留鼠标移动方向，限制拖出头部后颈部的摆幅。
+    const scale = Math.max(1, Math.hypot(dx, dy) / headRubRadius);
+    gesture.offset.x = dx / scale;
+    gesture.offset.y = dy / scale;
   }
 
   function hitTestHead(path: Path2D | undefined, point: MousePosition): boolean {
@@ -1660,7 +1670,7 @@ async function startBearScene(
     motions.clear();
     typingStartedAt = -Infinity;
     lastKeyPressAt = -Infinity;
-    clearSweat();
+    sweat = null;
     clearTypingIdle();
     if (cancelGestures) {
       stopCheekPinch();
@@ -1795,6 +1805,7 @@ async function startBearScene(
       resetInput(true, true);
       clearKeyProjections();
       clearMouseClickEffects();
+      releaseInteractionLayers();
       releaseExitBuffer();
       return;
     }

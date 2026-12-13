@@ -408,19 +408,26 @@ function buildLayout(spec: LayoutSpec): BuiltLayout {
   return { deckWidth, deckHeight, projection, sceneToKeyboard, positions, keysByCode };
 }
 
-const layouts: Record<KeyboardLayout, BuiltLayout> = {
-  '87': buildLayout(layoutSpecs['87']),
-  '98': buildLayout(layoutSpecs['98']),
-  '104': buildLayout(layoutSpecs['104']),
-  '108': buildLayout(layoutSpecs['108']),
-};
+// Build a layout on first use. Keep the same KeyPlacement objects for
+// event sources and press depths when switching away and back.
+const layouts: Partial<Record<KeyboardLayout, BuiltLayout>> = {};
+function layoutFor(layout: KeyboardLayout): BuiltLayout {
+  return layouts[layout] ??= buildLayout(layoutSpecs[layout]);
+}
 
 export function isKeyboardLayout(value: string): value is KeyboardLayout {
-  return Object.hasOwn(layouts, value);
+  return Object.hasOwn(layoutSpecs, value);
+}
+
+// Extend the deck's left edge as a line, including its outer stroke.
+// Staying on the left of this line is safe even beside the rounded corners.
+export function keyboardLeftAt(layout: KeyboardLayout, y: number): number {
+  const { projection: m } = layoutFor(layout);
+  return m.e + (y - m.f) * m.c / m.d - 2 * m.a;
 }
 
 export function keyForCode(code: string, layout: KeyboardLayout = defaultKeyboardLayout): KeyPlacement | undefined {
-  return layouts[layout].keysByCode.get(code);
+  return layoutFor(layout).keysByCode.get(code);
 }
 
 export function isMainTypingKey(key: KeyPlacement): boolean {
@@ -447,7 +454,7 @@ export function keyHand(key: KeyPlacement, devicesFacePet: boolean, expandedMous
 export function keyAtPoint(
   x: number, y: number, devicesFacePet: boolean, layout: KeyboardLayout = defaultKeyboardLayout,
 ): KeyPlacement | undefined {
-  const { sceneToKeyboard, positions } = layouts[layout];
+  const { sceneToKeyboard, positions } = layoutFor(layout);
   const point = sceneToKeyboard.transformPoint({ x, y });
   return positions.find(key => {
     const { x, y } = keyPosition(key, devicesFacePet);
@@ -461,7 +468,7 @@ export function keyPoint(
   const { x, y } = keyPosition(key, devicesFacePet);
   // 空格键的落点跟随按键的那只爪换边。
   const contact = key.code === 'Space' ? (devicesFacePet ? 0.69 : 0.31) : 0.5;
-  return layouts[layout].projection.transformPoint({
+  return layoutFor(layout).projection.transformPoint({
     x: x + key.width * contact,
     y: y + key.height * 0.35 + capDepth * pressDepth,
   });
@@ -476,8 +483,10 @@ function roundedBox(
   ctx.roundRect(x, y, width, height, radius);
   ctx.fillStyle = fill;
   ctx.fill();
-  ctx.lineWidth = lineWidth;
-  ctx.stroke();
+  if (lineWidth > 0) {
+    ctx.lineWidth = lineWidth;
+    ctx.stroke();
+  }
 }
 
 function keyFontSize(key: KeyPlacement): number {
@@ -489,17 +498,29 @@ function keyFontSize(key: KeyPlacement): number {
   return 7;
 }
 
+function keyFont(key: KeyPlacement): string {
+  return `700 ${keyFontSize(key)}px system-ui, sans-serif`;
+}
+
+const capSide = 1;
+const capFace = 2;
+const capLabel = 4;
+const wholeKey = capSide | capFace | capLabel;
+
 function drawKeycap(
   ctx: CanvasRenderingContext2D, key: KeyPlacement, { x, y }: KeyPosition,
-  palette: (typeof palettes)[keyof typeof palettes], depth: number, devicesFacePet: boolean,
+  palette: (typeof palettes)[keyof typeof palettes], depth: number, devicesFacePet: boolean, parts = wholeKey,
 ): void {
   const pressed = capDepth * depth;
   // 键帽侧壁的位置固定，上表面和字一起下移。按到底时露出的侧壁消失。
-  roundedBox(ctx, x, y + capDepth, key.width, key.height, 5, palette.side, 1.5);
-  const fill = palette[key.fill ?? 'base'];
-  roundedBox(ctx, x, y + pressed, key.width, key.height, 5, pressed > 0 ? fill.pressed : fill.released, 1.7);
+  if (parts & capSide) roundedBox(ctx, x, y + capDepth, key.width, key.height, 5, palette.side, 1.5);
+  if (parts & capFace) {
+    const fill = palette[key.fill ?? 'base'];
+    roundedBox(ctx, x, y + pressed, key.width, key.height, 5, pressed > 0 ? fill.pressed : fill.released, 1.7);
+  }
+  if (!(parts & capLabel)) return;
   ctx.fillStyle = palette.ink;
-  ctx.font = `700 ${keyFontSize(key)}px system-ui, sans-serif`;
+  ctx.font = keyFont(key);
   const labelX = x + key.width / 2;
   const labelY = y + pressed + key.height / 2;
   const maxWidth = key.width - 3;
@@ -518,7 +539,7 @@ export function createKeycapProjection(
   key: KeyPlacement, character: keyof typeof palettes, devicesFacePet: boolean,
   layout: KeyboardLayout = defaultKeyboardLayout,
 ) {
-  const { projection } = layouts[layout];
+  const { projection } = layoutFor(layout);
   const canvas = document.createElement('canvas');
   const depth = key.height + capDepth;
   const margin = 2;
@@ -544,44 +565,119 @@ export function createKeycapProjection(
   return { canvas, center, width, light: palette.primary };
 }
 
-// Cache the keyboard at device resolution. Moving and partially transparent keyboards
-// need the original per-key compositing and bypass this cache.
-interface KeyBounds {
-  key: KeyPlacement;
+// The skew is always down and to the left. Round outwards in device pixels
+// so a release restores the entire antialiased edge, even at fractional scale.
+interface PixelRect {
   left: number;
   top: number;
   right: number;
   bottom: number;
 }
 
-function keyBounds(key: KeyPlacement, reverse: boolean, matrix: DOMMatrix): KeyBounds {
+interface KeyBounds extends PixelRect {
+  key: KeyPlacement;
+  interior: boolean;
+  depth: number;
+  cutout?: Path2D;
+}
+
+const deckRadius = 15;
+
+// Project a rounded rectangle as an inset box plus the corner radius.
+function capBounds(key: KeyPlacement, reverse: boolean, m: DOMMatrix, travel: number): PixelRect {
+  const pos = keyPosition(key, reverse);
+  const x = pos.x + key.width / 2;
+  const y = pos.y + key.height / 2 + travel;
+  const radius = 5;
+  const hx = key.width / 2 - radius;
+  const hy = key.height / 2 - radius;
+  const cx = m.a * x + m.c * y + m.e;
+  const cy = m.b * x + m.d * y + m.f;
+  const dx = m.a * hx - m.c * hy + Math.hypot(m.a, m.c) * (radius + 0.85) + 0.5;
+  const dy = m.b * hx + m.d * hy + Math.hypot(m.b, m.d) * (radius + 0.85) + 0.5;
+  return { left: cx - dx, top: cy - dy, right: cx + dx, bottom: cy + dy };
+}
+
+// Text shaping is relatively expensive. Account for both orientations, the
+// label's baseline offset and its full travel before excluding a neighbour.
+function labelBounds(
+  ctx: CanvasRenderingContext2D, box: KeyBounds, reverse: boolean, matrix: DOMMatrix,
+): PixelRect {
+  const { key } = box;
   const { x, y } = keyPosition(key, reverse);
-  const bottom = y + key.height + capDepth;
-  const right = x + key.width;
-  // The keyboard skews left and down. Include the stroke and antialiasing fringe.
+  const cx = x + key.width / 2;
+  const cy = y + key.height / 2;
+  ctx.font = keyFont(key);
+  const text = ctx.measureText(key.label);
+  const rx = Math.max(text.actualBoundingBoxLeft, text.actualBoundingBoxRight) + 1;
+  const ry = Math.max(text.actualBoundingBoxAscent, text.actualBoundingBoxDescent) + 1.5;
+  if (!Number.isFinite(rx + ry)) return box;
   return {
-    key,
-    left: Math.floor(matrix.a * x + matrix.c * bottom + matrix.e) - 5,
-    right: Math.ceil(matrix.a * right + matrix.c * y + matrix.e) + 5,
-    top: Math.floor(matrix.b * x + matrix.d * y + matrix.f) - 5,
-    bottom: Math.ceil(matrix.b * right + matrix.d * bottom + matrix.f) + 5,
+    left: matrix.a * (cx - rx) + matrix.c * (cy + ry + capDepth) + matrix.e - 1,
+    top: matrix.b * (cx - rx) + matrix.d * (cy - ry) + matrix.f - 1,
+    right: matrix.a * (cx + rx) + matrix.c * (cy - ry) + matrix.e + 1,
+    bottom: matrix.b * (cx + rx) + matrix.d * (cy + ry + capDepth) + matrix.f + 1,
   };
 }
 
+function touches(area: PixelRect, box: PixelRect): boolean {
+  return box.left < area.right && box.right > area.left && box.top < area.bottom && box.bottom > area.top;
+}
+
+// A moving key always contributes all its parts. Neighbours remain at rest
+// unless they are also pressed, in which case their own patch includes them.
+function keyPatches(ctx: CanvasRenderingContext2D, layout: KeyboardLayout, reverse: boolean, matrix: DOMMatrix) {
+  const { positions, deckWidth, deckHeight } = layoutFor(layout);
+  const faces = positions.map(key => capBounds(key, reverse, matrix, 0));
+  const sides = positions.map(key => capBounds(key, reverse, matrix, capDepth));
+  const inverse = matrix.inverse();
+  // Keep the full device-pixel patch clear of both corners and strokes.
+  const inset = deckRadius + 2;
+  const bounds = positions.map((key, i) => {
+    const left = Math.floor(sides[i].left);
+    const right = Math.ceil(faces[i].right);
+    const top = Math.floor(faces[i].top);
+    const bottom = Math.ceil(sides[i].bottom);
+    const interior = inverse.transformPoint({ x: left, y: top }).x >= inset &&
+      inverse.transformPoint({ x: right, y: bottom }).x <= deckWidth - inset &&
+      inverse.transformPoint({ x: right, y: top }).y >= inset &&
+      inverse.transformPoint({ x: left, y: bottom }).y <= deckHeight - inset;
+    return { key, left, top, right, bottom, interior, depth: 0 };
+  });
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const labels = bounds.map(box => labelBounds(ctx, box, reverse, matrix));
+  // Each layout has at most 108 keys. Store pairs of key index and part
+  // mask, with one range per moving key, in the original drawing order.
+  const starts = new Uint16Array(bounds.length + 1);
+  const entries: number[] = [];
+  for (let index = 0; index < bounds.length; index++) {
+    const area = bounds[index];
+    for (let i = 0; i < bounds.length; i++) {
+      let parts = i === index ? wholeKey : 0;
+      if (touches(area, faces[i])) parts |= capFace;
+      if (touches(area, sides[i])) parts |= capSide;
+      if (touches(area, labels[i])) parts |= capLabel;
+      if (parts) entries.push(i, parts);
+    }
+    starts[index + 1] = entries.length;
+  }
+  return { bounds, starts, neighbours: new Uint8Array(entries) };
+}
+
 interface KeyboardLayer {
-  context: CanvasRenderingContext2D;
   scratch: CanvasRenderingContext2D;
   width: number;
   height: number;
   bounds: KeyBounds[];
   originX: number;
   originY: number;
-  neighbours: number[][];
-  depths: Float64Array;
+  starts: Uint16Array;
+  neighbours: Uint8Array;
   marked: Uint8Array;
   dirty: KeyBounds[];
-  keys: KeyPlacement[];
-  pressed: boolean;
+  opaque: boolean;
+  scratchValid: boolean;
   bitmap: HTMLCanvasElement;
   character: keyof typeof palettes;
   layout: KeyboardLayout;
@@ -592,52 +688,161 @@ interface KeyboardLayer {
 
 let keyboardLayer: KeyboardLayer | undefined;
 
-// Keep the original raster dimensions while typing. WebKit rounds strokes
-// differently on a smaller surface. Release the backing store between bursts.
+// A window can be hidden mid-press. Retain only the released keyboard so
+// the next visible frame can be painted without rebuilding the layout.
 let releaseTimer: number | undefined;
 
-function releaseScratchLater(): void {
+export function releaseKeyboardScratch(): void {
   window.clearTimeout(releaseTimer);
-  releaseTimer = window.setTimeout(() => {
-    if (keyboardLayer && !keyboardLayer.pressed) keyboardLayer.scratch.canvas.width = 0;
-  }, 5000);
+  releaseTimer = undefined;
+  if (!keyboardLayer) return;
+  keyboardLayer.scratch.canvas.width = 0;
+  keyboardLayer.scratchValid = false;
 }
 
-function updateKeys(layer: KeyboardLayer, depths: ReadonlyMap<KeyPlacement, number>): void {
-  if (!depths.size && !layer.pressed) return;
-  const { bounds, dirty, keys, marked } = layer;
-  dirty.length = 0;
-  layer.pressed = depths.size > 0;
-  if (!layer.pressed) releaseScratchLater();
-  for (let i = 0; i < bounds.length; i++) {
-    const depth = depths.get(bounds[i].key) ?? 0;
-    if (layer.depths[i] === depth) continue;
-    layer.depths[i] = depth;
-    dirty.push(bounds[i]);
-    for (const neighbour of layer.neighbours[i]) marked[neighbour] = 1;
+function releaseScratchLater(layer: KeyboardLayer): void {
+  if (releaseTimer === undefined && layer.scratch.canvas.width) {
+    releaseTimer = window.setTimeout(releaseKeyboardScratch, 5000);
   }
-  if (!dirty.length) return;
-  // Preserve the original paint order even when neighbouring keys overlap.
-  keys.length = 0;
-  for (let i = 0; i < bounds.length; i++) {
-    if (marked[i]) keys.push(bounds[i].key);
+}
+
+// Only changes to the set of pressed keys affect the neighbourhood to paint.
+function updateKeys(layer: KeyboardLayer, depths: ReadonlyMap<KeyPlacement, number>): void {
+  const { bounds, dirty, marked, starts, neighbours } = layer;
+  // Most frames change only key travel. Check the currently pressed keys
+  // first, including replacements where the count stays the same.
+  if (dirty.length === depths.size) {
+    let sameKeys = true;
+    for (const box of dirty) {
+      const depth = depths.get(box.key);
+      if (!depth) {
+        sameKeys = false;
+        break;
+      }
+      if (depth !== box.depth) {
+        layer.scratchValid = false;
+        box.depth = depth;
+      }
+    }
+    if (sameKeys) return;
+  }
+
+  layer.scratchValid = false;
+  dirty.length = 0;
+  if (!depths.size) {
+    releaseScratchLater(layer);
+    return;
   }
   marked.fill(0);
-  // Clipping vector paths changes WebKit antialiasing. Rasterize first, then
-  // replace only the affected integer pixel rectangles in the persistent layer.
-  const { scratch, context, originX, originY } = layer;
-  if (!scratch.canvas.width) scratch.canvas.width = layer.width;
-  scratch.resetTransform();
-  scratch.clearRect(0, 0, layer.width, layer.height);
-  scratch.scale(layer.scaleX, layer.scaleY);
-  drawKeys(scratch, depths, layer.character, layer.devicesFacePet, layer.layout, keys);
-  context.resetTransform();
-  for (const { left, top, right, bottom } of dirty) {
-    const width = right - left;
-    const height = bottom - top;
-    context.clearRect(left, top, width, height);
-    context.drawImage(scratch.canvas, left + originX, top + originY, width, height, left, top, width, height);
+  layer.opaque = true;
+  for (let i = 0; i < bounds.length; i++) {
+    const box = bounds[i];
+    const depth = depths.get(box.key);
+    if (!depth) continue;
+    box.depth = depth;
+    dirty.push(box);
+    layer.opaque &&= box.interior;
+    for (let j = starts[i]; j < starts[i + 1]; j += 2) {
+      marked[neighbours[j]] |= neighbours[j + 1];
+    }
   }
+  if (!dirty.length) releaseScratchLater(layer);
+}
+
+// Subtract each patch separately. Combining overlapping holes in a single
+// even-odd clip would put the intersection back into the released keyboard.
+function excludeKeys(ctx: CanvasRenderingContext2D, layer: KeyboardLayer): void {
+  for (const box of layer.dirty) {
+    if (!box.cutout) {
+      const path = new Path2D();
+      path.rect(0, 0, layer.width, layer.height);
+      path.rect(box.left + layer.originX, box.top + layer.originY, box.right - box.left, box.bottom - box.top);
+      box.cutout = path;
+    }
+    ctx.clip(box.cutout, 'evenodd');
+  }
+}
+
+// Paint only opaque patches below the chair and torso on a cleared scene.
+// Never leave the key cutouts active on vector art. WebKit can change the
+// antialiasing of a distant outline even when it misses every cutout.
+export function beginKeyboard(
+  ctx: CanvasRenderingContext2D, depths: ReadonlyMap<KeyPlacement, number>, character: keyof typeof palettes,
+  devicesFacePet: boolean, layout: KeyboardLayout, backgroundBottom: (x: number) => number,
+): KeyboardLayer | undefined {
+  const layer = keyboardLayer;
+  if (!depths.size || !layer || layer.layout !== layout || layer.character !== character ||
+      layer.devicesFacePet !== devicesFacePet || layer.width !== ctx.canvas.width || layer.height !== ctx.canvas.height) return;
+  const transform = ctx.getTransform();
+  if (ctx.globalAlpha !== 1 || ctx.globalCompositeOperation !== 'source-over' || transform.b || transform.c ||
+      transform.e || transform.f || transform.a !== layer.scaleX || transform.d !== layer.scaleY) return;
+  updateKeys(layer, depths);
+  if (!layer.dirty.length || !layer.opaque) return;
+  // Both clips slope down to the right. Leave a two-device-pixel margin.
+  for (const patch of layer.dirty) {
+    const right = (patch.right + layer.originX) / layer.scaleX;
+    const top = (patch.top + layer.originY - 2) / layer.scaleY;
+    if (top < backgroundBottom(right)) return;
+  }
+  releaseScratchLater(layer);
+  ctx.save();
+  drawKeys(ctx, depths, character, devicesFacePet, layout, layer.marked, true);
+  ctx.resetTransform();
+  excludeKeys(ctx, layer);
+  ctx.clearRect(0, layer.originY, layer.width, layer.bitmap.height);
+  ctx.restore();
+  return layer;
+}
+
+export function finishKeyboard(ctx: CanvasRenderingContext2D, layer: KeyboardLayer): void {
+  ctx.save();
+  ctx.resetTransform();
+  excludeKeys(ctx, layer);
+  ctx.drawImage(layer.bitmap, layer.originX, layer.originY);
+  ctx.restore();
+}
+
+// Translucent edges and scenes already in progress need a separate layer.
+// WebKit rounds vector strokes differently on a smaller or clipped surface.
+function compositeKeys(ctx: CanvasRenderingContext2D, layer: KeyboardLayer, depths: ReadonlyMap<KeyPlacement, number>): void {
+  const { originX, originY, bitmap, dirty, scratch } = layer;
+  if (!dirty.length) {
+    ctx.drawImage(bitmap, originX, originY);
+    return;
+  }
+  if (releaseTimer !== undefined) {
+    window.clearTimeout(releaseTimer);
+    releaseTimer = undefined;
+  }
+  if (!layer.scratchValid) {
+    if (!scratch.canvas.width) scratch.canvas.width = layer.width;
+    scratch.resetTransform();
+    if (!layer.opaque) scratch.clearRect(0, originY, layer.width, bitmap.height);
+    scratch.scale(layer.scaleX, layer.scaleY);
+    drawKeys(scratch, depths, layer.character, layer.devicesFacePet, layer.layout, layer.marked, layer.opaque);
+    layer.scratchValid = true;
+  }
+  if (layer.opaque) {
+    ctx.drawImage(bitmap, originX, originY);
+    for (const { left, top, right, bottom } of dirty) {
+      const x = left + originX;
+      const y = top + originY;
+      const w = right - left;
+      const h = bottom - top;
+      ctx.drawImage(scratch.canvas, x, y, w, h, x, y, w, h);
+    }
+    return;
+  }
+  ctx.save();
+  excludeKeys(ctx, layer);
+  ctx.drawImage(bitmap, originX, originY);
+  ctx.restore();
+  ctx.beginPath();
+  for (const { left, top, right, bottom } of dirty) {
+    ctx.rect(left + originX, top + originY, right - left, bottom - top);
+  }
+  ctx.clip();
+  ctx.drawImage(scratch.canvas, 0, 0);
 }
 
 export function drawKeyboard(
@@ -658,8 +863,13 @@ export function drawKeyboard(
   if (!cached || cached.character !== character || cached.layout !== layout ||
       cached.devicesFacePet !== devicesFacePet || cached.scaleX !== transform.a || cached.scaleY !== transform.d ||
       cached.width !== width || cached.height !== height) {
+    if (cached) {
+      releaseKeyboardScratch();
+      cached.bitmap.width = 0;
+      keyboardLayer = undefined;
+    }
     // Crop in device pixels to retain the exact subpixel placement of text and strokes.
-    const { projection, deckWidth, deckHeight, positions } = layouts[layout];
+    const { projection, deckWidth, deckHeight } = layoutFor(layout);
     const matrix = transform.multiply(projection);
     const originX = Math.floor(matrix.e + matrix.c * (deckHeight + 10) - 4 * matrix.a) - 5;
     const originY = Math.floor(matrix.f - 4 * (matrix.b + matrix.d)) - 5;
@@ -676,56 +886,49 @@ export function drawKeyboard(
       return;
     }
     scratch.setTransform(transform);
-    drawKeys(scratch, pressDepths, character, devicesFacePet, layout);
+    drawKeys(scratch, new Map(), character, devicesFacePet, layout);
     layer.drawImage(scratchCanvas, -originX, -originY);
     matrix.e -= originX;
     matrix.f -= originY;
-    const bounds = positions.map(key => keyBounds(key, devicesFacePet, matrix));
-    const neighbours = bounds.map(area => {
-      const indices: number[] = [];
-      for (let i = 0; i < bounds.length; i++) {
-        const box = bounds[i];
-        if (box.left < area.right && box.right > area.left && box.top < area.bottom && box.bottom > area.top) {
-          indices.push(i);
-        }
-      }
-      return indices;
-    });
+    const { bounds, starts, neighbours } = keyPatches(scratch, layout, devicesFacePet, matrix);
     cached = {
       bitmap, character, layout, devicesFacePet, scaleX: transform.a, scaleY: transform.d,
-      context: layer, scratch, width, height, originX, originY, bounds, neighbours,
-      depths: Float64Array.from(positions, key => pressDepths.get(key) ?? 0),
-      marked: new Uint8Array(bounds.length), dirty: [], keys: [], pressed: pressDepths.size > 0,
+      scratch, width, height, originX, originY, bounds, starts, neighbours,
+      marked: new Uint8Array(bounds.length), dirty: [], opaque: false, scratchValid: false,
     };
     keyboardLayer = cached;
-    if (!cached.pressed) releaseScratchLater();
-  } else {
-    updateKeys(cached, pressDepths);
+    if (!pressDepths.size) scratchCanvas.width = 0;
   }
+  updateKeys(cached, pressDepths);
   ctx.save();
   ctx.resetTransform();
-  ctx.drawImage(cached.bitmap, cached.originX, cached.originY);
+  compositeKeys(ctx, cached, pressDepths);
   ctx.restore();
 }
 
 function drawKeys(
   ctx: CanvasRenderingContext2D, pressDepths: ReadonlyMap<KeyPlacement, number>, character: keyof typeof palettes,
-  devicesFacePet: boolean, layout: KeyboardLayout, positions = layouts[layout].positions,
+  devicesFacePet: boolean, layout: KeyboardLayout, parts?: Uint8Array, interior = false,
 ): void {
-  const { deckWidth, deckHeight, projection } = layouts[layout];
+  const { deckWidth, deckHeight, projection, positions } = layoutFor(layout);
   const palette = palettes[character];
   ctx.save();
   ctx.transform(projection.a, projection.b, projection.c, projection.d, projection.e, projection.f);
   ctx.lineJoin = 'round';
   ctx.strokeStyle = palette.ink;
 
-  roundedBox(ctx, 0, 6, deckWidth, deckHeight, 15, palette.frame, 3.6);
-  roundedBox(ctx, 0, 0, deckWidth, deckHeight, 15, palette.deck, 3.2);
+  // Preserve both fills even in the opaque interior. Replacing either with
+  // a solid rectangle can shift antialiased edges by one colour level in WebKit.
+  roundedBox(ctx, 0, 6, deckWidth, deckHeight, deckRadius, palette.frame, interior ? 0 : 3.6);
+  roundedBox(ctx, 0, 0, deckWidth, deckHeight, deckRadius, palette.deck, interior ? 0 : 3.2);
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  for (const key of positions) {
-    drawKeycap(ctx, key, keyPosition(key, devicesFacePet), palette, pressDepths.get(key) ?? 0, devicesFacePet);
+  // Paint all intersecting parts in the keyboard's original order.
+  for (let i = 0; i < positions.length; i++) {
+    if (parts && !parts[i]) continue;
+    const key = positions[i];
+    drawKeycap(ctx, key, keyPosition(key, devicesFacePet), palette, pressDepths.get(key) ?? 0, devicesFacePet, parts?.[i]);
   }
 
   ctx.restore();

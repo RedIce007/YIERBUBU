@@ -54,13 +54,14 @@ export function oval(
 }
 
 // 裁掉键盘后沿（略向右下倾斜的透视线）以下的区域。
+export const keyboardBackY = (x: number): number => 350 + (x - 328) * 0.047;
+
 export function clipAboveKeyboard(ctx: CanvasRenderingContext2D, extraY = 0): void {
-  const yAt = (x: number) => 350 + (x - 328) * 0.047 + extraY;
   ctx.beginPath();
   ctx.moveTo(0, 0);
   ctx.lineTo(600, 0);
-  ctx.lineTo(600, yAt(600));
-  ctx.lineTo(0, yAt(0));
+  ctx.lineTo(600, keyboardBackY(600) + extraY);
+  ctx.lineTo(0, keyboardBackY(0) + extraY);
   ctx.closePath();
   ctx.clip();
 }

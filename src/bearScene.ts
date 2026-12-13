@@ -1,17 +1,17 @@
 import {
-  drawKeyboard, keyboardCenterX, referenceKeyPoint, typingShiftFor,
-  type Facing, type KeyboardLayout, type KeyPlacement,
+  beginKeyboard, drawKeyboard, finishKeyboard, keyboardCenterX, keyboardLeftAt, referenceKeyPoint,
+  releaseKeyboardScratch, typingShiftFor, type Facing, type KeyboardLayout, type KeyPlacement,
 } from './keyboard';
 import { drawMouse, mouseHome, type MouseButtonDepths, type MousePosition } from './mouse';
 import { drawSwivelChair, type ChairMotion } from './swivelChair';
 import { drawChairFeet, drawChairHands, drawChairTorso, seatedWeight } from './chairLimbs';
-import { clipAboveDesk, drawFishingDesk, drawFishingFeet, drawScoopingFish } from './fishing';
+import { clipAboveDesk, deskBackY, drawFishingDesk, drawFishingFeet, drawScoopingFish } from './fishing';
 import {
   drawBobaCupAndArms, drawBobaEye, drawMorphEye, drawPhoneAndPaws, drawPhoneBrows, drawRightFoldedForearm,
   drawShockSparks, drawSleepMouth, drawSleepTorsoAndLeftArm, drawTeaEye, drawTeaMouth, drawTeaMugAndArms, drawZzz,
   type BearIdlePose,
 } from './idleActions';
-import { clamp, clipAboveKeyboard, mix, oval, smoothStep } from './drawUtils';
+import { clamp, clipAboveKeyboard, keyboardBackY, mix, oval, smoothStep } from './drawUtils';
 import { drawWhistleEye, drawWhistleMouth, drawWhistleNotes } from './whistle';
 import { drawNosePickEye, drawNosePickMouth, drawNosePickPaw } from './nosePick';
 import { drawNoodleCupAndArms, drawNoodleEye, drawNoodleTorso } from './noodle';
@@ -125,6 +125,13 @@ const bubuHeadSegments = [
   [155.5, 150.5, 138.75, 151.25, 122, 151.25],
   [105.25, 151.25, 88.5, 150.5, 78, 149],
 ];
+// During a full head rub the near blush is entirely inside the face.
+// Only the far cheek needs the original curved outline as its mask.
+const leftRubMask = new Path2D(
+  'M ' + sideHeadSegments[0].join(' ') + ' C ' + sideHeadSegments.slice(1, 3).flat().join(' ') +
+  ' L ' + sideHeadSegments[7].slice(-2).join(' ') + ' C ' + sideHeadSegments[8].join(' ') + ' Z',
+);
+
 export const sideHead = makeHeadPaths(sideHeadSegments);
 export const bubuHead = makeHeadPaths(bubuHeadSegments);
 
@@ -225,6 +232,8 @@ function drawBubuEar(ctx: CanvasRenderingContext2D, x: number, tilt: number, y: 
   oval(ctx, x, y + 1, 9.5, 10, tilt);
 }
 
+let pawPaint: { character: Character; fill: CanvasGradient; edge: CanvasGradient } | undefined;
+
 function drawRubbingPaw(ctx: CanvasRenderingContext2D, rub: HeadRubMotion, character: Character): void {
   const pawColor = character === '布布' ? colors.一二.fur : '#dba88e';
   ctx.save();
@@ -233,14 +242,17 @@ function drawRubbingPaw(ctx: CanvasRenderingContext2D, rub: HeadRubMotion, chara
   ctx.rotate(-0.1 + rub.y * 0.0035 - rub.x * 0.001);
   ctx.scale(1, 0.76 + rub.y * 0.0013);
   // 只保留贴着额头的爪尖和一小段斜向前臂，淡出截短的腕部。
-  const fill = ctx.createLinearGradient(-34, 0, -23, 0);
-  fill.addColorStop(0, `${pawColor}00`);
-  fill.addColorStop(1, pawColor);
-  const edge = ctx.createLinearGradient(-34, 0, -23, 0);
-  edge.addColorStop(0, `${ink}00`);
-  edge.addColorStop(1, ink);
-  ctx.fillStyle = fill;
-  ctx.strokeStyle = edge;
+  if (pawPaint?.character !== character) {
+    const fill = ctx.createLinearGradient(-34, 0, -23, 0);
+    fill.addColorStop(0, `${pawColor}00`);
+    fill.addColorStop(1, pawColor);
+    const edge = ctx.createLinearGradient(-34, 0, -23, 0);
+    edge.addColorStop(0, `${ink}00`);
+    edge.addColorStop(1, ink);
+    pawPaint = { character, fill, edge };
+  }
+  ctx.fillStyle = pawPaint.fill;
+  ctx.strokeStyle = pawPaint.edge;
   ctx.lineWidth = 2.6;
   ctx.fill(rubPaw);
   ctx.stroke(rubPaw);
@@ -335,14 +347,20 @@ function drawHead(
   const idleScaleX = phone ? 1 - phone.headSquash : boba ? boba.headSquashX : sleep ? sleep.headSquashX : 1;
   const idleScaleY = phone ? 1 + phone.headSquash : boba ? boba.headSquashY : sleep ? sleep.headSquashY : 1;
 
-  const transform = new DOMMatrix().translateSelf(120 + 1.5 * align, 84 - 2.6 * align)
-    .scaleSelf(1 - 0.012 * align, 1 - 0.045 * align).translateSelf(-120, -84)
-    .translateSelf(
+  const transform = new DOMMatrix();
+  if (align) {
+    transform.translateSelf(120 + 1.5 * align, 84 - 2.6 * align)
+      .scaleSelf(1 - 0.012 * align, 1 - 0.045 * align).translateSelf(-120, -84);
+  }
+  transform.translateSelf(
     120 + mix(-10 * leftTurn + 3.5 * rightTurn, -1.6, rub.amount) + rub.x * 0.13 + idleDx * (1 - rub.amount),
     145 + mix(drop, -neckLift, rub.amount) + rub.y * 0.075 + idleDy * (1 - rub.amount),
-  ).rotateSelf(((angle + idleRot) * (1 - rub.amount) + rub.x * 0.00065) * 180 / Math.PI)
-    .scaleSelf((1 + 0.014 * squeeze) * mix(idleScaleX, 1, rub.amount), (1 - 0.028 * squeeze) * mix(idleScaleY, 1, rub.amount))
-    .translateSelf(-120, -145);
+  ).rotateSelf(((angle + idleRot) * (1 - rub.amount) + rub.x * 0.00065) * 180 / Math.PI);
+  if (squeeze || idleScaleX !== 1 || idleScaleY !== 1) {
+    transform.scaleSelf((1 + 0.014 * squeeze) * mix(idleScaleX, 1, rub.amount),
+      (1 - 0.028 * squeeze) * mix(idleScaleY, 1, rub.amount));
+  }
+  transform.translateSelf(-120, -145);
   if (facing === 'right') transform.translateSelf(244, 0).scaleSelf(-1, 1);
 
   ctx.save();
@@ -379,9 +397,10 @@ function drawHead(
 
   ctx.fillStyle = colors[character].fur;
   ctx.fill(outline);
-  ctx.save();
-  ctx.clip(outline);
+  const rubMask = rub.amount === 1 && paths === sideHead && !deskIdle && !align && !gather && !centered && Math.abs(rub.y) <= 90;
   ctx.fillStyle = colors[character].blush;
+  ctx.save();
+  ctx.clip(rubMask ? leftRubMask : outline);
   const idleBlushDrop = phone ? phone.hunch * 1.6 : boba ? -boba.suck * 0.8 : sleep ? sleep.sleepPose * 2.2 : 0;
   const idleBlushX = (phone ? phone.gazeX * 0.18 : 0) + (gazeOffset?.x ?? 0) * 0.18;
   const bobaBlushIn = boba ? boba.suck * 1.4 : eatPose ? -eatPose.cheekPuff * 1.35 : 0;
@@ -396,10 +415,12 @@ function drawHead(
   oval(ctx, mix(leftBlush.x, mirrored ? 82 : 65, gather) - 7 * align,
     mix(leftBlush.y, mirrored ? 124 : 112, gather) - 0.5 * align,
     centered ? 14.5 : 14.2, centered ? 14.7 : 14.8, centered ? 0 : -0.19);
+  if (rubMask) ctx.restore();
   oval(ctx, mix(rightBlush.x, mirrored ? 179 : 162, gather) - 7 * align,
     mix(rightBlush.y, mirrored ? 112 : 124, gather) + 3 * align,
     centered ? 14.5 : 14.7, centered ? 14.7 : 14.6);
-  ctx.restore();
+  if (!rubMask) ctx.restore();
+  ctx.fillStyle = colors[character].fur;
   if (isBubu) {
     ctx.save();
     if (!centered) {
@@ -742,6 +763,9 @@ function positionShoulder(pose: PawPose, neckLift: number, frontOverlap = 0): vo
   pose.angle = mix(pose.angle, angle, frontOverlap);
 }
 
+// With no left-hand target bothExtended and neckLift are zero. This pose
+// does not depend on the current lean and must not go through positionShoulder.
+const restingPaw = posePaw(null, 0, false, 0, sceneToBear);
 const rightPawMirror = new DOMMatrix([-1, 0, 0, 1, 240, 0]);
 
 function drawPaws(
@@ -810,11 +834,106 @@ export function drawWorkstation(
 
 const identityScale = new DOMMatrix();
 
+// Repeated two-paw typing settles on a fixed lean. The reach adjustments
+// below always create new matrices, so this pair can stay immutable.
+let typingPose: { shift: number; body: DOMMatrix; inverse: DOMMatrix } | undefined;
+
+// Chair and mouse are separated on the empty canvas, but belong on opposite
+// sides of the bear in paint order. Keep both in one compact, pixel-aligned
+// strip and blit them at their original depths.
+interface DeskStrip {
+  bitmap: HTMLCanvasElement;
+  width: number;
+  height: number;
+  character: Character;
+  shift: number;
+  x: number;
+  y: number;
+  reversed: boolean;
+  layout: KeyboardLayout;
+  chairX: number;
+  chairY: number;
+  mouseX: number;
+  mouseY: number;
+  mouseWidth: number;
+  mouseHeight: number;
+}
+
+let deskStrip: DeskStrip | undefined;
+
+function releaseDeskStrip(): void {
+  if (!deskStrip) return;
+  deskStrip.bitmap.width = 0;
+  deskStrip = undefined;
+}
+
+export function releaseInteractionLayers(): void {
+  releaseDeskStrip();
+  releaseKeyboardScratch();
+}
+
+function stationaryProps(
+  ctx: CanvasRenderingContext2D, character: Character, shift: number, { mouse, devicesFacePet, keyboardLayout }: Workstation,
+): DeskStrip | undefined {
+  const { width, height } = ctx.canvas;
+  const old = deskStrip;
+  if (old && old.width === width && old.height === height && old.character === character &&
+      old.layout === keyboardLayout && old.shift === shift && old.x === mouse.x && old.y === mouse.y &&
+      old.reversed === devicesFacePet) {
+    return old;
+  }
+
+  // Bounds in scene coordinates include outlines, the chair's desk clip
+  // and both mouse rotations. Round outwards once in device pixels.
+  const sx = width / scene.width;
+  const sy = height / scene.height;
+  // Flattening the mouse onto transparency changes rounding when it overlaps
+  // the deck. Project its rotated outline onto the deck normal, with two
+  // device pixels for the antialiased edges of both shapes.
+  const mouseRight = mouse.x + (devicesFacePet ? 23 : 28);
+  if (mouseRight + 2 / Math.min(sx, sy) >= keyboardLeftAt(keyboardLayout, mouse.y)) return;
+  // The seat and wheels to the left of the backrest are below the desk.
+  const chairX = Math.floor((270 + 2 * shift) * sx) - 1;
+  const chairY = Math.floor(238 * sy) - 1;
+  const chairWidth = Math.ceil((472 + 2 * shift) * sx) + 1 - chairX;
+  const mouseX = Math.floor((mouse.x - 35) * sx) - 1;
+  const mouseY = Math.floor((mouse.y - 41) * sy) - 1;
+  const mouseWidth = Math.ceil((mouse.x + 35) * sx) + 1 - mouseX;
+  const mouseHeight = Math.ceil((mouse.y + 41) * sy) + 1 - mouseY;
+  if (mouseX + mouseWidth >= chairX || mouseX < 0 || mouseY < 0 || mouseY + mouseHeight > height ||
+      chairY < 0 || chairX + chairWidth > width) return;
+  const bitmap = old?.bitmap ?? document.createElement('canvas');
+  const stripWidth = mouseWidth + chairWidth;
+  const stripHeight = Math.ceil(398 * sy) + 1 - chairY;
+  if (bitmap.width !== stripWidth) bitmap.width = stripWidth;
+  if (bitmap.height !== stripHeight) bitmap.height = stripHeight;
+  const layer = bitmap.getContext('2d');
+  if (!layer) return;
+  layer.clearRect(0, 0, stripWidth, stripHeight);
+  drawSceneChair(ctx, character, shift ? { camera: new DOMMatrix().translate(shift * 2, 0) } : undefined);
+  drawMouse(ctx, mouse, character === '一二', devicesFacePet);
+  layer.drawImage(ctx.canvas, chairX, chairY, chairWidth, bitmap.height, mouseWidth, 0, chairWidth, bitmap.height);
+  layer.drawImage(ctx.canvas, mouseX, mouseY, mouseWidth, mouseHeight, 0, 0, mouseWidth, mouseHeight);
+  ctx.save();
+  ctx.resetTransform();
+  ctx.clearRect(mouseX, mouseY, mouseWidth, mouseHeight);
+  ctx.clearRect(chairX, chairY, chairWidth, stripHeight);
+  ctx.restore();
+  deskStrip = {
+    bitmap, width, height, character, shift, x: mouse.x, y: mouse.y, reversed: devicesFacePet, layout: keyboardLayout,
+    chairX, chairY, mouseX, mouseY, mouseWidth, mouseHeight,
+  };
+  return deskStrip;
+}
+
+const torsoOverlap = 20;
+const backgroundBottom = (x: number): number => Math.max(keyboardBackY(x) + torsoOverlap, deskBackY(x));
+
 export function drawBearScene(
   ctx: CanvasRenderingContext2D, leftMotion: PawMotion | null, rightMotion: PawMotion | null,
   workstation: Workstation, character: Character, facing: Facing, rub: HeadRubMotion,
   sweat: SweatMotion | null, chair?: ChairMotion, workstationOpacity = 1, deskIdle?: BearIdlePose | null,
-  characterOnly = false, gazeOffset?: Point, typingLean = 0,
+  characterOnly = false, gazeOffset?: Point, typingLean = 0, cleanFrame = false,
 ): HeadHitArea {
   const { mouse } = workstation;
   const seatBlend = chair?.seatBlend ?? 0;
@@ -845,12 +964,21 @@ export function drawBearScene(
     ? typingShiftFor(workstation.keyboardLayout, workstation.devicesFacePet)
       * typingLean * pawFree * (1 - seatBlend) * (1 - mouseReach)
     : 0;
-  if (typingShiftX !== 0) {
-    bodyTransform = bodyTransform
-      .translate(typingShiftX, Math.abs(typingShiftX) * 0.05)
-      .translateSelf(120, 178).rotateSelf(typingShiftX * 0.15).translateSelf(-120, -178);
+  let toBear = sceneToBear;
+  if (typingShiftX && bodyTransform === bearToScene && typingPose?.shift === typingShiftX) {
+    bodyTransform = typingPose.body;
+    toBear = typingPose.inverse;
+  } else {
+    if (typingShiftX) {
+      bodyTransform = bodyTransform
+        .translate(typingShiftX, Math.abs(typingShiftX) * 0.05)
+        .translateSelf(120, 178).rotateSelf(typingShiftX * 0.15).translateSelf(-120, -178);
+    }
+    if (bodyTransform !== bearToScene) toBear = bodyTransform.inverse();
+    if (typingShiftX && typingLean === 1 && !lean) {
+      typingPose = { shift: typingShiftX, body: bodyTransform, inverse: toBear };
+    }
   }
-  let toBear = bodyTransform === bearToScene ? sceneToBear : bodyTransform.inverse();
   let frontOverlap = 0;
   if (rightMotion && rightReach > 0) {
     // 够右上角时重心先跟向键帽，避免前爪从脸颊下方横拉出去。
@@ -866,9 +994,9 @@ export function drawBearScene(
       toBear = bodyTransform.inverse();
     }
   }
-  const left = posePaw(leftMotion, leftReach, false, bothExtended, toBear);
+  const left = leftMotion ? posePaw(leftMotion, leftReach, false, bothExtended, toBear) : restingPaw;
   const right = rightMotion && rightReach > 0 ? posePaw(rightMotion, rightReach, true, bothExtended, toBear) : null;
-  positionShoulder(left, neckLift);
+  if (left !== restingPaw) positionShoulder(left, neckLift);
   if (right) positionShoulder(right, neckLift, frontOverlap);
   const headFacing = rub.amount > 0 || deskIdle ? 'left' : facing;
   // 头抬高时肩线向上延伸一小段，身体下方的轮廓仍沿用坐姿。
@@ -890,14 +1018,34 @@ export function drawBearScene(
   const chairShiftX = (phone ? phone.hunch * 1.0 : tea ? tea.mugLift * 0.8 : boba ? boba.cupLift * 0.6 : sleep ? sleep.sleepPose * 2.0 : 0)
     + typingShiftX * 0.6;
   const chairShiftY = phone ? phone.hunch * 2.2 : tea ? tea.mugLift * 1.2 : boba ? boba.cupLift * 0.9 : sleep ? sleep.sleepPose * 2.5 : 0;
-  const chairOverlay = !chair && (chairShiftX !== 0 || chairShiftY !== 0)
-    ? { camera: new DOMMatrix().translate(chairShiftX * 2, chairShiftY * 2) }
-    : chair;
-
-  if (!characterOnly) drawSceneChair(ctx, character, chairOverlay);
+  const buttons = workstation.mouseButtons;
+  const interactive = leftMotion || rightMotion || rub.amount;
+  if (!interactive) releaseDeskStrip();
+  // Only the live scene starts from a blank canvas. Transitions and previews
+  // can already contain background art, so they preserve the usual paint order.
+  const plainDesk = cleanFrame && !characterOnly && workstationOpacity === 1 && !chair && !deskIdle;
+  const strip = plainDesk && interactive && !mouseReach && (typingLean === 0 || typingLean === 1)
+    && !buttons?.left && !buttons?.right && !buttons?.middle
+    ? stationaryProps(ctx, character, chairShiftX, workstation) : undefined;
+  const earlyKeys = plainDesk && workstation.pressDepths.size > 0
+    ? beginKeyboard(ctx, workstation.pressDepths, character, workstation.devicesFacePet, workstation.keyboardLayout, backgroundBottom)
+    : undefined;
+  if (strip) {
+    const { bitmap, chairX, chairY, mouseWidth } = strip;
+    const w = bitmap.width - mouseWidth;
+    ctx.save();
+    ctx.resetTransform();
+    ctx.drawImage(bitmap, mouseWidth, 0, w, bitmap.height, chairX, chairY, w, bitmap.height);
+    ctx.restore();
+  } else if (!characterOnly) {
+    const chairOverlay = !chair && (chairShiftX !== 0 || chairShiftY !== 0)
+      ? { camera: new DOMMatrix().translate(chairShiftX * 2, chairShiftY * 2) }
+      : chair;
+    drawSceneChair(ctx, character, chairOverlay);
+  }
   ctx.save();
   // 常规坐姿下将键盘后方的躯干裁在键盘高度内，避免 104/108 布局向鼠标极限前倾时躯干底边从键盘下方露出。
-  if (!characterOnly && workstationOpacity > 0 && !chair) clipAboveKeyboard(ctx, 20);
+  if (!characterOnly && workstationOpacity > 0 && !chair) clipAboveKeyboard(ctx, torsoOverlap);
   applyBearStyle(ctx, bodyInScene, character);
   let bodyPaths: Path2D[] | undefined;
   if (seatBlend < 1) {
@@ -998,7 +1146,20 @@ export function drawBearScene(
   // 桌面固定在键盘所在的位置，椅子带着角色移动，脚抬过桌沿才画到前面。
   if (!characterOnly) {
     if (chair && chair.desk > 0) drawFishingDesk(ctx, chair.desk);
-    drawWorkstation(ctx, workstation, character, workstationOpacity * (1 - (chair?.desk ?? 0)));
+    // Complete the keyboard before the mouse, front paws and head are drawn.
+    if (earlyKeys) finishKeyboard(ctx, earlyKeys);
+    if (strip) {
+      if (!earlyKeys) drawKeyboard(ctx, workstation.pressDepths, character, workstation.devicesFacePet, workstation.keyboardLayout);
+      const { bitmap, mouseX, mouseY, mouseWidth, mouseHeight } = strip;
+      ctx.save();
+      ctx.resetTransform();
+      ctx.drawImage(bitmap, 0, 0, mouseWidth, mouseHeight, mouseX, mouseY, mouseWidth, mouseHeight);
+      ctx.restore();
+    } else if (earlyKeys) {
+      drawMouse(ctx, mouse, character === '一二', workstation.devicesFacePet, buttons);
+    } else {
+      drawWorkstation(ctx, workstation, character, workstationOpacity * (1 - (chair?.desk ?? 0)));
+    }
   }
 
   ctx.save();
