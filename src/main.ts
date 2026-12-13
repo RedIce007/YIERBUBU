@@ -1375,7 +1375,7 @@ async function startBearScene(
 
   function hold(source: string, key: KeyPlacement, fromKeyboard = false): void {
     if (inputs.has(source)) return;
-    cadence.reset();
+    cadence.input();
     if (fromKeyboard) recordKeyPress();
     const motion = motions.get(key) ?? { key, holds: 0, progress: 0, completingTap: false, expandedMousePaw: false };
     inputs.set(source, motion);
@@ -1461,7 +1461,7 @@ async function startBearScene(
       clearTypingIdle();
       refreshMouseIdleTimer();
       if (!motion.held) {
-        cadence.reset();
+        cadence.input();
         motion.held = true;
         motion.completingTap = true;
         if (!fishingFrameVisible && !characterSwitch && entranceStartedAt === null && exitStartedAt === null) {
@@ -1654,7 +1654,7 @@ async function startBearScene(
       ? undefined : keyAtPoint(point.x, point.y, workstation.devicesFacePet, workstation.keyboardLayout);
     if (!key) {
       if (event.isPrimary && event.pointerType === 'mouse' && !activeIdle && !idleExit && isOnCheek(point)) {
-        cadence.reset();
+        cadence.input();
         canvas.setPointerCapture(event.pointerId);
         cheekPinchGesture = { pointerId: event.pointerId, start: point, offset: { x: 0, y: 0 } };
         cheekPinch.returning = false;
@@ -1667,7 +1667,7 @@ async function startBearScene(
         updateSceneLabel();
         scheduleMotion();
       } else if (event.isPrimary && event.pointerType === 'mouse' && isOnHead(point)) {
-        cadence.reset();
+        cadence.input();
         canvas.setPointerCapture(event.pointerId);
         headRubGesture = { pointerId: event.pointerId, start: point, offset: { x: 0, y: 0 } };
         resetPointer();

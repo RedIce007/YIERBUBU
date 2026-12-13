@@ -20,11 +20,19 @@ for (const hz of [30, 60, 75, 90, 120, 144, 165]) {
 const clock = new MotionCadence();
 assert(clock.due(50, true));
 assert(!clock.due(66, true));
-clock.reset(); // Input or power-mode change interrupts the wait.
+clock.input(); // A new press interrupts the wait.
 assert(clock.due(67, true));
 assert(clock.due(1234, true)); // Late frame, no burst of catch-up frames.
 assert(!clock.due(1250, true));
 assert(clock.due(1267, true));
+clock.reset();
+assert(clock.due(1268, false));
+const typing = new MotionCadence();
+for (let i = 0; i < 600; ++i) {
+  if (i % 7 === 0) typing.input();
+  // An occasional late timestamp is followed by a shorter interval.
+  assert(typing.due(Math.round(i * 1000 / 60) + (i % 7 === 0 ? 4 : 0), false));
+}
 assert.equal(idleInterval(33, false, false), 33);
 assert.equal(idleInterval(33, false, true), 67);
 assert.equal(idleInterval(33, true, false), 67);
