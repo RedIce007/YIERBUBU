@@ -10,6 +10,12 @@ cat > "$work/check.m" <<'OBJC'
 #include <stdbool.h>
 #include <assert.h>
 
+@interface SettingsApp : NSObject
+@end
+@implementation SettingsApp
+- (NSString *)bundleIdentifier { return @"com.apple.systempreferences"; }
+@end
+
 extern bool install_pet_dock_menu(void);
 static unsigned wakes, retries;
 static bool unavailable;
@@ -52,7 +58,16 @@ int main(void) {
         unavailable = false;
         drain(0.75);
         assert(wakes == 5 && retries == 2);
-        puts("PASS macOS wake, session activation and bounded retry");
+        [center postNotificationName:NSWorkspaceScreensDidWakeNotification object:nil];
+        assert(wakes == 6 && retries == 2);
+        [NSNotificationCenter.defaultCenter postNotificationName:NSApplicationDidBecomeActiveNotification object:nil];
+        assert(wakes == 6 && retries == 3);
+        [center postNotificationName:NSWorkspaceDidDeactivateApplicationNotification object:nil];
+        assert(retries == 3);
+        [center postNotificationName:NSWorkspaceDidDeactivateApplicationNotification object:nil
+                            userInfo:@{NSWorkspaceApplicationKey: (id)SettingsApp.new}];
+        assert(wakes == 6 && retries == 4);
+        puts("PASS macOS wake, screen wake, session, app activation, privacy settings and bounded retry");
     }
 }
 OBJC

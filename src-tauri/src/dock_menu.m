@@ -48,15 +48,33 @@ void schedule_pet_input_retry(void) {
     });
 }
 
+static void checkPetInput(bool reset) {
+    if (pet_resume_input(reset)) schedule_pet_input_retry();
+}
+
 bool install_pet_dock_menu(void) {
     NSNotificationCenter *center = NSWorkspace.sharedWorkspace.notificationCenter;
-    for (NSNotificationName name in @[NSWorkspaceDidWakeNotification, NSWorkspaceSessionDidBecomeActiveNotification]) {
+    for (NSNotificationName name in @[NSWorkspaceDidWakeNotification, NSWorkspaceScreensDidWakeNotification,
+                                      NSWorkspaceSessionDidBecomeActiveNotification]) {
         [center addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
                        usingBlock:^(NSNotification *note) {
             (void)note;
-            if (pet_resume_input(true)) schedule_pet_input_retry();
+            checkPetInput(true);
         }];
     }
+    // Returning from Privacy & Security need not wake or activate the pet.
+    // Recheck without losing a held key or requesting permission.
+    [center addObserverForName:NSWorkspaceDidDeactivateApplicationNotification object:nil
+                        queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        NSRunningApplication *app = note.userInfo[NSWorkspaceApplicationKey];
+        if ([app.bundleIdentifier isEqualToString:@"com.apple.systempreferences"]) checkPetInput(false);
+    }];
+    [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification
+                                                   object:nil queue:NSOperationQueue.mainQueue
+                                               usingBlock:^(NSNotification *note) {
+        (void)note;
+        checkPetInput(false);
+    }];
     id delegate = NSApp.delegate;
     if (!delegate || [delegate respondsToSelector:@selector(applicationDockMenu:)]) return false;
     return class_addMethod([delegate class], @selector(applicationDockMenu:), (IMP)petDockMenu, "@@:@");
