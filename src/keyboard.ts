@@ -705,9 +705,10 @@ function releaseKeyboardScratch(): void {
   keyboardLayer.scratchContent = null;
 }
 
-export function releaseKeyboardLayer(): void {
+export function releaseKeyboardLayer(keepBitmap = false): void {
   if (!keyboardLayer) return;
   releaseKeyboardScratch();
+  if (keepBitmap) return;
   keyboardLayer.bitmap.width = 0;
   keyboardLayer = undefined;
 }

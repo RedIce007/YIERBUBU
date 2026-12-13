@@ -883,9 +883,9 @@ function releaseDeskStrip(): void {
   deskStrip = undefined;
 }
 
-export function releaseInteractionLayers(): void {
+export function releaseInteractionLayers(keepKeyboard = false): void {
   releaseDeskStrip();
-  releaseKeyboardLayer();
+  releaseKeyboardLayer(keepKeyboard);
 }
 
 function stationaryProps(

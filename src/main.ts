@@ -1857,7 +1857,10 @@ async function startBearScene(
     });
     window.addEventListener('focus', () => resetInput(false));
   }
+  let hiddenLayerTimer: number | undefined;
   function syncVisibility(): void {
+    window.clearTimeout(hiddenLayerTimer);
+    hiddenLayerTimer = undefined;
     if (isHidden()) {
       cancelMotion();
       if (restReminder) {
@@ -1878,7 +1881,12 @@ async function startBearScene(
       resetInput(true, true);
       clearKeyProjections();
       clearMouseClickEffects();
-      releaseInteractionLayers();
+      // WebKit may briefly occlude a window during a Space transition.
+      // Drop scratch buffers immediately, but keep the released keyboard
+      // warm through a short occlusion. Explicit hide always frees it.
+      const transient = adaptive && windowVisible;
+      releaseInteractionLayers(transient);
+      if (transient) hiddenLayerTimer = window.setTimeout(releaseInteractionLayers, 3000);
       releaseExitBuffer();
       return;
     }

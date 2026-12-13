@@ -110,6 +110,9 @@ window.addEventListener('load', () => {
           if (code === 'Digit1' && !current.scratchPixels()) throw new Error('Missed obstructed key');
         }
       }
+      current.releaseInteractionLayers(true);
+      if (current.scratchPixels() || !current.basePixels()) throw new Error('Incorrect transient cache state');
+      check('resume after brief occlusion', (lib, ctx) => lib.paintKeys(ctx, new Map(), character, reverse, layout));
       current.releaseInteractionLayers();
       if (current.scratchPixels() || current.basePixels()) throw new Error('Keyboard cache survived hide');
       check('resume after hide', (lib, ctx) => lib.paintKeys(ctx, new Map(), character, reverse, layout));
