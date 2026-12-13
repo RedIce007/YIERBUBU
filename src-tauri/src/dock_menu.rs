@@ -32,6 +32,12 @@ pub fn install(app: &AppHandle) {
     }
 }
 
+#[no_mangle]
+extern "C" fn pet_resume_input(after_wake: bool) -> bool {
+    APP.get()
+        .is_some_and(|app| crate::pet_input::macos::resume(app, after_wake))
+}
+
 fn apply(action: MenuAction) {
     if let Some(app) = APP.get() {
         if let Err(error) = run_menu_action(app, action) {

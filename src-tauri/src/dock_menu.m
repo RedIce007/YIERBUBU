@@ -2,6 +2,7 @@
 #import <objc/runtime.h>
 #include <stdbool.h>
 
+extern bool pet_resume_input(bool afterWake);
 extern void pet_dock_settings(void);
 extern void pet_dock_show(void);
 extern void pet_dock_disable_pass_through(void);
@@ -35,7 +36,27 @@ static NSMenu *petDockMenu(id delegate, SEL command, NSApplication *app) {
     return menu;
 }
 
+// Wake and session activation can arrive together. Allow just one deferred
+// check on the main run loop, outside any active event-tap callback.
+void schedule_pet_input_retry(void) {
+    static bool pending = false;
+    if (pending) return;
+    pending = true;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        pending = false;
+        pet_resume_input(false);
+    });
+}
+
 bool install_pet_dock_menu(void) {
+    NSNotificationCenter *center = NSWorkspace.sharedWorkspace.notificationCenter;
+    for (NSNotificationName name in @[NSWorkspaceDidWakeNotification, NSWorkspaceSessionDidBecomeActiveNotification]) {
+        [center addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
+                       usingBlock:^(NSNotification *note) {
+            (void)note;
+            if (pet_resume_input(true)) schedule_pet_input_retry();
+        }];
+    }
     id delegate = NSApp.delegate;
     if (!delegate || [delegate respondsToSelector:@selector(applicationDockMenu:)]) return false;
     return class_addMethod([delegate class], @selector(applicationDockMenu:), (IMP)petDockMenu, "@@:@");

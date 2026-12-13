@@ -44,6 +44,8 @@ const OBSERVED_EVENTS: [CGEventType; 14] = [
 thread_local! {
     // Setup, synchronous Tauri commands, and the tap all use the main run loop.
     static TAP: RefCell<Option<EventTap>> = const { RefCell::new(None) };
+    // No tap can mean either a failed creation or a deliberate pause/exit.
+    static LISTEN_REQUESTED: Cell<bool> = const { Cell::new(false) };
 }
 
 #[derive(Serialize)]
@@ -90,9 +92,25 @@ pub fn request_permission() {
 }
 
 pub fn sync(app: &AppHandle, paused: bool) -> InputStatus {
+    LISTEN_REQUESTED.set(!paused);
+    let status = sync_tap(app, paused, false);
+    if matches!(status, InputStatus::Unavailable) {
+        // Startup and enabling input can also race the session becoming ready.
+        unsafe { schedule_pet_input_retry() };
+    }
+    status
+}
+
+// Only temporary creation failures warrant a retry. Never request permission
+// or undo a pause/shutdown while a deferred check is queued.
+pub fn resume(app: &AppHandle, after_wake: bool) -> bool {
+    LISTEN_REQUESTED.get() && matches!(sync_tap(app, false, after_wake), InputStatus::Unavailable)
+}
+
+fn sync_tap(app: &AppHandle, paused: bool, after_wake: bool) -> InputStatus {
     let permission = listen_api(c"CGPreflightListenEventAccess");
     if paused || permission != Some(true) {
-        if stop() {
+        if TAP.take().is_some() {
             PetAction::Reset.emit(app);
         }
         return match permission {
@@ -103,13 +121,24 @@ pub fn sync(app: &AppHandle, paused: bool) -> InputStatus {
     }
 
     let running = TAP.with_borrow(|tap| {
-        tap.as_ref()
-            .is_some_and(|tap| tap.port.is_valid() && CGEvent::tap_is_enabled(&tap.port))
+        tap.as_ref().is_some_and(|tap| {
+            if !tap.port.is_valid() || !CGEvent::tap_is_enabled(&tap.port) {
+                return false;
+            }
+            if after_wake {
+                // A key-up or the end of a drag may have occurred while asleep.
+                tap.state.reset_mouse();
+            }
+            true
+        })
     });
     if running {
+        if after_wake {
+            PetAction::Reset.emit(app);
+        }
         return InputStatus::Running;
     }
-    if stop() {
+    if TAP.take().is_some() {
         PetAction::Reset.emit(app);
     }
     let tap = EventTap::new(app.clone());
@@ -122,14 +151,15 @@ pub fn sync(app: &AppHandle, paused: bool) -> InputStatus {
     }
 }
 
-pub fn stop() -> bool {
-    TAP.take().is_some()
+pub fn stop() {
+    LISTEN_REQUESTED.set(false);
+    TAP.take();
 }
 
 struct EventTap {
     port: CFRetained<CFMachPort>,
     source: CFRetained<CFRunLoopSource>,
-    _state: Box<CallbackState>,
+    state: Box<CallbackState>,
 }
 
 impl EventTap {
@@ -162,7 +192,7 @@ impl EventTap {
         let tap = Self {
             port,
             source,
-            _state: state,
+            state,
         };
         run_loop.add_source(Some(&tap.source), unsafe { kCFRunLoopCommonModes });
         CGEvent::tap_enable(&tap.port, true);
@@ -177,8 +207,10 @@ impl Drop for EventTap {
     }
 }
 
-// CoreGraphics can call the tap without an event when it reports that the tap was disabled.
 extern "C" {
+    // AppKit coalesces requests on the main run loop.
+    fn schedule_pet_input_retry();
+    // CoreGraphics can call the tap without an event when it reports that the tap was disabled.
     fn CGEventTapCreate(
         location: CGEventTapLocation,
         placement: CGEventTapPlacement,
@@ -206,11 +238,19 @@ unsafe extern "C" fn tap_callback(
             state.reset_mouse();
             PetAction::Reset.emit(&state.app);
             if listen_api(c"CGPreflightListenEventAccess") == Some(true) {
-                TAP.with_borrow(|tap| {
-                    if let Some(tap) = tap.as_ref().filter(|tap| tap.port.is_valid()) {
+                let resumed = TAP.with_borrow(|tap| {
+                    tap.as_ref().is_some_and(|tap| {
+                        if !tap.port.is_valid() {
+                            return false;
+                        }
                         CGEvent::tap_enable(&tap.port, true);
-                    }
+                        CGEvent::tap_is_enabled(&tap.port)
+                    })
                 });
+                if !resumed {
+                    // Dropping the tap here would free the borrowed callback state.
+                    unsafe { schedule_pet_input_retry() };
+                }
             }
         }
         _ => {
@@ -271,7 +311,11 @@ impl CallbackState {
             }
             CGEventType::LeftMouseUp | CGEventType::RightMouseUp | CGEventType::OtherMouseUp => {
                 if let Some(button) = mouse_button(event_type, event) {
-                    PetAction::MouseButton { button, down: false }.emit(&self.app);
+                    PetAction::MouseButton {
+                        button,
+                        down: false,
+                    }
+                    .emit(&self.app);
                 } else {
                     PetAction::Activity.emit(&self.app);
                 }

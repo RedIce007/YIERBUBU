@@ -1,0 +1,61 @@
+#!/bin/bash
+# Exercise AppKit's real notification and retry path without installing a
+# CGEventTap, changing permissions or putting the machine to sleep.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d "${TMPDIR:-/tmp}/yierbubu-input.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+cat > "$work/check.m" <<'OBJC'
+#import <AppKit/AppKit.h>
+#include <stdbool.h>
+#include <assert.h>
+
+extern bool install_pet_dock_menu(void);
+static unsigned wakes, retries;
+static bool unavailable;
+
+bool pet_resume_input(bool afterWake) {
+    assert(NSThread.isMainThread);
+    if (afterWake) ++wakes;
+    else ++retries;
+    return unavailable;
+}
+
+void pet_dock_settings(void) {}
+void pet_dock_show(void) {}
+void pet_dock_reset(void) {}
+void pet_dock_disable_pass_through(void) {}
+
+static void drain(double seconds) {
+    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
+}
+
+int main(void) {
+    @autoreleasepool {
+        install_pet_dock_menu();
+        NSNotificationCenter *center = NSWorkspace.sharedWorkspace.notificationCenter;
+        [center postNotificationName:NSWorkspaceDidWakeNotification object:nil];
+        [center postNotificationName:NSWorkspaceSessionDidBecomeActiveNotification object:nil];
+        assert(wakes == 2);
+        drain(0.75);
+        assert(retries == 0);
+
+        // Failure can persist. A burst schedules one retry, never a polling loop.
+        unavailable = true;
+        [center postNotificationName:NSWorkspaceDidWakeNotification object:nil];
+        [center postNotificationName:NSWorkspaceSessionDidBecomeActiveNotification object:nil];
+        assert(wakes == 4 && retries == 0);
+        drain(1.25);
+        assert(retries == 1);
+
+        [center postNotificationName:NSWorkspaceDidWakeNotification object:nil];
+        unavailable = false;
+        drain(0.75);
+        assert(wakes == 5 && retries == 2);
+        puts("PASS macOS wake, session activation and bounded retry");
+    }
+}
+OBJC
+clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit \
+  "$work/check.m" src-tauri/src/dock_menu.m -o "$work/check"
+"$work/check"
