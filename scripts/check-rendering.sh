@@ -14,6 +14,13 @@ mkdir "$work/reference" "$work/current"
 cp -R "$ref/src" "$work/reference/"
 cp -R src "$work/current/"
 for version in reference current; do
+  # Inline the local sheets in the test bundle. WKWebView treats separate
+  # file: URLs as different origins and would block reading the canvas.
+  for module in characterSwitch exit; do
+    file="$work/$version/src/$module.ts"
+    sed -E "s|new URL\(('\./assets/[^']+'), import.meta.url\).href|require(\1)|" "$file" > "$file.tmp"
+    mv "$file.tmp" "$file"
+  done
   # Expose metadata only in test copies, never in the production bundle.
   # Initialize lazily built layouts as a normal keyboard event would.
   echo "export const testKeys = (layout: KeyboardLayout) => { keyForCode('KeyA', layout); return layouts[layout]!.positions; };" >> "$work/$version/src/keyboard.ts"
@@ -24,6 +31,8 @@ for version in reference current; do
   fi
   cat > "$work/$version/run.ts" <<'TS'
 export { drawBearScene } from './src/bearScene';
+export { drawCharacterSwitch, switchSpritesReady } from './src/characterSwitch';
+export { drawExit } from './src/exit';
 export { drawUncached as paintKeys, keyForCode, keyPoint, testKeys } from './src/keyboard';
 export { mouseHomeFor } from './src/mouse';
 export { fishingChairMotion } from './src/fishingChairMotion';
@@ -33,10 +42,12 @@ TS
     cat >> "$work/$version/run.ts" <<'TS'
 export { scratchPixels } from './src/keyboard';
 export { releaseInteractionLayers } from './src/bearScene';
+export { switchHoldUntil } from './src/characterSwitch';
+export { exitHoldUntil } from './src/exit';
 TS
   fi
   node_modules/.bin/esbuild "$work/$version/run.ts" --bundle --format=iife \
-    --global-name="$version" --outfile="$work/$version.js" --log-level=warning
+    --loader:.webp=dataurl --global-name="$version" --outfile="$work/$version.js" --log-level=warning
 done
 {
   echo '<!doctype html><meta charset="utf-8"><body>'

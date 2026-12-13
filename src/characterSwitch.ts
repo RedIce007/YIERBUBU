@@ -10,6 +10,9 @@ const jumpOffStart = 850;
 const jumpOffEnd = 1_150;
 const pairStart = 1_540;
 const pairEnd = 2_980;
+const pairFade = 115;
+const pairFrameMs = 90;
+const lastPairFrame = 14;
 const floor = 387;
 
 const sprites = new Image();
@@ -24,6 +27,12 @@ const exitFrame = { 一二: 33, 布布: 59 };
 const yierApproachFrame = 71;
 const stepFeet = [211, 210];
 const noRub = { x: 0, y: 0, amount: 0 };
+
+// Start decoding while the outgoing character is still drawn with vectors.
+// If the hint fails, the normal readiness check and drawImage still apply.
+export function prepareSwitchSprites(): void {
+  void sprites.decode?.().catch(() => {});
+}
 
 export function switchSpritesReady(): boolean {
   return sprites.complete && sprites.naturalWidth > 0;
@@ -127,6 +136,18 @@ function retreatAt(time: number) {
   return fishingChairMotion(Math.min(time, retreatDuration) / fishingEnterMs);
 }
 
+function pairFrameAt(time: number): number {
+  return Math.min(lastPairFrame, Math.floor((time - pairStart) / pairFrameMs));
+}
+
+// During the high-five only the sprite changes. Both fades, the chair
+// and the camera move outside this interval.
+export function switchHoldUntil(time: number): number {
+  if (time < pairStart + pairFade || time >= pairEnd) return 0;
+  const frame = pairFrameAt(time);
+  return frame === lastPairFrame ? pairEnd : pairStart + (frame + 1) * pairFrameMs;
+}
+
 function drawParkedChair(ctx: CanvasRenderingContext2D, character: Character, dx: number, dy: number, alpha: number): void {
   ctx.save();
   ctx.translate(50 + dx, -10 + dy);
@@ -179,9 +200,9 @@ export function drawCharacterSwitch(ctx: CanvasRenderingContext2D, time: number,
     if (chairColor > 0) drawParkedChair(ctx, to, park * unpark, chairY, chairColor);
   }
 
-  const meetIn = between(time, pairStart, pairStart + 115);
+  const meetIn = between(time, pairStart, pairStart + pairFade);
   const meetOut = between(time, pairEnd, pairEnd + 110);
-  if (time < pairStart + 115) {
+  if (time < pairStart + pairFade) {
     if (offChair) drawJumpOff(ctx, time, from, oldX, 1 - meetIn);
     if (time >= 100) {
       const incoming = time < 820 ? hopAt(time - 100, -75, 139) : hopAt(time - 820, 139, newX);
@@ -192,7 +213,7 @@ export function drawCharacterSwitch(ctx: CanvasRenderingContext2D, time: number,
   }
   if (time >= pairStart && time < pairEnd + 110) {
     const alpha = meetIn * (1 - meetOut);
-    const frame = Math.min(14, Math.floor((time - pairStart) / 90));
+    const frame = pairFrameAt(time);
     const mirror = from === '一二';
     shadow(ctx, newX, 386, 64, 0.1 * alpha);
     shadow(ctx, oldX, 386, 68, 0.1 * alpha);

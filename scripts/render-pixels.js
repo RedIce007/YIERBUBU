@@ -1,5 +1,5 @@
 // Loaded by check-rendering.sh alongside the unmodified and current bundles.
-(() => {
+window.addEventListener('load', () => {
   let frames = 0;
   let standalone = 0;
   let nextTimer = 0;
@@ -111,6 +111,24 @@
       }
       current.releaseInteractionLayers();
       if (current.scratchPixels()) throw new Error('Scratch survived hide');
+
+      const to = character === '一二' ? '布布' : '一二';
+      const swap = (lib, ctx, t) => lib.drawCharacterSwitch(ctx, t, character, to, 'left', desk(lib));
+      const exit = (lib, ctx, t) => lib.drawExit(ctx, t, character, desk(lib));
+      // Reusing a resting path under the retreating camera changed a Bubu pixel.
+      check('moving chair', (lib, ctx) => swap(lib, ctx, (1000 / 60) * 20));
+      for (const [draw, until, start, end] of [
+        [swap, current.switchHoldUntil, 1655, 2980],
+        [exit, current.exitHoldUntil, 160, 160 + 3 * (2700 - 160) / 21],
+      ]) {
+        if (until(start - 1) || until(end + 1)) throw new Error('Delayed a moving frame');
+        for (let at = start; at < end; ) {
+          const next = until(at);
+          if (!(next > at && next <= end)) throw new Error('Invalid frame deadline at ' + at);
+          check('held sprite ' + at, (lib, ctx) => draw(lib, ctx, lib === current ? at : next - .01));
+          at = next + .01;
+        }
+      }
     }
 
     // Reuse a key across frames, including held depth, overlaps and a cold restart.
@@ -165,6 +183,7 @@
   }
 
   try {
+    if (!current.switchSpritesReady() || !reference.switchSpritesReady()) throw new Error('Switch sprites missing');
     // Fractional device scales that exercise subpixel key edges.
     compare(337, '一二', '87', false);
     compare(670, '一二', '104', true);
@@ -179,4 +198,4 @@
   } catch (error) {
     document.body.textContent = 'FAIL after ' + frames + ' frames: ' + error + '\n' + error.stack;
   }
-})();
+});

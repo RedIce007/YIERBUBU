@@ -19,9 +19,9 @@ import {
   isLateNight, shortIdleCooldownMs, teaDurationMs, shortIdleMaxMs, shortIdleMinMs, shortIdleTriggerChance, type DeskIdlePose,
   type IdleKind,
 } from './idleActions';
-import { characterSwitchMs, drawCharacterSwitch, switchSpritesReady } from './characterSwitch';
+import { characterSwitchMs, drawCharacterSwitch, prepareSwitchSprites, switchHoldUntil, switchSpritesReady } from './characterSwitch';
 import { drawEntrance, entranceMs } from './entrance';
-import { drawExit, exitMs, redrawWhenExitLoads, releaseExitBuffer } from './exit';
+import { drawExit, exitHoldUntil, exitMs, prepareExitFrames, releaseExitBuffer } from './exit';
 import { drawStretchFrame } from './stretch';
 import { stretchChairMotion, stretchDurationMs } from './stretchMotion';
 import { whistleDurationMs } from './whistle';
@@ -442,6 +442,8 @@ async function startBearScene(
   let typingIdleAt = Infinity;
   let typingLean = 0;
   let frameId: number | null = null;
+  let heldFrameTimer: number | undefined;
+  let holdUntil = 0;
   let previousTime = 0;
   let typingStartedAt = -Infinity;
   let lastKeyPressAt = -Infinity;
@@ -771,6 +773,8 @@ async function startBearScene(
   }
 
   function render(): void {
+    // Settings and resize events can still arrive after the caches are released.
+    if (isHidden() && exitStartedAt === null) return;
     drawFrame();
     syncPassThroughHover();
     if (frameBuffer) {
@@ -828,6 +832,7 @@ async function startBearScene(
 
   function drawFrame(): void {
     const now = performance.now();
+    holdUntil = 0;
     if (frameBuffer) ctx.reset?.();
     ctx.setTransform(canvas.width / scene.width, 0, 0, canvas.height / scene.height, 0, 0);
     ctx.clearRect(0, 0, scene.width, scene.height);
@@ -836,6 +841,7 @@ async function startBearScene(
       headHitArea = null;
       fishingFrameVisible = false;
       drawExit(ctx, elapsed, character, workstation);
+      holdUntil = exitStartedAt + exitHoldUntil(elapsed);
       return;
     }
     if (entranceStartedAt !== null) {
@@ -871,7 +877,9 @@ async function startBearScene(
     if (characterSwitch) {
       headHitArea = null;
       fishingFrameVisible = false;
-      drawCharacterSwitch(ctx, now - characterSwitch.startedAt, character, characterSwitch.to, facing, workstation);
+      const elapsed = now - characterSwitch.startedAt;
+      drawCharacterSwitch(ctx, elapsed, character, characterSwitch.to, facing, workstation);
+      holdUntil = characterSwitch.startedAt + switchHoldUntil(elapsed);
       return;
     }
     if (cheekPinch.amount > 0) {
@@ -985,6 +993,7 @@ async function startBearScene(
     // 快速切回时先完成当前交接，再按最后一次选择继续。
     if (!characterSwitch && selectedCharacter !== character && !currentDeskIdleAt(now)
       && !isFishingVisible(fishingMotionAt(now))) {
+      prepareSwitchSprites();
       characterSwitch = { to: selectedCharacter, startedAt: now };
       updateSceneLabel();
       status.textContent = `正在切换到${selectedCharacter}`;
@@ -1239,22 +1248,46 @@ async function startBearScene(
     const handsMoving = updateScene(seconds);
     const idleEntering = !isHidden() && activeIdle !== null
       && time - activeIdle.startedAt < idleEnterDuration(activeIdle.kind);
-    if (!isHidden() && (canvasProjections.length || mouseClickEffects.length || keysMoving || mouseButtonsMoving || handsMoving || sweat || idleExit || idleEntering || pendingSleep || characterSwitch || entranceStartedAt !== null)
-      || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs)) {
-      scheduleMotion();
-    }
-    else {
+    const interacting = keysMoving || mouseButtonsMoving || handsMoving || sweat !== null
+      || canvasProjections.length > 0 || mouseClickEffects.length > 0;
+    // Once exit has taken over, an interrupted switch or idle action must
+    // not keep the animation loop running after the last exit frame.
+    const moving = exitStartedAt !== null
+      ? performance.now() - exitStartedAt < exitMs
+      : !isHidden() && (interacting || idleExit || idleEntering || pendingSleep || characterSwitch || entranceStartedAt !== null);
+    if (moving) {
+      // Only sleep on a known static sprite. Any input can preempt this wait.
+      const wait = holdUntil && holdUntil - performance.now();
+      if (wait > 0 && frameId === null && !interacting) {
+        previousTime = 0;
+        heldFrameTimer = window.setTimeout(() => {
+          heldFrameTimer = undefined;
+          scheduleMotion();
+        }, Math.ceil(wait));
+      } else {
+        scheduleMotion();
+      }
+    } else {
       previousTime = 0;
-      if (!isHidden() && exitStartedAt === null) scheduleTypingIdle(time);
-      if (exitStartedAt !== null && performance.now() - exitStartedAt >= exitMs) releaseExitBuffer();
-      if (!isHidden() && !activeIdle && !idleExit && !pendingSleep) scheduleIdleTick(performance.now());
+      if (exitStartedAt !== null) {
+        releaseExitBuffer();
+      } else if (!isHidden()) {
+        scheduleTypingIdle(time);
+        if (!activeIdle && !idleExit && !pendingSleep) scheduleIdleTick(performance.now());
+      }
     }
   }
 
-  function finishMotion(): void {
+  function cancelMotion(): void {
+    window.clearTimeout(heldFrameTimer);
+    heldFrameTimer = undefined;
     if (frameId !== null) cancelAnimationFrame(frameId);
     frameId = null;
     previousTime = 0;
+  }
+
+  function finishMotion(): void {
+    cancelMotion();
     updateScene(0, true);
     const idleEntering = !isHidden() && activeIdle !== null
       && performance.now() - activeIdle.startedAt < idleEnterDuration(activeIdle.kind);
@@ -1266,6 +1299,7 @@ async function startBearScene(
 
   function scheduleMotion(): void {
     if (isHidden() && exitStartedAt === null) return;
+    if (heldFrameTimer !== undefined) cancelMotion();
     if (frameId === null) frameId = requestAnimationFrame(animate);
   }
 
@@ -1457,6 +1491,8 @@ async function startBearScene(
       const pending = gesture.pending ??= { clientX: 0, clientY: 0, bounds: canvas.getBoundingClientRect() };
       pending.clientX = event.clientX;
       pending.clientY = event.clientY;
+      // A settled pose can receive identical points, including at the drag limit.
+      if (frameId === null && !updateGestureOffset(gesture)) return;
       scheduleMotion();
       return;
     }
@@ -1497,16 +1533,20 @@ async function startBearScene(
     };
   }
 
-  function updateGestureOffset(gesture: HeadRubGesture | null): void {
-    if (!gesture?.pending) return;
+  function updateGestureOffset(gesture: HeadRubGesture | null): boolean {
+    if (!gesture?.pending) return false;
     const point = scenePoint(gesture.pending, gesture.pending.bounds);
     gesture.pending = undefined;
     const dx = point.x - gesture.start.x;
     const dy = point.y - gesture.start.y;
     // 保留鼠标移动方向，限制拖出头部后颈部的摆幅。
     const scale = Math.max(1, Math.hypot(dx, dy) / headRubRadius);
-    gesture.offset.x = dx / scale;
-    gesture.offset.y = dy / scale;
+    const x = dx / scale;
+    const y = dy / scale;
+    if (gesture.offset.x === x && gesture.offset.y === y) return false;
+    gesture.offset.x = x;
+    gesture.offset.y = y;
+    return true;
   }
 
   function hitTestHead(path: Path2D | undefined, point: MousePosition): boolean {
@@ -1772,6 +1812,7 @@ async function startBearScene(
       resetInput(true, true);
       clearKeyProjections();
       clearMouseClickEffects();
+      prepareExitFrames(render);
       exitStartedAt = performance.now();
       clearRestTimer();
       syncPassThroughHover();
@@ -1782,11 +1823,7 @@ async function startBearScene(
   }
   function syncVisibility(): void {
     if (isHidden()) {
-      if (frameId !== null) {
-        cancelAnimationFrame(frameId);
-        frameId = null;
-      }
-      previousTime = 0;
+      cancelMotion();
       if (restReminder) {
         const now = performance.now();
         beginIdleExit(now);
@@ -1817,7 +1854,6 @@ async function startBearScene(
   document.addEventListener('visibilitychange', syncVisibility);
   new ResizeObserver(resizeCanvas).observe(canvas);
   window.addEventListener('resize', resizeCanvas);
-  redrawWhenExitLoads(render);
   restartRestTimer(performance.now());
   updateSceneLabel();
   resizeCanvas();

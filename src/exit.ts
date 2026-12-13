@@ -20,6 +20,8 @@ const slotsPerCharacter = 20;
 const startFrame = 3;
 const endFrame = 23;
 const lastBearFrame = 21;
+const trembleFrame = 6;
+const kickFrame = 9;
 const prepMs = 160;
 const frameDurationMs = (exitMs - prepMs) / (endFrame - startFrame + 1);
 
@@ -80,8 +82,18 @@ function exitFramesReady(): boolean {
   return frames.complete && frames.naturalWidth > 0;
 }
 
-export function redrawWhenExitLoads(render: () => void): void {
+export function prepareExitFrames(render: () => void): void {
   if (!frames.complete) frames.addEventListener('load', render, { once: true });
+  // The crouch uses vectors for the first 160 ms. Decoding is best-effort.
+  void frames.decode?.().catch(() => {});
+}
+
+// The first three sprite poses are fixed. Keep the continuous camera,
+// text and desk animations on the regular animation clock.
+export function exitHoldUntil(time: number): number {
+  const frame = Math.floor((time - prepMs) / frameDurationMs);
+  if (frame < 0 || startFrame + frame >= trembleFrame || !exitFramesReady()) return 0;
+  return prepMs + (frame + 1) * frameDurationMs;
 }
 
 function drawTransitionBrows(ctx: CanvasRenderingContext2D): void {
@@ -169,13 +181,13 @@ function drawKickedWorkstation(
   let mouseDx = 0;
   let mouseDy = 0;
 
-  if (rawFrame >= 6 && rawFrame < 9) {
-    const p = (rawFrame - 6) / 3;
+  if (rawFrame >= trembleFrame && rawFrame < kickFrame) {
+    const p = (rawFrame - trembleFrame) / (kickFrame - trembleFrame);
     const tremble = Math.sin(p * Math.PI * 5) * 1.4;
     kbDx = -2 * p + tremble * 0.5;
     kbDy = 2 * p + tremble * 0.4;
-  } else if (rawFrame >= 9) {
-    const kick = easeOutCubic(clamp((rawFrame - 9) / 4.2));
+  } else if (rawFrame >= kickFrame) {
+    const kick = easeOutCubic(clamp((rawFrame - kickFrame) / 4.2));
     kbDx = -2 - 34 * kick;
     kbDy = 2 + 22 * kick;
     kbRot = (-6.5 * kick * Math.PI) / 180;
