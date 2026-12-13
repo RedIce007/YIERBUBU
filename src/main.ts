@@ -1879,6 +1879,15 @@ async function startBearScene(
     if (characterSwitch || idleExit || pendingSleep || exitStartedAt !== null) scheduleMotion();
   }
   document.addEventListener('visibilitychange', syncVisibility);
+  // A display change can change backing pixels without resizing the CSS box.
+  function watchPixelRatio(): void {
+    const query = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+    query.addEventListener('change', () => {
+      watchPixelRatio();
+      resizeCanvas();
+    }, { once: true });
+  }
+  if (adaptive) watchPixelRatio();
   new ResizeObserver(resizeCanvas).observe(canvas);
   window.addEventListener('resize', resizeCanvas);
   restartRestTimer(performance.now());

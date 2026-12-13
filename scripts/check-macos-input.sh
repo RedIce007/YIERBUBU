@@ -19,6 +19,11 @@ cat > "$work/check.m" <<'OBJC'
 extern bool install_pet_dock_menu(void);
 static unsigned wakes, retries;
 static bool unavailable;
+static unsigned displayChanges;
+void pet_screens_changed(void) {
+    assert(NSThread.isMainThread);
+    ++displayChanges;
+}
 extern bool pet_low_power_mode(void);
 static unsigned powerChanges;
 void pet_power_changed(bool enabled) {
@@ -51,6 +56,12 @@ int main(void) {
                                                               object:NSProcessInfo.processInfo];
             assert(powerChanges == 1);
         }
+        for (int i = 0; i < 3; ++i) {
+            [NSNotificationCenter.defaultCenter postNotificationName:NSApplicationDidChangeScreenParametersNotification
+                                                              object:nil];
+        }
+        drain(0.05);
+        assert(displayChanges == 1);
         NSNotificationCenter *center = NSWorkspace.sharedWorkspace.notificationCenter;
         [center postNotificationName:NSWorkspaceDidWakeNotification object:nil];
         [center postNotificationName:NSWorkspaceSessionDidBecomeActiveNotification object:nil];

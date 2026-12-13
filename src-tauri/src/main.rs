@@ -117,6 +117,13 @@ fn main() {
             }
             if window.label() == "main" {
                 match event {
+                    #[cfg(target_os = "macos")]
+                    tauri::WindowEvent::ScaleFactorChanged { .. } => {
+                        // A backing-scale change need not include a move in screen points.
+                        if let Ok(at) = window.outer_position() {
+                            desktop::remember_position(window.app_handle(), at);
+                        }
+                    }
                     tauri::WindowEvent::Moved(position) => {
                         desktop::remember_position(window.app_handle(), *position);
                     }

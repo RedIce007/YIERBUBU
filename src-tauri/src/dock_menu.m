@@ -2,6 +2,7 @@
 #import <objc/runtime.h>
 #include <stdbool.h>
 
+extern void pet_screens_changed(void);
 extern void pet_power_changed(bool enabled);
 extern bool pet_resume_input(bool afterWake);
 extern void pet_dock_settings(void);
@@ -67,6 +68,19 @@ bool install_pet_dock_menu(void) {
             pet_power_changed(pet_low_power_mode());
         }];
     }
+    [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification
+                                                   object:nil queue:NSOperationQueue.mainQueue
+                                               usingBlock:^(NSNotification *note) {
+        (void)note;
+        // Run after AppKit has updated its screen list and repositioned windows.
+        static bool pending = false;
+        if (pending) return;
+        pending = true;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            pending = false;
+            pet_screens_changed();
+        });
+    }];
     NSNotificationCenter *center = NSWorkspace.sharedWorkspace.notificationCenter;
     for (NSNotificationName name in @[NSWorkspaceDidWakeNotification, NSWorkspaceScreensDidWakeNotification,
                                       NSWorkspaceSessionDidBecomeActiveNotification]) {

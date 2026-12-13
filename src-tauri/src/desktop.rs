@@ -150,6 +150,10 @@ pub enum PreferenceChange {
 struct Position {
     x: i32,
     y: i32,
+    // Tao reports physical pixels in the *window's* backing scale.
+    #[cfg(target_os = "macos")]
+    #[serde(default)]
+    scale: Option<f64>,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -855,6 +859,9 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     }
     #[cfg(windows)]
     clear_window_border(&window);
+    #[cfg(target_os = "macos")]
+    let result = restore_macos_position(&window, position, size);
+    #[cfg(not(target_os = "macos"))]
     let result = match position {
         Some(position) if position_is_reachable(&window, position, size) => {
             window.set_position(PhysicalPosition::new(position.x, position.y))
@@ -926,6 +933,81 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+fn visible_on_screen(
+    saved: Position,
+    size: LogicalSize<f64>,
+    screen_scale: f64,
+    origin: PhysicalPosition<i32>,
+    area: tauri::PhysicalSize<u32>,
+) -> Option<tauri::LogicalPosition<f64>> {
+    // Older settings only have pixels. Interpret those on the candidate screen.
+    let scale = saved
+        .scale
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .unwrap_or(screen_scale);
+    let at = PhysicalPosition::new(saved.x, saved.y).to_logical::<f64>(scale);
+    let origin = origin.to_logical::<f64>(screen_scale);
+    let area = area.to_logical::<f64>(screen_scale);
+    let width = (at.x + size.width).min(origin.x + area.width) - at.x.max(origin.x);
+    let height = (at.y + size.height).min(origin.y + area.height) - at.y.max(origin.y);
+    (width >= 50.0 && height >= 50.0).then_some(at)
+}
+
+#[cfg(target_os = "macos")]
+fn reachable_macos_position(
+    window: &WebviewWindow,
+    saved: Position,
+    size: LogicalSize<f64>,
+) -> tauri::Result<Option<tauri::LogicalPosition<f64>>> {
+    Ok(window.available_monitors()?.iter().find_map(|monitor| {
+        let area = monitor.work_area();
+        visible_on_screen(
+            saved,
+            size,
+            monitor.scale_factor(),
+            area.position,
+            area.size,
+        )
+    }))
+}
+
+#[cfg(target_os = "macos")]
+fn restore_macos_position(
+    window: &WebviewWindow,
+    saved: Option<Position>,
+    size: LogicalSize<f64>,
+) -> tauri::Result<()> {
+    if let Some(position) = saved {
+        if let Some(at) = reachable_macos_position(window, position, size)? {
+            return window.set_position(at);
+        }
+    }
+    reset_position(window, size)
+}
+
+#[cfg(target_os = "macos")]
+pub fn screens_changed(app: &AppHandle) -> tauri::Result<()> {
+    let Some(window) = app.get_webview_window("main") else {
+        return Ok(());
+    };
+    // AppKit may have already moved the window. Only rescue an unreachable pet.
+    let at = window.outer_position()?;
+    let scale = window.scale_factor()?;
+    let size = window.outer_size()?.to_logical::<f64>(scale);
+    let current = Position {
+        x: at.x,
+        y: at.y,
+        scale: Some(scale),
+    };
+    if reachable_macos_position(&window, current, size)?.is_none() {
+        reset_position(&window, size)?;
+    }
+    remember_position(app, window.outer_position()?);
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
 fn position_is_reachable(
     window: &WebviewWindow,
     position: Position,
@@ -956,7 +1038,10 @@ fn reset_position(window: &WebviewWindow, size: LogicalSize<f64>) -> tauri::Resu
         .primary_monitor()?
         .or_else(|| window.current_monitor().ok().flatten());
     if let Some(monitor) = monitor {
-        window.set_position(bottom_right(&monitor, size))?;
+        let target = bottom_right(&monitor, size);
+        #[cfg(target_os = "macos")]
+        let target = target.to_logical::<f64>(monitor.scale_factor());
+        window.set_position(target)?;
     }
     Ok(())
 }
@@ -1016,8 +1101,15 @@ pub fn remember_position(app: &AppHandle, at: PhysicalPosition<i32>) {
     let Some(desktop) = app.try_state::<Desktop>() else {
         return;
     };
+    let position = Position {
+        x: at.x,
+        y: at.y,
+        #[cfg(target_os = "macos")]
+        scale: app
+            .get_webview_window("main")
+            .and_then(|window| window.scale_factor().ok()),
+    };
     let mut file = desktop.file.lock().unwrap();
-    let position = Position { x: at.x, y: at.y };
     if file.saved.position == Some(position) {
         return;
     }
@@ -2286,6 +2378,46 @@ mod windows_topmost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn restores_mixed_scale_layouts_and_detects_removed_screens() {
+        let visible = |saved, scale, x, y| {
+            visible_on_screen(
+                saved,
+                LogicalSize::new(336.0, 280.0),
+                scale,
+                PhysicalPosition::new(x, y),
+                tauri::PhysicalSize::new(1920, 1080),
+            )
+        };
+        // A 2x window on a display to the left moves to a 1x backing scale.
+        let left = Position {
+            x: -2000,
+            y: 360,
+            scale: Some(2.0),
+        };
+        let at = visible(left, 1.0, -1920, 0).unwrap();
+        assert_eq!((at.x, at.y), (-1000.0, 180.0));
+        assert!(visible(left, 2.0, 0, 0).is_none());
+        let right = Position {
+            x: 1450,
+            y: 50,
+            scale: Some(1.0),
+        };
+        assert!(visible(right, 2.0, 0, 0).is_none());
+        assert!(visible(right, 2.0, 1920, 0).is_some());
+        let above = Position {
+            x: 0,
+            y: -300,
+            scale: Some(1.0),
+        };
+        assert!(visible(above, 1.0, 0, -1080).is_some());
+        let legacy: Position = serde_json::from_str(r#"{"x":200,"y":100}"#).unwrap();
+        assert_eq!(visible(legacy, 2.0, 0, 0).unwrap().x, 100.0);
+        assert!(visible(Position { x: 1870, ..legacy }, 1.0, 0, 0).is_some());
+        assert!(visible(Position { x: 1871, ..legacy }, 1.0, 0, 0).is_none());
+    }
 
     #[test]
     fn saved_settings_defaults_and_round_trips_click_through() {

@@ -17,6 +17,15 @@ pub fn low_power_mode() -> bool {
 }
 
 #[no_mangle]
+extern "C" fn pet_screens_changed() {
+    if let Some(app) = APP.get() {
+        if let Err(error) = crate::desktop::screens_changed(app) {
+            eprintln!("无法检查桌宠所在屏幕: {error}");
+        }
+    }
+}
+
+#[no_mangle]
 extern "C" fn pet_power_changed(enabled: bool) {
     if let Some(app) = APP.get() {
         let _ = app.emit_to(EventTarget::window("main"), "pet-low-power", enabled);
