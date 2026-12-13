@@ -8,6 +8,7 @@ static APP: OnceLock<AppHandle> = OnceLock::new();
 extern "C" {
     fn set_pet_overlay(window: *mut std::ffi::c_void, enabled: bool);
     fn install_pet_dock_menu() -> bool;
+    fn observe_pet_exposure(window: *mut std::ffi::c_void);
     fn pet_low_power_mode() -> bool;
 }
 
@@ -46,9 +47,20 @@ pub fn set_overlay(window: &tauri::WebviewWindow, enabled: bool) -> tauri::Resul
         .map_err(|_| tauri::Error::FailedToReceiveMessage)?
 }
 
-pub fn install(app: &AppHandle) {
+#[no_mangle]
+extern "C" fn pet_exposure_changed(exposed: bool) {
+    if let Some(app) = APP.get() {
+        let _ = app.emit_to(EventTarget::window("main"), "pet-exposed", exposed);
+    }
+}
+
+pub fn install(app: &AppHandle, window: &tauri::WebviewWindow) {
     let _ = APP.set(app.clone());
     // Setup runs on the AppKit main thread, after Tao installs its delegate.
+    if let Ok(native) = window.ns_window() {
+        // SAFETY: setup retains the pet window on the AppKit main thread.
+        unsafe { observe_pet_exposure(native) };
+    }
     if !unsafe { install_pet_dock_menu() } {
         eprintln!("无法注册桌宠 Dock 菜单");
     }

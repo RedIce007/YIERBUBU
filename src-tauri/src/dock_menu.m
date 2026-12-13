@@ -3,6 +3,7 @@
 #include <stdbool.h>
 
 extern void pet_screens_changed(void);
+extern void pet_exposure_changed(bool exposed);
 extern void pet_power_changed(bool enabled);
 extern void pet_session_active(bool active);
 extern bool pet_resume_input(bool afterWake);
@@ -63,6 +64,15 @@ static void observePetUnlock(NSNotificationCenter *center) {
                   usingBlock:^(NSNotification *note) {
         (void)note;
         checkPetInput(true);
+    }];
+}
+
+// Observe the pet window only. A settings or menu window may share the same Space.
+void observe_pet_exposure(NSWindow *window) {
+    [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidChangeOcclusionStateNotification
+        object:window queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        NSWindow *pet = note.object;
+        pet_exposure_changed((pet.occlusionState & NSWindowOcclusionStateVisible) != 0);
     }];
 }
 

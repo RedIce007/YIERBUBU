@@ -422,8 +422,9 @@ async function startBearScene(
   let characterSwitch: { to: Character; startedAt: number } | null = null;
   let gazeKey: KeyPlacement | undefined;
   let windowVisible = true;
+  let nativeReveal = false;
   function isHidden(): boolean {
-    return document.hidden || !windowVisible;
+    return !windowVisible || (document.hidden && !nativeReveal);
   }
 
   let entranceStartedAt: number | null = isHidden() ? null : performance.now();
@@ -1816,8 +1817,18 @@ async function startBearScene(
     void petWindow.listen<boolean>('pet-visible', ({ payload }) => {
       if (windowVisible === payload) return;
       windowVisible = payload;
+      nativeReveal = false;
       syncVisibility();
     });
+    if (adaptive) {
+      // AppKit can expose the pet before WebKit delivers visibilitychange.
+      // Bridge only that gap. An explicit hide always takes precedence.
+      void petWindow.listen<boolean>('pet-exposed', ({ payload }) => {
+        if (!windowVisible || !document.hidden || nativeReveal === payload) return;
+        nativeReveal = payload;
+        syncVisibility();
+      });
+    }
     void petWindow.listen<PetAction>('pet-input', ({ payload }) => {
       if (payload.kind === 'reset') nativeMouse = false;
       if (!inputEnabled || isHidden() || exitStartedAt !== null) return;
@@ -1903,7 +1914,11 @@ async function startBearScene(
     updateIdleScene();
     if (characterSwitch || idleExit || pendingSleep || exitStartedAt !== null) scheduleMotion();
   }
-  document.addEventListener('visibilitychange', syncVisibility);
+  document.addEventListener('visibilitychange', () => {
+    const alreadyShown = nativeReveal && !document.hidden;
+    nativeReveal = false;
+    if (!alreadyShown) syncVisibility();
+  });
   // A display change can change backing pixels without resizing the CSS box.
   function watchPixelRatio(): void {
     const query = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);

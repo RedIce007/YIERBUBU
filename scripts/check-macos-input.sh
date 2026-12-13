@@ -16,6 +16,20 @@ cat > "$work/check.m" <<'OBJC'
 - (NSString *)bundleIdentifier { return @"com.apple.systempreferences"; }
 @end
 
+@interface PetWindowStub : NSObject
+@property NSWindowOcclusionState occlusionState;
+@end
+@implementation PetWindowStub
+@end
+
+static unsigned exposures;
+static bool exposed;
+void pet_exposure_changed(bool visible) {
+    assert(NSThread.isMainThread);
+    ++exposures;
+    exposed = visible;
+}
+
 extern bool install_pet_dock_menu(void);
 static unsigned wakes, retries;
 static bool active = true;
@@ -55,6 +69,18 @@ static void drain(double seconds) {
 int main(void) {
     @autoreleasepool {
         install_pet_dock_menu();
+        PetWindowStub *pet = [PetWindowStub new];
+        observe_pet_exposure((NSWindow *)pet);
+        NSNotificationCenter *app = NSNotificationCenter.defaultCenter;
+        [app postNotificationName:NSWindowDidChangeOcclusionStateNotification object:PetWindowStub.new];
+        assert(exposures == 0);
+        pet.occlusionState = NSWindowOcclusionStateVisible;
+        [app postNotificationName:NSWindowDidChangeOcclusionStateNotification object:pet];
+        assert(exposures == 1 && exposed);
+        pet.occlusionState = 0;
+        [app postNotificationName:NSWindowDidChangeOcclusionStateNotification object:pet];
+        assert(exposures == 2 && !exposed);
+
         if (@available(macOS 12.0, *)) {
             assert(pet_low_power_mode() == NSProcessInfo.processInfo.lowPowerModeEnabled);
             [NSNotificationCenter.defaultCenter postNotificationName:NSProcessInfoPowerStateDidChangeNotification
@@ -103,7 +129,7 @@ int main(void) {
         observePetUnlock(local);
         [local postNotificationName:@"com.apple.screenIsUnlocked" object:nil];
         assert(active && wakes == 7 && retries == 4);
-        puts("PASS macOS wake, unlock, session, app activation, privacy settings and bounded retry");
+        puts("PASS macOS pet exposure, wake, unlock, session, app activation, privacy settings and bounded retry");
     }
 }
 OBJC

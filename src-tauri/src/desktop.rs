@@ -891,7 +891,7 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         set_over_fullscreen(app.handle(), true)?;
     }
     #[cfg(target_os = "macos")]
-    crate::dock_menu::install(app.handle());
+    crate::dock_menu::install(app.handle(), &window);
     #[cfg(target_os = "linux")]
     app.manage(crate::pet_input::linux::PetInput::start(app.handle().clone()));
     window.show()?;
