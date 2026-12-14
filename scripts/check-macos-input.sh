@@ -18,6 +18,7 @@ cat > "$work/check.m" <<'OBJC'
 
 @interface PetWindowStub : NSObject
 @property NSWindowOcclusionState occlusionState;
+@property NSWindowCollectionBehavior collectionBehavior;
 @end
 @implementation PetWindowStub
 @end
@@ -70,6 +71,20 @@ int main(void) {
     @autoreleasepool {
         install_pet_dock_menu();
         PetWindowStub *pet = [PetWindowStub new];
+        // The pet and popup follow every Space. Only settings moves on demand.
+        pet.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces;
+        set_pet_overlay((NSWindow *)pet, true, false);
+        assert(pet.collectionBehavior & NSWindowCollectionBehaviorCanJoinAllSpaces);
+        assert(!(pet.collectionBehavior & NSWindowCollectionBehaviorMoveToActiveSpace));
+        PetWindowStub *settings = [PetWindowStub new];
+        settings.collectionBehavior = NSWindowCollectionBehaviorParticipatesInCycle;
+        set_pet_overlay((NSWindow *)settings, true, true);
+        assert(settings.collectionBehavior & NSWindowCollectionBehaviorFullScreenAuxiliary);
+        assert(settings.collectionBehavior & NSWindowCollectionBehaviorMoveToActiveSpace);
+        assert(!(settings.collectionBehavior & NSWindowCollectionBehaviorCanJoinAllSpaces));
+        set_pet_overlay((NSWindow *)settings, false, true);
+        assert(settings.collectionBehavior == NSWindowCollectionBehaviorParticipatesInCycle);
+
         observe_pet_exposure((NSWindow *)pet);
         NSNotificationCenter *app = NSNotificationCenter.defaultCenter;
         [app postNotificationName:NSWindowDidChangeOcclusionStateNotification object:PetWindowStub.new];

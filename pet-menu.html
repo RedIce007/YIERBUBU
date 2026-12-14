@@ -7,7 +7,8 @@
   <script type="module" src="/src/petMenu.ts"></script>
 </head>
 <body>
-  <div class="menu-stage" id="menu-stage">
+  <!-- WebKit can paint before the module knows the direction and character. Keep layout measurable. -->
+  <div class="menu-stage" id="menu-stage" style="visibility: hidden">
     <div role="menu" aria-label="桌宠快捷菜单" class="menu-panel menu-root" id="menu-root">
       <button role="menuitem" type="button" data-action="settings">设置…</button>
       <hr>

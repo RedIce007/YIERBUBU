@@ -6,7 +6,7 @@ use crate::desktop::{run_menu_action, MenuAction};
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
 extern "C" {
-    fn set_pet_overlay(window: *mut std::ffi::c_void, enabled: bool);
+    fn set_pet_overlay(window: *mut std::ffi::c_void, enabled: bool, is_settings: bool);
     fn install_pet_dock_menu() -> bool;
     fn observe_pet_exposure(window: *mut std::ffi::c_void);
     fn pet_low_power_mode() -> bool;
@@ -39,7 +39,7 @@ pub fn set_overlay(window: &tauri::WebviewWindow, enabled: bool) -> tauri::Resul
     window.run_on_main_thread(move || {
         let result = target.ns_window().map(|native| {
             // SAFETY: `run_on_main_thread` executes on the AppKit main thread while `target` retains the live window.
-            unsafe { set_pet_overlay(native, enabled) };
+            unsafe { set_pet_overlay(native, enabled, target.label() == "settings") };
         });
         let _ = tx.send(result);
     })?;

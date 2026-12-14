@@ -257,7 +257,6 @@ function applyExpand(left: boolean) {
 }
 
 let closing = false;
-if (tauri) stage.style.visibility = 'hidden';
 
 async function syncWindowSize(metrics: MenuLayoutMetrics, layoutSeq: number): Promise<boolean> {
   const viewportWidth = window.innerWidth;
@@ -297,6 +296,7 @@ async function runRefreshPass(): Promise<boolean> {
 function refresh(): Promise<void> {
   if (!tauri) {
     measureMenuLayout();
+    stage.style.visibility = '';
     return Promise.resolve();
   }
   if (refreshInFlight) {
@@ -324,8 +324,12 @@ function refresh(): Promise<void> {
 function opened() {
   closing = false;
   closeSubmenus();
-  menuItems(rootMenu)[0]?.focus({ preventScroll: true });
-  void refresh().catch(console.error);
+  void refresh().then(() => {
+    // A hidden button cannot take focus. Don't steal it back from a submenu.
+    if (!closing && document.hasFocus() && document.activeElement === document.body) {
+      menuItems(rootMenu)[0]?.focus({ preventScroll: true });
+    }
+  }).catch(console.error);
 }
 
 function dismiss(action?: MenuActionPayload) {
