@@ -29,6 +29,10 @@ export interface PetPreferences {
   keyboardLayout: KeyboardLayout;
   updateMode: UpdateMode;
   restReminder: RestReminderPreferences;
+  /** 首次待机动作出现的等待时间（秒），默认 120。 */
+  idleDelaySecs: number;
+  /** 持续无操作多久后强制进入深睡眠（秒），默认 480。 */
+  deepSleepSecs: number;
 }
 
 export type PreferenceChange =

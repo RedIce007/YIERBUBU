@@ -28,6 +28,24 @@ const ranges = (['scale', 'opacity'] as const).map((kind) => ({
   input: document.querySelector<HTMLInputElement>(`#pet-${kind}`)!,
   output: document.querySelector<HTMLOutputElement>(`#${kind}-value`)!,
 }));
+const idleRanges = [
+  {
+    kind: 'idleDelaySecs' as const,
+    input: document.querySelector<HTMLInputElement>('#idle-delay-secs')!,
+    output: document.querySelector<HTMLOutputElement>('#idle-delay-secs-value')!,
+  },
+  {
+    kind: 'deepSleepSecs' as const,
+    input: document.querySelector<HTMLInputElement>('#deep-sleep-secs')!,
+    output: document.querySelector<HTMLOutputElement>('#deep-sleep-secs-value')!,
+  },
+];
+function formatSecs(secs: number): string {
+  if (secs < 60) return `${secs} 秒`;
+  const mins = secs / 60;
+  if (Number.isInteger(mins)) return `${mins} 分钟`;
+  return `${(secs / 60).toFixed(1)} 分钟`;
+}
 const deviceDirection = document.querySelector<HTMLSelectElement>('#device-direction')!;
 const keyboardLayout = document.querySelector<HTMLSelectElement>('#keyboard-layout')!;
 const autostartInput = document.querySelector<HTMLInputElement>('#autostart')!;
@@ -170,6 +188,11 @@ function displayPreferences(preferences: PetPreferences, overFullscreen?: boolea
   for (const { kind, input, output } of ranges) {
     input.value = String(preferences[kind]);
     displayPercentage(input, output);
+  }
+  for (const { kind, input, output } of idleRanges) {
+    input.value = String(preferences[kind]);
+    output.value = formatSecs(preferences[kind]);
+    input.setAttribute('aria-valuetext', formatSecs(preferences[kind]));
   }
   deviceDirection.value = String(preferences.devicesFacePet);
   keyboardLayout.value = isKeyboardLayout(preferences.keyboardLayout)
@@ -381,6 +404,25 @@ for (const { kind, input, output } of ranges) {
     queued = true;
     saving = saving.then(async () => {
       // 拖动快于设置更新时，跳过中间值，保留最后一次选择。
+      while (pending !== undefined) {
+        const value = pending;
+        pending = undefined;
+        await savePreference({ kind, value });
+      }
+      queued = false;
+    });
+  });
+}
+for (const { kind, input, output } of idleRanges) {
+  let pending: number | undefined;
+  let queued = false;
+  input.addEventListener('input', () => {
+    output.value = formatSecs(input.valueAsNumber);
+    input.setAttribute('aria-valuetext', formatSecs(input.valueAsNumber));
+    pending = input.valueAsNumber;
+    if (queued) return;
+    queued = true;
+    saving = saving.then(async () => {
       while (pending !== undefined) {
         const value = pending;
         pending = undefined;

@@ -112,6 +112,10 @@ struct Preferences {
     keyboard_layout: KeyboardLayout,
     update_mode: UpdateMode,
     rest_reminder: RestReminder,
+    /// 首次待机动作出现的等待时间（秒），默认 120s。
+    idle_delay_secs: u16,
+    /// 持续无操作多久后强制进入深睡眠（秒），默认 480s。
+    deep_sleep_secs: u16,
 }
 
 impl Default for Preferences {
@@ -126,6 +130,8 @@ impl Default for Preferences {
             keyboard_layout: KeyboardLayout::default(),
             update_mode: UpdateMode::Manual,
             rest_reminder: RestReminder::default(),
+            idle_delay_secs: 120,
+            deep_sleep_secs: 480,
         }
     }
 }
@@ -142,6 +148,8 @@ pub enum PreferenceChange {
     KeyboardLayout(KeyboardLayout),
     UpdateMode(UpdateMode),
     RestReminder(RestReminder),
+    IdleDelaySecs(u16),
+    DeepSleepSecs(u16),
     #[cfg(target_os = "macos")]
     OverFullscreen(bool),
 }
@@ -607,6 +615,18 @@ pub fn set_pet_preference(
                 .emit("pet-preferences", preferences)
                 .map_err(|error| error.to_string());
         }
+        PreferenceChange::IdleDelaySecs(value) => {
+            if value < 10 {
+                return Err("待机延迟至少为 10 秒".into());
+            }
+            file.saved.preferences.idle_delay_secs = value;
+        }
+        PreferenceChange::DeepSleepSecs(value) => {
+            if value < 30 {
+                return Err("深睡眠阈值至少为 30 秒".into());
+            }
+            file.saved.preferences.deep_sleep_secs = value;
+        }
         #[cfg(target_os = "macos")]
         PreferenceChange::OverFullscreen(value) => file.saved.macos_over_fullscreen = value,
     }
@@ -639,6 +659,8 @@ pub fn set_pet_preference(
             | PreferenceChange::KeyProjection(_)
             | PreferenceChange::DevicesFacePet(_)
             | PreferenceChange::KeyboardLayout(_)
+            | PreferenceChange::IdleDelaySecs(_)
+            | PreferenceChange::DeepSleepSecs(_)
     ) {
         app.emit("pet-preferences", preferences)
             .map_err(|error| error.to_string())?;

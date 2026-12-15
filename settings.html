@@ -121,6 +121,25 @@
             </fieldset>
             <p id="rest-reminder-rule">转椅摸鱼或偷偷玩手机时，重新计时。</p>
           </section>
+          <section aria-labelledby="idle-title">
+            <h2 id="idle-title">待机</h2>
+            <div class="range-row">
+              <div class="range-heading">
+                <label for="idle-delay-secs">首次待机出现</label>
+                <output id="idle-delay-secs-value" for="idle-delay-secs" aria-live="off">2 分钟</output>
+              </div>
+              <input type="range" id="idle-delay-secs" min="10" max="600" step="10" value="120" aria-valuetext="120 秒">
+              <div class="range-limits" aria-hidden="true"><span>10s</span><span>10 分钟</span></div>
+            </div>
+            <div class="range-row">
+              <div class="range-heading">
+                <label for="deep-sleep-secs">持续无操作多久后深睡眠</label>
+                <output id="deep-sleep-secs-value" for="deep-sleep-secs" aria-live="off">8 分钟</output>
+              </div>
+              <input type="range" id="deep-sleep-secs" min="30" max="1200" step="10" value="480" aria-valuetext="480 秒">
+              <div class="range-limits" aria-hidden="true"><span>30s</span><span>20 分钟</span></div>
+            </div>
+          </section>
         </fieldset>
         <p role="status" id="settings-status" hidden></p>
       </form>

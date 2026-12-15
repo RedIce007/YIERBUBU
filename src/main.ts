@@ -16,10 +16,13 @@ import { drawFishingFrame, fishingEntryFrame, fishingFrameMs } from './fishing';
 import { fishingChairMotion, fishingEnterMs, fishingHandoff } from './fishingChairMotion';
 import { mix, smoothStep } from './drawUtils';
 import {
-  bobaDurationMs, deepSleepIdleMs, deskIdleEnterMs, deskIdleExitPoseAt, deskIdleFrameMs, deskIdlePoseAt, idleDelayMs,
+  bobaDurationMs, deskIdleEnterMs, deskIdleExitPoseAt, deskIdleFrameMs, deskIdlePoseAt,
   isLateNight, shortIdleCooldownMs, teaDurationMs, shortIdleMaxMs, shortIdleMinMs, shortIdleTriggerChance, type DeskIdlePose,
   type IdleKind,
 } from './idleActions';
+/// 默认待机延迟 120 秒、默认深睡眠阈值 480 秒，首次加载偏好时会覆盖。
+let idleDelayMs = 2 * 60_000;
+let deepSleepIdleMs = 8 * 60_000;
 import { characterSwitchMs, drawCharacterSwitch, switchHoldUntil } from './characterSwitch';
 import { drawEntrance, entranceMs } from './entrance';
 import { drawExit, exitHoldUntil, exitMs } from './exit';
@@ -398,6 +401,8 @@ async function startBearScene(
       restPreferences = settings.preferences.restReminder ?? defaultRestReminder;
       workstation.devicesFacePet = settings.preferences.devicesFacePet;
       passThroughCursor = settings.passThroughCursor ?? null;
+      idleDelayMs = Math.max(10, settings.preferences.idleDelaySecs || 120) * 1_000;
+      deepSleepIdleMs = Math.max(30, settings.preferences.deepSleepSecs || 480) * 1_000;
       if (isKeyboardLayout(settings.preferences.keyboardLayout)) {
         workstation.keyboardLayout = settings.preferences.keyboardLayout;
         Object.assign(mouse, mouseHomeFor(workstation.keyboardLayout));
@@ -1870,6 +1875,8 @@ async function startBearScene(
     });
     void petWindow.listen<PetPreferences>('pet-preferences', ({ payload }) => {
       setBaseOpacity(payload.opacity);
+      idleDelayMs = Math.max(10, payload.idleDelaySecs || 120) * 1_000;
+      deepSleepIdleMs = Math.max(30, payload.deepSleepSecs || 480) * 1_000;
       if (workstation.devicesFacePet !== payload.devicesFacePet) {
         workstation.devicesFacePet = payload.devicesFacePet;
         const home = mouseHomeFor(workstation.keyboardLayout);
