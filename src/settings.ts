@@ -24,8 +24,16 @@ import {
   type PreferenceChange,
   type RestReminderPreferences,
   type UpdateMode,
+  type CameraTiming,
+  defaultCameraTiming,
+  normalizeCameraTiming,
 } from './desktopApi';
+import { getLanguage, isLanguage, setLanguage, t, translatePage } from './i18n';
 import { defaultKeyboardLayout, isKeyboardLayout } from './keyboard';
+import { cameraStatusKey, describeCameraStatus, readCameraStatus } from './presence/status';
+
+// Static text first, so the window never shows the other language once it appears.
+translatePage();
 
 const form = document.querySelector<HTMLFormElement>('#settings')!;
 const fields = document.querySelector<HTMLFieldSetElement>('#settings-fields')!;
@@ -35,6 +43,7 @@ const updateCheckAction = document.querySelector<HTMLButtonElement>('#update-che
 const updateCheckLatest = document.querySelector<HTMLSpanElement>('#update-check-latest')!;
 const updateMessage = document.querySelector<HTMLParagraphElement>('#update-message')!;
 const updateModeSelect = document.querySelector<HTMLSelectElement>('#update-mode')!;
+const languageSelect = document.querySelector<HTMLSelectElement>('#language')!;
 const ranges = (['scale', 'opacity'] as const).map((kind) => ({
   kind,
   input: document.querySelector<HTMLInputElement>(`#pet-${kind}`)!,
@@ -66,21 +75,28 @@ const appearanceAccessories = document.querySelector<HTMLDivElement>('#appearanc
 const importPackAction = document.querySelector<HTMLButtonElement>('#import-pack-action')!;
 const switchBuiltinAction = document.querySelector<HTMLButtonElement>('#switch-builtin-action')!;
 const packStatus = document.querySelector<HTMLParagraphElement>('#pack-status')!;
+const cameraPresenceInput = document.querySelector<HTMLInputElement>('input[name="cameraPresence"]')!;
+const cameraPresenceStatus = document.querySelector<HTMLParagraphElement>('#camera-presence-status')!;
+const cameraPresenceDiagnostics = document.querySelector<HTMLParagraphElement>('#camera-presence-diagnostics')!;
+const gazeCalibrateAction = document.querySelector<HTMLButtonElement>('#gaze-calibrate-action')!;
+const cameraTimingInputs = [...document.querySelectorAll<HTMLInputElement>('.camera-timing-input')];
+let savedCameraTiming: CameraTiming = { ...defaultCameraTiming };
+const gazeStatusLine = document.querySelector<HTMLParagraphElement>('#gaze-status')!;
 const characterPackList = document.querySelector<HTMLUListElement>('#character-pack-list')!;
 const linuxInputLabels: Record<LinuxInputStatus, string> = {
-  running: 'X11 全局键鼠同步已就绪，可通过桌宠右键菜单暂停。',
-  wayland: '当前为 Wayland 会话，仅响应桌宠窗口内的键鼠。要在其他应用输入时同步动作，请注销后在登录界面选择「Ubuntu on Xorg」。窗口置顶和位置恢复也可能受 Wayland 限制。',
-  unavailable: '无法启动全局键鼠同步。请确认使用「Ubuntu on Xorg」会话，并已安装 libx11-6 和 libxi6，然后重新打开应用。',
+  running: 'X11 global keyboard & mouse sync is ready. Pause it from the pet\'s right-click menu.',
+  wayland: 'This is a Wayland session, so the pet only responds to input inside its own window. To sync actions while typing in other apps, log out and choose "Ubuntu on Xorg" on the login screen. Always-on-top and position restore may also be limited by Wayland.',
+  unavailable: 'Unable to start global keyboard & mouse sync. Make sure you are using an "Ubuntu on Xorg" session with libx11-6 and libxi6 installed, then reopen the app.',
 };
 const macosInputLabels: Record<MacosInputStatus, { action?: string; detail: string }> = {
-  running: { action: '暂停', detail: '桌宠可在后台响应键鼠。' },
-  paused: { action: '恢复', detail: '全局键鼠同步已暂停。' },
+  running: { action: 'Pause', detail: 'The pet can respond to keyboard & mouse in the background.' },
+  paused: { action: 'Resume', detail: 'Global keyboard & mouse sync is paused.' },
   needsPermission: {
-    action: '请求授权',
-    detail: '请在系统设置的「隐私与安全性 → 输入监控」中允许 YIERBUBU。若系统提示，请重新打开应用。',
+    action: 'Request Access',
+    detail: 'Allow YIERBUBU in System Settings > Privacy & Security > Input Monitoring. If prompted, reopen the app.',
   },
-  unavailable: { action: '重试', detail: '暂时无法开启键鼠同步，请重试或重新打开应用。' },
-  unsupported: { detail: '全局键鼠同步需要 macOS 10.15 或更高版本。' },
+  unavailable: { action: 'Retry', detail: 'Unable to enable keyboard & mouse sync for now. Try again or reopen the app.' },
+  unsupported: { detail: 'Global keyboard & mouse sync requires macOS 10.15 or later.' },
 };
 let macosInputState: MacosInputStatus | undefined;
 let macosInputUpdating = false;
@@ -125,13 +141,13 @@ function formatPackError(error: unknown, fallback: string): string {
 
 function formatCapabilities(members: readonly [MemberSummary, MemberSummary]): string {
   const triggerLabels: Record<string, string> = {
-    pointer: '手势互动',
-    menu: '右键菜单',
-    idle: '待机',
-    random: '随机',
-    restReminder: '休息提醒',
-    entrance: '入场',
-    exit: '退场',
+    pointer: 'Gestures',
+    menu: 'Right-click menu',
+    idle: 'Idle',
+    random: 'Random',
+    restReminder: 'Rest reminder',
+    entrance: 'Entrance',
+    exit: 'Exit',
   };
   const found = new Set<string>();
   let menuCount = 0;
@@ -139,16 +155,16 @@ function formatCapabilities(members: readonly [MemberSummary, MemberSummary]): s
   for (const m of members) {
     menuCount += m.menuActions?.length ?? 0;
     accessoryCount += m.accessories?.length ?? 0;
-    for (const t of m.supportedTriggers ?? []) {
-      found.add(t);
+    for (const trigger of m.supportedTriggers ?? []) {
+      found.add(trigger);
     }
   }
-  const tags = ['基础动作（打字/鼠标/静坐/眨眼）'];
-  if (accessoryCount > 0) tags.push(`配饰 (${accessoryCount})`);
+  const tags = [t('Basic actions (typing / mouse / sitting / blinking)')];
+  if (accessoryCount > 0) tags.push(t('Accessories ({count})', { count: accessoryCount }));
   for (const key of ['pointer', 'menu', 'idle', 'random', 'restReminder', 'entrance', 'exit']) {
     if (!found.has(key)) continue;
-    if (key === 'menu' && menuCount > 0) tags.push(`右键菜单 (${menuCount})`);
-    else tags.push(triggerLabels[key]);
+    if (key === 'menu' && menuCount > 0) tags.push(t('Right-click menu ({count})', { count: menuCount }));
+    else tags.push(t(triggerLabels[key]));
   }
   return tags.join(' · ');
 }
@@ -236,7 +252,7 @@ function renderAppearanceAccessories(): void {
 
     const toggleRow = document.createElement('label');
     toggleRow.className = 'switch-row';
-    toggleRow.append(document.createTextNode(acc.label));
+    toggleRow.append(document.createTextNode(t(acc.label)));
     const checkbox = document.createElement('input');
     checkbox.type = 'checkbox';
     checkbox.checked = enabled;
@@ -255,13 +271,13 @@ function renderAppearanceAccessories(): void {
       if (models.length > 0) {
         const modelRow = document.createElement('label');
         modelRow.className = 'switch-row';
-        modelRow.append(document.createTextNode('型号'));
+        modelRow.append(document.createTextNode(t('Model')));
         const select = document.createElement('select');
         select.dataset.accessoryModel = acc.id;
         for (const m of models) {
           const opt = document.createElement('option');
           opt.value = m.id;
-          opt.textContent = m.label;
+          opt.textContent = t(m.label);
           if (m.id === resolvedModel) opt.selected = true;
           select.append(opt);
         }
@@ -275,7 +291,7 @@ function renderAppearanceAccessories(): void {
       if (variants.length > 0) {
         const variantRow = document.createElement('label');
         variantRow.className = 'switch-row';
-        variantRow.append(document.createTextNode('颜色'));
+        variantRow.append(document.createTextNode(t('Color')));
 
         const controlWrap = document.createElement('span');
         controlWrap.className = 'accessory-select-wrap';
@@ -290,11 +306,11 @@ function renderAppearanceAccessories(): void {
 
         const select = document.createElement('select');
         select.dataset.accessoryVariant = acc.id;
-        select.setAttribute('aria-label', `${acc.label}颜色`);
+        select.setAttribute('aria-label', t('{name} color', { name: t(acc.label) }));
         for (const v of variants) {
           const opt = document.createElement('option');
           opt.value = v.id;
-          opt.textContent = v.label;
+          opt.textContent = t(v.label);
           if (v.id === resolvedVariant) opt.selected = true;
           select.append(opt);
         }
@@ -320,7 +336,7 @@ function renderCharacterPacks(): void {
   if (!installedPacks.length) {
     const empty = document.createElement('li');
     empty.className = 'pack-empty';
-    empty.textContent = '尚未导入外置角色包，可点击上方「导入 .ybpack」添加本地角色包。';
+    empty.textContent = t('No external character packs imported yet. Click "Import .ybpack" above to add a local pack.');
     characterPackList.append(empty);
     return;
   }
@@ -370,9 +386,11 @@ function renderCharacterPacks(): void {
     const uninstallBtn = document.createElement('button');
     uninstallBtn.type = 'button';
     uninstallBtn.className = 'pack-uninstall-btn';
-    uninstallBtn.textContent = isPackActive ? '使用中' : '卸载';
+    uninstallBtn.textContent = isPackActive ? t('In use') : t('Uninstall');
     uninstallBtn.disabled = packBusy || isPackActive;
-    uninstallBtn.title = isPackActive ? '请先切回内置角色或其他角色包后再卸载' : `卸载 ${pack.name}`;
+    uninstallBtn.title = isPackActive
+      ? t('Switch back to a built-in character or another pack before uninstalling')
+      : t('Uninstall {name}', { name: pack.name });
     uninstallBtn.addEventListener('click', () => {
       void uninstallPack(pack);
     });
@@ -389,7 +407,7 @@ async function refreshInstalledPacks(): Promise<void> {
     installedPacks = await tauri.core.invoke<PackSummary[]>('list_character_packs');
     renderCharacterPacks();
   } catch (error) {
-    showPackStatus(formatPackError(error, '读取已安装角色包失败。'), 'error');
+    showPackStatus(formatPackError(error, t('Failed to read installed character packs.')), 'error');
   }
 }
 
@@ -403,12 +421,12 @@ async function activateCharacterSelection(selection: CharacterRef): Promise<void
       selection,
     });
     if (res.status === 'deferred') {
-      showPackStatus('桌宠当前已隐藏，显示桌宠后生效。', 'info');
+      showPackStatus(t('The pet is currently hidden. Takes effect once the pet is shown.'), 'info');
     } else {
-      showPackStatus('正在切换角色…', 'info');
+      showPackStatus(t('Switching character…'), 'info');
     }
   } catch (error) {
-    showPackStatus(formatPackError(error, '切换角色失败。'), 'error');
+    showPackStatus(formatPackError(error, t('Failed to switch character.')), 'error');
   } finally {
     packBusy = false;
     importPackAction.disabled = false;
@@ -424,12 +442,12 @@ async function importPack(): Promise<void> {
   try {
     const pickedPath = await tauri.core.invoke<string | null>('pick_character_pack_file');
     if (!pickedPath) return;
-    showPackStatus('正在校验并导入角色包…', 'info');
+    showPackStatus(t('Verifying and importing character pack…'), 'info');
     const summary = await tauri.core.invoke<PackSummary>('install_character_pack', { path: pickedPath });
     await refreshInstalledPacks();
-    showPackStatus(`已导入角色包「${summary.name}」，点击下方成员即可启用。`, 'info');
+    showPackStatus(t('Imported character pack "{name}". Click a member below to use it.', { name: summary.name }), 'info');
   } catch (error) {
-    showPackStatus(formatPackError(error, '导入角色包失败。'), 'error');
+    showPackStatus(formatPackError(error, t('Failed to import character pack.')), 'error');
   } finally {
     packBusy = false;
     importPackAction.disabled = false;
@@ -445,9 +463,9 @@ async function uninstallPack(pack: PackSummary): Promise<void> {
   try {
     await tauri.core.invoke('uninstall_character_pack', { packId: pack.id });
     await refreshInstalledPacks();
-    showPackStatus(`已卸载角色包「${pack.name}」。`, 'info');
+    showPackStatus(t('Uninstalled character pack "{name}".', { name: pack.name }), 'info');
   } catch (error) {
-    showPackStatus(formatPackError(error, '卸载角色包失败。'), 'error');
+    showPackStatus(formatPackError(error, t('Failed to uninstall character pack.')), 'error');
   } finally {
     packBusy = false;
     importPackAction.disabled = false;
@@ -475,7 +493,7 @@ function resetUpdateCheckButton(): void {
   updateCheckLatest.hidden = true;
   updateCheckAction.hidden = false;
   updateCheckAction.disabled = false;
-  updateCheckAction.textContent = '检查更新';
+  updateCheckAction.textContent = t('Check for Updates');
 }
 
 async function runUpdateCheck(): Promise<void> {
@@ -485,7 +503,7 @@ async function runUpdateCheck(): Promise<void> {
   updateCheckLatest.hidden = true;
   updateCheckAction.hidden = false;
   updateCheckAction.disabled = true;
-  updateCheckAction.textContent = '检查中…';
+  updateCheckAction.textContent = t('Checking…');
   try {
     const result = await tauri.core.invoke<ManualCheckResult>('check_for_updates');
     if (result.status === 'upToDate') {
@@ -494,15 +512,15 @@ async function runUpdateCheck(): Promise<void> {
       clearUpdateMessage();
     } else if (result.status === 'available') {
       resetUpdateCheckButton();
-      showUpdateMessage(`发现新版本 ${formatVersion(result.version)}`, 'info');
+      showUpdateMessage(t('New version available: {version}', { version: formatVersion(result.version) }), 'info');
     } else {
       resetUpdateCheckButton();
-      showUpdateMessage(result.message || '检查更新失败，请检查网络后重试', 'error');
+      showUpdateMessage(result.message || t('Update check failed. Check your network and try again.'), 'error');
     }
   } catch (error) {
     console.error('failed to check for updates', error);
     resetUpdateCheckButton();
-    showUpdateMessage('检查更新失败，请检查网络后重试', 'error');
+    showUpdateMessage(t('Update check failed. Check your network and try again.'), 'error');
   } finally {
     updateChecking = false;
   }
@@ -534,8 +552,8 @@ function showAutostartStatus(message: string, tone?: 'error'): void {
 function updateRestReminderOptions(): void {
   restReminderOptions.disabled = !restReminderEnabled.checked;
   restReminderRule.textContent = restReminderCondition.value === 'interval'
-    ? '按设定间隔提醒，摸鱼时继续计时。'
-    : '转椅摸鱼或偷偷玩手机时，重新计时。';
+    ? t('Remind at the set interval; the timer keeps running while slacking off.')
+    : t('The timer restarts when the pet spins in its chair or sneaks a look at its phone.');
 }
 
 function displayRestReminder(preferences: RestReminderPreferences): void {
@@ -554,6 +572,7 @@ function displayPreferences(preferences: PetPreferences, overFullscreen?: boolea
   keyboardLayout.value = isKeyboardLayout(preferences.keyboardLayout)
     ? preferences.keyboardLayout : defaultKeyboardLayout;
   updateModeSelect.value = isUpdateMode(preferences.updateMode) ? preferences.updateMode : 'manual';
+  languageSelect.value = isLanguage(preferences.language) ? preferences.language : getLanguage();
   macosOverFullscreen.hidden = overFullscreen === undefined;
   for (const input of form.querySelectorAll<HTMLInputElement>('input[type="radio"], input[type="checkbox"]')) {
     if (
@@ -576,6 +595,16 @@ function displayPreferences(preferences: PetPreferences, overFullscreen?: boolea
   renderAppearanceAccessories();
   savedRestReminder = preferences.restReminder ?? defaultRestReminder;
   displayRestReminder(savedRestReminder);
+  displayCameraStatus();
+  savedCameraTiming = normalizeCameraTiming(preferences.cameraTiming);
+  displayCameraTiming(savedCameraTiming);
+}
+
+function displayCameraTiming(timing: CameraTiming): void {
+  for (const input of cameraTimingInputs) {
+    const key = input.dataset.timing as keyof CameraTiming;
+    input.value = String(timing[key]);
+  }
 }
 
 function showError(message: string, error?: unknown): void {
@@ -587,7 +616,7 @@ function showError(message: string, error?: unknown): void {
 async function loadSettings(): Promise<void> {
   if (!tauri) {
     characterPacksPanel.hidden = true;
-    showError('请从桌宠打开设置。');
+    showError(t('Open Settings from the pet.'));
     return;
   }
   characterPacksPanel.hidden = false;
@@ -605,7 +634,9 @@ async function loadSettings(): Promise<void> {
       overFullscreen,
       linuxInput,
     } = await tauri.core.invoke<PetSettings>('get_pet_settings');
-    appVersionLabel.textContent = `当前版本 ${formatVersion(appVersion)}`;
+    // The page started in the cached language; follow the saved setting if they differ.
+    if (setLanguage(isLanguage(preferences.language) ? preferences.language : getLanguage())) translatePage();
+    appVersionLabel.textContent = t('Current version {version}', { version: formatVersion(appVersion) });
     currentGameMode = gameModeEnabled === true;
     activeSelection = characterSelection ?? legacyCharacterToRef(preferences.character);
     activeSelectionVersion = selectionVersion ?? 0;
@@ -617,14 +648,14 @@ async function loadSettings(): Promise<void> {
     gameModeAction.hidden = gameModeEnabled === true;
     gameModeActive.hidden = gameModeEnabled !== true;
     linuxInputStatus.hidden = linuxInput === undefined;
-    linuxInputStatus.textContent = linuxInput === undefined ? '' : linuxInputLabels[linuxInput];
+    linuxInputStatus.textContent = linuxInput === undefined ? '' : t(linuxInputLabels[linuxInput]);
     if (selectionFallbackReason) {
       showPackStatus(selectionFallbackReason, 'error');
     }
     await refreshInstalledPacks();
     fields.disabled = false;
   } catch (error) {
-    showError('读取设置失败。', error);
+    showError(t('Failed to read settings.'), error);
   }
 }
 
@@ -638,12 +669,12 @@ gameModeDialog.addEventListener('submit', async (event) => {
   event.preventDefault();
   fields.disabled = true;
   gameModeDialog.close();
-  gameModeStatus.textContent = '正在请求 Windows 管理员权限…';
+  gameModeStatus.textContent = t('Requesting Windows administrator permission…');
   try {
     await saving;
     await tauri.core.invoke('restart_in_game_mode');
   } catch (error) {
-    gameModeStatus.textContent = typeof error === 'string' ? error : '无法重启 YIERBUBU，请重试。';
+    gameModeStatus.textContent = typeof error === 'string' ? error : t('Unable to restart YIERBUBU. Please try again.');
     fields.disabled = false;
     gameModeAction.focus();
   }
@@ -655,8 +686,8 @@ function displayMacosInput(state: MacosInputStatus | undefined): void {
   if (state === undefined) return;
   const { action, detail } = macosInputLabels[state];
   macosInputAction.hidden = action === undefined;
-  macosInputAction.textContent = action ?? '';
-  macosInputStatus.textContent = detail;
+  macosInputAction.textContent = action === undefined ? '' : t(action);
+  macosInputStatus.textContent = t(detail);
 }
 
 async function updateMacosInput(enabled?: boolean): Promise<void> {
@@ -677,7 +708,7 @@ async function updateMacosInput(enabled?: boolean): Promise<void> {
       status.hidden = true;
     }
   } catch (error) {
-    showError(refreshing ? '读取键鼠同步状态失败。' : '更新键鼠同步状态失败。', error);
+    showError(t(refreshing ? 'Failed to read keyboard & mouse sync status.' : 'Failed to update keyboard & mouse sync status.'), error);
   } finally {
     macosInputUpdating = false;
     macosInputAction.disabled = false;
@@ -700,6 +731,9 @@ function preferenceFor(input: EventTarget | null): PreferenceChange | undefined 
   if (input === updateModeSelect && isUpdateMode(updateModeSelect.value)) {
     return { kind: 'updateMode', value: updateModeSelect.value };
   }
+  if (input === languageSelect && isLanguage(languageSelect.value)) {
+    return { kind: 'language', value: languageSelect.value };
+  }
   if (input === deviceDirection) return { kind: 'devicesFacePet', value: deviceDirection.value === 'true' };
   if (input === keyboardLayout && isKeyboardLayout(keyboardLayout.value)) {
     return { kind: 'keyboardLayout', value: keyboardLayout.value };
@@ -712,6 +746,8 @@ function preferenceFor(input: EventTarget | null): PreferenceChange | undefined 
       return { kind: 'alwaysOnTop', value: input.checked };
     case 'keyProjection':
       return { kind: 'keyProjection', value: input.checked };
+    case 'cameraPresence':
+      return { kind: 'cameraPresence', value: input.checked };
     case 'overFullscreen':
       return { kind: input.name, value: input.checked };
   }
@@ -729,7 +765,7 @@ async function updateAutostart(enabled: boolean, gameModeRequested: boolean): Pr
     autostartGameMode !== undefined &&
     !currentGameMode &&
     (gameModeRequested || autostartGameMode === true);
-  showAutostartStatus(mayRequestElevation ? '正在请求 Windows 管理员权限…' : '');
+  showAutostartStatus(mayRequestElevation ? t('Requesting Windows administrator permission…') : '');
   try {
     const result = await tauri.core.invoke<AutostartState>('set_autostart', {
       enabled,
@@ -741,7 +777,7 @@ async function updateAutostart(enabled: boolean, gameModeRequested: boolean): Pr
   } catch (error) {
     displayAutostart(autostartEnabled, autostartGameMode);
     showAutostartStatus(
-      typeof error === 'string' ? error : '更新开机自启动失败，请重试。',
+      typeof error === 'string' ? error : t('Failed to update launch at login. Please try again.'),
       'error',
     );
   } finally {
@@ -765,7 +801,7 @@ async function savePreference(change: PreferenceChange): Promise<boolean> {
     status.hidden = true;
     return true;
   } catch (error) {
-    showError('保存设置失败。', error);
+    showError(t('Failed to save settings.'), error);
     return false;
   }
 }
@@ -779,7 +815,7 @@ for (const { kind, input, output } of ranges) {
     if (queued) return;
     queued = true;
     saving = saving.then(async () => {
-      // 拖动快于设置更新时，跳过中间值，保留最后一次选择。
+      // When dragging outpaces settings updates, skip intermediate values and keep the last selection.
       while (pending !== undefined) {
         const value = pending;
         pending = undefined;
@@ -802,6 +838,22 @@ switchBuiltinAction.addEventListener('click', () => {
 
 form.addEventListener('submit', (event) => event.preventDefault());
 form.addEventListener('change', (event) => {
+  if (event.target instanceof HTMLInputElement && cameraTimingInputs.includes(event.target)) {
+    if (!event.target.reportValidity()) {
+      displayCameraTiming(savedCameraTiming);
+      return;
+    }
+    const value = { ...savedCameraTiming };
+    for (const input of cameraTimingInputs) {
+      const key = input.dataset.timing as keyof CameraTiming;
+      if (Number.isInteger(input.valueAsNumber)) value[key] = input.valueAsNumber;
+    }
+    saving = saving.then(async () => {
+      if (await savePreference({ kind: 'cameraTiming', value })) savedCameraTiming = value;
+      else displayCameraTiming(savedCameraTiming);
+    });
+    return;
+  }
   if (event.target === restReminderEnabled || event.target === restReminderMinutes || event.target === restReminderCondition) {
     if (event.target === restReminderMinutes && !restReminderMinutes.reportValidity()) {
       restReminderMinutes.value = String(savedRestReminder.minutes);
@@ -831,6 +883,10 @@ form.addEventListener('change', (event) => {
     if (ok && change.kind === 'updateMode' && change.value === 'auto') {
       void runUpdateCheck();
     }
+    if (change.kind === 'language') {
+      if (!ok) languageSelect.value = getLanguage();
+      else if (change.value && setLanguage(change.value)) location.reload();
+    }
   });
 });
 
@@ -848,4 +904,75 @@ void tauri?.window.getCurrentWindow().listen<CharacterSelectionSnapshot>('pet-ch
   renderCharacterPacks();
 }).catch(console.error);
 
+// Another window (or this one) changed the language: reload so every dynamic text is re-rendered.
+void tauri?.window.getCurrentWindow().listen<PetPreferences>('pet-preferences', ({ payload }) => {
+  if (isLanguage(payload.language) && setLanguage(payload.language)) location.reload();
+}).catch(console.error);
+
 void loadSettings();
+
+function displayCameraStatus(): void {
+  const snapshot = cameraPresenceInput.checked ? readCameraStatus() : null;
+  // Raw detector output (English) to help troubleshoot detection, e.g. from a screenshot.
+  const diagnostics = snapshot?.status === 'watching' ? snapshot.diagnostics ?? '' : '';
+  cameraPresenceDiagnostics.textContent = diagnostics ? t('Camera sees: {summary}', { summary: diagnostics }) : '';
+  cameraPresenceDiagnostics.hidden = diagnostics === '';
+  const gaze = describeGaze(snapshot);
+  gazeStatusLine.textContent = gaze.text;
+  if (gaze.error) gazeStatusLine.dataset.tone = 'error';
+  else delete gazeStatusLine.dataset.tone;
+  gazeCalibrateAction.disabled = !cameraPresenceInput.checked || snapshot?.status !== 'watching'
+    || snapshot?.gaze?.calibrating !== undefined;
+  const { text, error } = cameraPresenceInput.checked ? describeCameraStatus(snapshot) : { text: '', error: false };
+  cameraPresenceStatus.textContent = text;
+  cameraPresenceStatus.hidden = text === '';
+  if (error) cameraPresenceStatus.dataset.tone = 'error';
+  else delete cameraPresenceStatus.dataset.tone;
+}
+
+window.addEventListener('storage', (event) => {
+  if (event.key === cameraStatusKey) displayCameraStatus();
+});
+cameraPresenceInput.addEventListener('change', () => window.setTimeout(displayCameraStatus, 300));
+// Storage events are not guaranteed between separate native webviews, so also poll while visible.
+window.setInterval(() => {
+  if (!document.hidden) displayCameraStatus();
+}, 2_000);
+
+function describeGaze(snapshot: ReturnType<typeof readCameraStatus>): { text: string; error: boolean } {
+  if (!cameraPresenceInput.checked) return { text: t('Turn on the camera to use eye tracking.'), error: false };
+  const gaze = snapshot?.gaze;
+  if (gaze?.calibrating) {
+    return { text: t('Calibrating: look at the pet wherever it hops ({step}/{total})…', gaze.calibrating), error: false };
+  }
+  if (gaze?.message) return { text: t(gaze.message), error: true };
+  if (gaze?.ready) {
+    const text = t('Calibrated ({targets} spots, about ±{error} px). Stare at the pet for 3 s to get its attention.',
+      { targets: gaze.targets, error: gaze.error ?? '?' });
+    return { text: gaze.onPet ? `${text} ${t('You are looking at it now.')}` : text, error: false };
+  }
+  return { text: t('Not calibrated yet: click Calibrate, then look at the pet wherever it hops (about 20 s).'), error: false };
+}
+
+let gazeRequestTimer: number | undefined;
+
+gazeCalibrateAction.addEventListener('click', () => {
+  gazeCalibrateAction.disabled = true;
+  gazeStatusLine.textContent = t('Starting calibration…');
+  delete gazeStatusLine.dataset.tone;
+  // If the pet never reports progress, say so instead of silently doing nothing.
+  window.clearTimeout(gazeRequestTimer);
+  gazeRequestTimer = window.setTimeout(() => {
+    if (readCameraStatus()?.gaze?.calibrating) return;
+    gazeStatusLine.textContent = t('The pet did not start calibrating. Make sure it is shown and the camera is watching, then try again.');
+    gazeStatusLine.dataset.tone = 'error';
+    gazeCalibrateAction.disabled = false;
+  }, 6_000);
+  void tauri?.core.invoke('request_gaze_calibration').catch((error: unknown) => {
+    console.error(error);
+    window.clearTimeout(gazeRequestTimer);
+    gazeStatusLine.textContent = t('The pet did not start calibrating. Make sure it is shown and the camera is watching, then try again.');
+    gazeStatusLine.dataset.tone = 'error';
+    gazeCalibrateAction.disabled = false;
+  });
+});

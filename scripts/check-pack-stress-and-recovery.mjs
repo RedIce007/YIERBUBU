@@ -205,7 +205,7 @@ async function launchChrome(browserPath) {
   );
   const wsEndpoint = await new Promise((resolve, reject) => {
     let stderr = '';
-    const timeout = setTimeout(() => reject(new Error(`Timed out waiting for Chrome:\n${stderr}`)), 15000);
+    const timeout = setTimeout(() => reject(new Error(`Timed out waiting for Chrome:\n${stderr}`)), 60000);
     proc.stderr.on('data', (chunk) => {
       stderr += chunk.toString();
       const match = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
@@ -291,12 +291,12 @@ async function main() {
     manifest: {
       apiVersion: 1,
       id: 'example.limit',
-      name: '极限合法模型包',
+      name: 'Limit-legal model pack',
       version: '1.0.0',
       author: 'StressTester',
       members: [
-        { id: 'alpha', name: '阿尔法', model: 'characters/a.json' },
-        { id: 'beta', name: '贝塔', model: 'characters/b.json' },
+        { id: 'alpha', name: 'Alpha', model: 'characters/a.json' },
+        { id: 'beta', name: 'Beta', model: 'characters/b.json' },
       ],
     },
     models: {

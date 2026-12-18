@@ -48,8 +48,8 @@ function headHitAreaToRegions(area: HeadHitArea | null | undefined): readonly Hi
 export function createBuiltinPackRuntime(): PackRuntime {
   const instanceId = allocateRuntimeInstanceId();
   const members: readonly [MemberInfo, MemberInfo] = [
-    { id: BUILTIN_MEMBER_YIER, name: '一二', actions: BUILTIN_YIER_ACTIONS },
-    { id: BUILTIN_MEMBER_BUBU, name: '布布', actions: BUILTIN_BUBU_ACTIONS },
+    { id: BUILTIN_MEMBER_YIER, name: 'Yier', actions: BUILTIN_YIER_ACTIONS },
+    { id: BUILTIN_MEMBER_BUBU, name: 'Bubu', actions: BUILTIN_BUBU_ACTIONS },
   ];
 
   function deviceThemeFor(memberId: string): DeviceTheme {
@@ -157,7 +157,7 @@ export function createBuiltinPackRuntime(): PackRuntime {
     const area = drawBearScene(
       ctx, leftPaw, rightPaw, workstation, character, frame.facing, frame.headRub, frame.sweat,
       undefined, 1, deskIdle, false, deskIdle ? undefined : frame.gazeOffset, frame.typingOffset,
-      frame.cleanFrame ?? true, wearingHeadphones, hpColor,
+      frame.cleanFrame ?? true, wearingHeadphones, hpColor, frame.greet ?? 0,
     );
     return headHitAreaToRegions(area);
   }

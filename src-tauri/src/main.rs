@@ -4,6 +4,7 @@ use tauri::Manager;
 
 mod character_packs;
 mod desktop;
+mod i18n;
 #[cfg(target_os = "linux")]
 mod linux_presentation;
 #[cfg(target_os = "macos")]
@@ -77,6 +78,9 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             desktop::get_pet_settings,
+            desktop::pet_screen_geometry,
+            desktop::move_pet_window,
+            desktop::request_gaze_calibration,
             desktop::set_pet_preference,
             desktop::request_character_selection,
             desktop::set_character_selection,

@@ -1,7 +1,7 @@
 import './style.css';
 import { idleInterval, MotionCadence } from './renderCadence';
 import {
-  defaultKeyboardLayout, isKeyboardLayout, isMainTypingKey, keyAtPoint, keyForCode, keyPoint, keyPosition,
+  defaultKeyboardLayout, isKeyboardLayout, isMainTypingKey, keyAtPoint, keyForCode, keyLabelText, keyPoint, keyPosition,
   typingShiftFor, type Hand, type KeyboardLayout, type KeyPlacement,
 } from './keyboard';
 import {
@@ -42,20 +42,28 @@ import {
   showKeyProjection, type CanvasKeyProjection,
 } from './keyProjection';
 import {
-  defaultRestReminder, tauri,
+  defaultCameraTiming, normalizeCameraTiming, defaultRestReminder, tauri,
   type CharacterActivationRequest, type CharacterSelectionSnapshot, type PassThroughCursor,
-  type PetPreferences, type PetSettings, type ValidatedPackPayload,
+  type CameraTiming, type PetPreferences, type PetSettings, type ValidatedPackPayload,
 } from './desktopApi';
 import {
   drawRestReminderButton, drawRestReminderTitle, positionRestReminderButton, restReminderButtonDelayMs,
   restReminderResponseMs, restReminderSceneOffset, restReminderTitleFrameMs,
 } from './restReminder';
+import { CameraPresence, type CameraStatus } from './presence/cameraPresence';
+import type { ActivitySighting } from './presence/presenceTracker';
+import { publishCameraStatus, type GazeStatus } from './presence/status';
+import {
+  GazeModel, calibrationTargets, isLookingAt,
+  type GazeFeatures, type ScreenPoint, type ScreenRect,
+} from './presence/gaze';
+import { isLanguage, setLanguage, systemLanguage, t, translatePage } from './i18n';
 import {
   BUILTIN_AIRPODS_MAX_ID, accessoryStorageKey, isAirPodsMaxColor, type AirPodsMaxColor, type SavedAccessoryState,
 } from './accessories';
 import { actionRequiresHeadphonesOff, HeadphoneController } from './headphoneState';
 
-// 按键进度从 0 到 1。重敲时只需抬到接触点上方，不必整只爪子收回。
+// Key progress runs from 0 to 1. When re-pressing, the paw only needs to lift above the contact point, not retract fully.
 const contactProgress = 0.75;
 const repeatLiftProgress = 0.46;
 const repeatLiftSeconds = 0.065;
@@ -64,10 +72,10 @@ const keyPressSeconds = 0.098;
 const chordPressSeconds = 0.085;
 const mouseReachSeconds = 0.215;
 const fullTravelDistance = 130;
-// 悬停高度的趋近速率（每秒）与停敲后的悬停保持时长，避免单手连续敲键时另一只空闲爪反复起落抽搐。
+// Approach rate of the hover height (per second) and how long the hover holds after typing stops, so the idle paw doesn't twitch up and down while the other hand types continuously.
 const hoverRate = { raise: 14, release: 7 };
 const hoverHoldMs = 320;
-// 副键区（方向键 / 编辑区 / 小键盘）统一使用固定水平跟进位，避免同区连敲时角色随按键逐键左右挪动。
+// The secondary key area (arrows / editing block / numpad) uses one fixed horizontal follow position, so the character doesn't shift left and right key by key during repeated presses in that area.
 const sideZoneShift = 22;
 const mouseIdleDelayMs = 350;
 const activeMouseGraceMs = 120;
@@ -84,7 +92,9 @@ const fishingCycleStartMs = fishingEnterMs * fishingHandoff;
 const fishingEntryOffsetMs = 62;
 const passThroughHoverOpacity = 50;
 const passThroughHoverRecheckMs = 100;
-const restReminderAnnouncement = '休息时间到';
+function restReminderAnnouncement(): string {
+  return t('Time for a break');
+}
 
 type PetAction =
   | { kind: 'key' | 'backgroundKey'; code: string; down: boolean }
@@ -94,6 +104,34 @@ type PetAction =
   | { kind: 'reset' };
 
 const petWindow = tauri?.window.getCurrentWindow();
+// While the owner is away (camera), a nap only ends when the pet is clicked.
+const awayNapAfterMs = 3 * 60_000;
+// Caught slacking: the bears sweat for this long.
+const caughtSweatMs = 1_700;
+// Eye tracking: staring at the pet this long counts as "looking at it"…
+const stareMs = 3_000;
+// "Look back and smile" when you stare at them while they work.
+const greetMs = 1_800;
+const greetCooldownMs = 20_000;
+const gazeStorageKey = 'yierbubu.gaze.v1';
+const calibrationSettleMs = 1_200;
+const calibrationCollectMs = 1_600;
+
+function loadGazeModel(): GazeModel {
+  try {
+    const raw = localStorage.getItem(gazeStorageKey);
+    return raw ? GazeModel.fromJSON(JSON.parse(raw)) : new GazeModel();
+  } catch {
+    return new GazeModel();
+  }
+}
+
+// Where the camera saw the owner snacking → which built-in action the pet plays along with.
+function snackActionFor(activity: ActivitySighting): ShortIdleKind {
+  // A mug is hot tea; a bottle, a glass or anything we could not recognise is bubble tea.
+  if (activity.kind === 'drinking') return activity.label === 'cup' ? 'tea' : 'boba';
+  return activity.label === 'bowl' || activity.label === 'fork' || activity.label === 'spoon' ? 'noodle' : 'drumstick';
+}
 if (petWindow) document.documentElement.classList.add('desktop-pet');
 
 interface KeyMotion {
@@ -112,9 +150,9 @@ interface MouseButtonMotion {
 
 const mouseButtonOrder: readonly MouseButton[] = ['left', 'right', 'middle'];
 const mouseButtonLabels: Record<MouseButton, string> = {
-  left: '左键',
-  right: '右键',
-  middle: '滚轮键',
+  left: 'left button',
+  right: 'right button',
+  middle: 'wheel button',
 };
 
 function mouseButtonFromDom(button: number): MouseButton | undefined {
@@ -199,20 +237,35 @@ type IdleExit =
   | { kind: 'fishing'; at: number; elapsedMs: number }
   | { kind: 'desk'; at: number; from: DeskIdlePose; manual?: boolean };
 
+const characterNames: Record<Character, string> = { 一二: 'Yier', 布布: 'Bubu' };
+
+function characterName(character: Character): string {
+  return t(characterNames[character]);
+}
+
+// English keys for t(); translated when shown.
 const idleDescriptions: Record<IdleKind, string> = {
-  fishing: '正在摸鱼',
-  phone: '正在偷偷玩手机',
-  tea: '正在喝热茶',
-  boba: '正在喝珍珠奶茶',
-  noodle: '正在吃泡面',
-  drumstick: '正在吃鸡腿',
-  cheekRub: '正在揉脸',
-  stretch: '正在伸懒腰',
-  whistle: '正在吹口哨',
-  makeup: '正在补妆',
-  nosePick: '正在抠鼻屎',
-  sleep: '正在打瞌睡',
+  fishing: '{name} is slacking off',
+  phone: '{name} is sneaking a look at the phone',
+  tea: '{name} is drinking hot tea',
+  boba: '{name} is drinking bubble tea',
+  noodle: '{name} is eating cup noodles',
+  drumstick: '{name} is eating a drumstick',
+  cheekRub: '{name} is rubbing cheeks',
+  stretch: '{name} is stretching',
+  whistle: '{name} is whistling',
+  makeup: '{name} is touching up makeup',
+  nosePick: '{name} is picking nose',
+  sleep: '{name} is dozing off',
 };
+
+function idleDescription(character: Character, kind: IdleKind): string {
+  return t(idleDescriptions[kind], { name: characterName(character) });
+}
+
+function petCanvasTitle(): string {
+  return t('Hold the head to rub it, hold the left cheek to pinch it, drag the body or keyboard to move the pet, right-click to open the pet menu');
+}
 
 function idleEnterDuration(kind: IdleKind): number {
   return kind === 'fishing' ? fishingEnterMs : deskIdleEnterMs[kind];
@@ -224,9 +277,10 @@ const characters = document.querySelector<HTMLFieldSetElement>('#characters');
 const context = canvas?.getContext('2d');
 
 if (!canvas || !status || !context || !characters) {
-  throw new Error('一二和布布的画面需要 Canvas 2D、角色选择和按键状态提示。');
+  throw new Error(t('The Yier & Bubu scene requires Canvas 2D, a character selector and a key status indicator.'));
 }
 
+translatePage();
 void startBearScene(canvas, context, status, characters);
 
 function pressDepthAt(progress: number): number {
@@ -251,7 +305,7 @@ function updateHand(hand: HandMotion, target: HandTarget | null, seconds: number
     hand.travel = 0;
   }
 
-  // 落键前完成横移（连打快敲也在接触键帽前到位），转去拿鼠标时留出屈臂的时间。
+  // Finish the lateral shift before the key lands (even fast repeated typing arrives before touching the keycap), leaving time for the arm to bend when switching to the mouse.
   const travelSeconds = target.id === 'mouse' ? mouseReachSeconds
     : 0.028 + 0.016 * hand.keyDistance;
   hand.travel = Math.min(1, hand.travel + seconds / travelSeconds);
@@ -300,6 +354,10 @@ async function startBearScene(
   const canvasProjections: CanvasKeyProjection[] = [];
   let inputEnabled = true;
   let lowPowerMode = false;
+  // `?camera` in the browser preview turns the camera feature on; `?camera=sim` (dev) fakes it.
+  const cameraParam = new URLSearchParams(location.search).get('camera');
+  let cameraPresenceWanted = cameraParam !== null && cameraParam !== 'sim';
+  let cameraTiming: CameraTiming = { ...defaultCameraTiming };
   const cadence = new MotionCadence();
   let adaptive = false;
   const displayContext = ctx;
@@ -356,7 +414,7 @@ async function startBearScene(
     const probeCtx = probeCanvas.getContext('2d');
     if (!probeCtx) {
       probeCanvas.width = 0;
-      throw new Error('无法创建角色包试绘画布');
+      throw new Error(t('Unable to create the character pack test-render canvas'));
     }
     try {
       probeCtx.setTransform(probeCanvas.width / scene.width, 0, 0, probeCanvas.height / scene.height, 0, 0);
@@ -408,7 +466,7 @@ async function startBearScene(
   function startPetDragging(): void {
     if (!tauri) return;
     void tauri.core.invoke('start_pet_dragging').catch((error: unknown) => {
-      console.error('拖动桌宠窗口失败', error);
+      console.error('Failed to drag the pet window', error);
     });
   }
 
@@ -447,6 +505,16 @@ async function startBearScene(
         cadence.reset();
       }).catch(console.error);
       const settings = await core.invoke<PetSettings>('get_pet_settings');
+      // First, so the cached language the other windows start from stays in sync.
+      if (isLanguage(settings.preferences.language)) {
+        if (setLanguage(settings.preferences.language)) translatePage();
+      } else {
+        // First run (or settings from an older version): follow the system language and remember it,
+        // so the tray, Dock and other windows use it too.
+        const detected = systemLanguage();
+        if (setLanguage(detected)) translatePage();
+        void core.invoke('set_pet_preference', { change: { kind: 'language', value: detected } }).catch(console.error);
+      }
       adaptive = settings.lowPowerMode !== undefined;
       if (!powerEvent) lowPowerMode = settings.lowPowerMode ?? false;
       inputEnabled = settings.inputEnabled;
@@ -466,6 +534,8 @@ async function startBearScene(
         startupSelectionVersion = settings.selectionVersion ?? 1;
       }
       projectionEnabled = settings.preferences.keyProjection;
+      cameraPresenceWanted = settings.preferences.cameraPresence === true;
+      cameraTiming = normalizeCameraTiming(settings.preferences.cameraTiming);
       accessoryStates = { ...(settings.preferences.accessories ?? {}) };
       const savedHp = accessoryStates[accessoryStorageKey('builtin', '', BUILTIN_AIRPODS_MAX_ID)];
       startupHeadphones = savedHp ? Boolean(savedHp.enabled) : Boolean(settings.preferences.headphones);
@@ -479,10 +549,10 @@ async function startBearScene(
       }
       setBaseOpacity(settings.preferences.opacity);
     } catch (error) {
-      console.error('读取桌宠设置失败', error);
+      console.error('Failed to read pet settings', error);
     }
     canvas.tabIndex = 0;
-    canvas.title = '按住头顶揉一揉，按住左脸颊捏一捏，拖动身体或键盘移动桌宠，右键打开桌宠菜单';
+    canvas.title = petCanvasTitle();
     canvas.addEventListener('contextmenu', (event) => {
       event.preventDefault();
       resetMouseButtons();
@@ -493,8 +563,8 @@ async function startBearScene(
         viewportWidth: window.innerWidth,
         viewportHeight: window.innerHeight,
       }).catch((error: unknown) => {
-        console.error('打开桌宠菜单失败', error);
-        status.textContent = '打开桌宠菜单失败';
+        console.error('Failed to open the pet menu', error);
+        status.textContent = t('Failed to open the pet menu');
       });
     });
   } else {
@@ -565,6 +635,45 @@ async function startBearScene(
   let activeIdle: { kind: IdleKind; startedAt: number; manual?: boolean } | null = null;
   let idleExit: IdleExit | null = null;
   let pendingSleep = false;
+  // Camera presence: the owner left the desk, and/or the pet fell asleep and only a click wakes it.
+  let ownerAway = false;
+  let napLocked = false;
+  // The camera sees the owner asleep at the desk (eyes closed for a while).
+  let ownerAsleep = false;
+  // The owner just came back while the pet was slacking: it keeps slacking for
+  // caughtDelayMs, ignoring keyboard & mouse, then notices it is being watched.
+  let noticing = false;
+  let ownerOnPhone = false;
+  // The owner's eyes have been closed for a few seconds: nobody is watching, so the pet slacks off.
+  let ownerEyesShut = false;
+  let caughtTimer: number | undefined;
+  let cameraDiagnostics = '';
+  // Eye tracking.
+  const gazeModel = loadGazeModel();
+  let lastGaze: { features: GazeFeatures; at: number } | null = null;
+  let gazeOnPet = false;
+  let lookingSince: number | null = null;
+  let lookMisses = 0;
+  let stareHandled = false;
+  let lastLookedAt = performance.now();
+  // Boss mode: not looked at for bossIdleMs, so the bears slack off even while the owner types.
+  let unwatchedSlacking = false;
+  let greetStartedAt: number | null = null;
+  // The owner smiles (at the bears): they smile back for as long as the owner keeps smiling.
+  let ownerSmiling = false;
+  let smileBack = false;
+  let lastGreetAt = -Infinity;
+  let petGeometry: { pet: ScreenRect; monitors: ScreenRect[] } | null = null;
+  let geometryRequestedAt = -Infinity;
+  let calibration: { step: number; total: number; collecting: boolean; target: ScreenPoint | null;
+    samples: { features: GazeFeatures; target: ScreenPoint }[] } | null = null;
+  let gazeMessage: string | undefined;
+  // Dragging the pet means looking at it: once it settles in its new spot, that spot is a sample too.
+  let lastPetPointerAt = -Infinity;
+  let dragSampleDueAt: number | null = null;
+  let cameraEnabled = false;
+  let cameraPresence: CameraPresence | null = null;
+  let cameraStatus: { status: CameraStatus; detail?: string } = { status: 'off' };
   let lastLongIdle: LongIdleKind | null = null;
   let lastShortIdleEndedAt = -Infinity;
   let shortIdleAttemptedForAt = -1;
@@ -806,7 +915,7 @@ async function startBearScene(
   }
 
   function pickLongIdle(now: number): IdleKind {
-    // 深夜（23:00–05:00）满 2 分钟或持续无操作满 8 分钟直接趴睡；常规时段在摸鱼与偷偷玩手机间轮换。
+    // Late at night (23:00-05:00), after 2 minutes, or after 8 minutes of inactivity, go straight to sleeping on the desk; at normal hours, alternate between slacking off and sneaking a look at the phone.
     if (isLateNight() || now - lastActivityAt >= deepSleepIdleMs) return 'sleep';
     const next: LongIdleKind = lastLongIdle
       ? (lastLongIdle === 'fishing' ? 'phone' : 'fishing')
@@ -853,13 +962,16 @@ async function startBearScene(
       const idleDue = actionRegistry.pickIdleAction(elapsed) !== vectorIdle ? 0 : (next?.afterMs ?? Infinity) - elapsed;
       return Math.min(blink, idleDue, actionRegistry.nextRandomCheckAt(now, lastActivityAt) - now);
     }
-    const longIdleAt = actionRegistry.hasIdleActions() ? lastActivityAt + idleDelayMs : Infinity;
+    const longIdleAt = actionRegistry.hasIdleActions() ? lastActivityAt + longIdleDelay() : Infinity;
     const shortIdleAt = actionRegistry.hasRandomActions() ? nextShortIdleAt() : Infinity;
     return Math.min(longIdleAt, shortIdleAt) - now;
   }
 
   function startIdle(kind: IdleKind, now: number, manual = false): void {
     activeIdle = manual ? { kind, startedAt: now, manual: true } : { kind, startedAt: now };
+    // With the camera feature on, every nap only ends with a click (pat / pinch) on the pet.
+    napLocked = kind === 'sleep' && cameraEnabled;
+    if (cameraEnabled) publishPresence();
     if ((kind === 'fishing' || kind === 'phone') && restPreferences.enabled && restPreferences.condition === 'noFishing') {
       restartRestTimer(now);
     }
@@ -867,7 +979,7 @@ async function startBearScene(
     clearKeyProjections();
     clearMouseClickEffects();
     updateSceneLabel();
-    status.textContent = restReminder?.phase === 'rubbing' ? restReminderAnnouncement : `${character}${idleDescriptions[kind]}`;
+    status.textContent = restReminder?.phase === 'rubbing' ? restReminderAnnouncement() : idleDescription(character, kind);
   }
 
   function beginIdleExit(now: number, queueSleep = false, keepManual = true): void {
@@ -881,10 +993,11 @@ async function startBearScene(
       const from = deskIdlePoseAt(activeIdle.kind, elapsedMs, character);
       idleExit = from ? { kind: 'desk', at: now, from, ...(manual ? { manual: true } : {}) } : null;
     }
-    const previousText = `${character}${idleDescriptions[activeIdle.kind]}`;
+    if (activeIdle.kind === 'sleep') napLocked = false;
+    const previousText = idleDescription(character, activeIdle.kind);
     activeIdle = null;
     pendingSleep = queueSleep;
-    if (status.textContent === previousText || status.textContent === restReminderAnnouncement) status.textContent = '';
+    if (status.textContent === previousText || status.textContent === restReminderAnnouncement()) status.textContent = '';
     updateSceneLabel();
   }
 
@@ -1007,7 +1120,7 @@ async function startBearScene(
       nativeFrameVisible = true;
     } catch (error) {
       nativeFrameEnabled = false;
-      console.error('呈现桌宠帧失败', error);
+      console.error('Failed to present the pet frame', error);
       if (nativeFrameVisible) {
         void tauri.core.invoke('present_pet_frame', new ArrayBuffer(0)).catch(console.error);
       }
@@ -1045,6 +1158,7 @@ async function startBearScene(
       rightPaw: right.pose,
       headRub,
       sweat: null,
+      greet: greetAmount(now),
       gazeOffset: typingGaze,
       typingOffset,
       cleanFrame: false,
@@ -1214,22 +1328,25 @@ async function startBearScene(
 
   function updateSceneLabel(): void {
     if (activeVectorRuntime) {
-      canvas.setAttribute('aria-label', runtimeHost.member.name);
+      canvas.setAttribute('aria-label', t(runtimeHost.member.name));
       return;
     }
-    const label = exitStartedAt !== null || pendingExit ? `${character}正在蹬桌下班`
-      : entranceStartedAt !== null ? `${character}正在从键盘后粗现`
-      : characterSwitch ? `${character}正在交接给${characterSwitch.to}`
-      : headphones.phase === 'puttingOn' ? `${character}正在戴上耳机`
-      : headphones.phase === 'takingOff' ? `${character}正在摘下耳机`
-      : cheekPinchGesture ? `${character}正在被捏脸`
+    const name = characterName(character);
+    const label = exitStartedAt !== null || pendingExit ? t('{name} is kicking off the desk to clock out', { name })
+      : entranceStartedAt !== null ? t('{name} is popping up from behind the keyboard', { name })
+      : characterSwitch ? t('{name} is handing over to {other}', { name, other: characterName(characterSwitch.to) })
+      : headphones.phase === 'puttingOn' ? t('{name} is putting on headphones', { name })
+      : headphones.phase === 'takingOff' ? t('{name} is taking off headphones', { name })
+      : cheekPinchGesture ? t("{name}'s cheek is being pinched", { name })
       : activeIdle === null
-        ? (headphones.isVisiblyWorn() ? `${character}戴着耳机坐在键盘和鼠标前` : `${character}坐在键盘和鼠标前`)
-        : `${character}${idleDescriptions[activeIdle.kind]}`;
+        ? (headphones.isVisiblyWorn()
+          ? t('{name} is sitting at the keyboard and mouse with headphones on', { name })
+          : t('{name} is sitting at the keyboard and mouse', { name }))
+        : idleDescription(character, activeIdle.kind);
     canvas.setAttribute('aria-label', label);
   }
 
-  // 出场动画只在这里结束：播完、切换角色或窗口隐藏时。
+  // The exit animation ends only here: when it finishes, the character is switched, or the window is hidden.
   function endEntrance(now = performance.now()): void {
     if (entranceStartedAt === null) return;
     entranceStartedAt = null;
@@ -1245,9 +1362,9 @@ async function startBearScene(
       syncActiveMember(legacyCharacterToRef(character).memberId);
       characterSwitch = null;
       updateSceneLabel();
-      status.textContent = `已选择${character}`;
+      status.textContent = t('Selected {name}', { name: characterName(character) });
     }
-    // 快速切回时先完成当前交接，再按最后一次选择继续。
+    // If switched back quickly, finish the current handoff first, then continue with the last selection.
     if (!characterSwitch && selectedCharacter !== character && !currentDeskIdleAt(now)
       && !isFishingVisible(fishingMotionAt(now))) {
       const targetMemberId = legacyCharacterToRef(selectedCharacter).memberId;
@@ -1257,7 +1374,7 @@ async function startBearScene(
         character = selectedCharacter;
         syncActiveMember(targetMemberId);
         updateSceneLabel();
-        status.textContent = `已选择${character}`;
+        status.textContent = t('Selected {name}', { name: characterName(character) });
         return;
       }
       // The current selection is authoritative even if it changed during take-off.
@@ -1269,7 +1386,7 @@ async function startBearScene(
       }
       characterSwitch = { to: selectedCharacter, startedAt: now };
       updateSceneLabel();
-      status.textContent = `正在切换到${selectedCharacter}`;
+      status.textContent = t('Switching to {name}', { name: characterName(selectedCharacter) });
     }
   }
 
@@ -1408,8 +1525,8 @@ async function startBearScene(
         render();
         return;
       }
-      // 移动鼠标时只记录时间，等到原来的定时器到期再按最新活动时间计算下一步。
-      if (now >= lastActivityAt + idleDelayMs) {
+      // On mouse move, only record the time; compute the next step from the latest activity time when the original timer expires.
+      if (now >= lastActivityAt + longIdleDelay()) {
         if (actionRegistry.hasIdleActions()) requestStartIdle(pickLongIdle(now), now, false);
       } else if (now >= nextShortIdleAt()) {
         shortIdleAttemptedForAt = lastActivityAt;
@@ -1435,8 +1552,10 @@ async function startBearScene(
     scheduleIdleTick(now);
   }
 
+  // Also true while the camera says the owner is away or the pet is in a locked nap:
+  // keyboard & mouse are then neither mirrored nor able to wake the pet.
   function isManualInteractionActive(): boolean {
-    return Boolean(activeIdle?.manual || (idleExit?.kind === 'desk' && idleExit.manual));
+    return Boolean(ownerAway || ownerEyesShut || unwatchedSlacking || napLocked || noticing || activeIdle?.manual || (idleExit?.kind === 'desk' && idleExit.manual));
   }
 
   function triggerInteraction(kind: ShortIdleKind): void {
@@ -1461,6 +1580,10 @@ async function startBearScene(
 
   function recordActivity(): void {
     if (!inputEnabled) return;
+    // Typing or moving the mouse proves the owner is here and awake, whatever the camera thinks.
+    noteOwnerInput();
+    // …but a nap only ends with a click on the pet, and in boss mode only a stare brings them back.
+    if (napLocked || unwatchedSlacking) return;
     if (activeVectorRuntime) {
       vectorIdle = undefined;
       if (activeVectorRuntime.controller.activeTimelineActionId && !vectorPointerGesture) {
@@ -1489,6 +1612,484 @@ async function startBearScene(
     if (!idleExit && idleTimer !== undefined && idleTimerAt > now + nextIdleWaitMs(now)) {
       scheduleIdleTick(now);
     }
+  }
+
+  /** Re-translate everything already on screen after the language changed. */
+  function applyLanguage(): void {
+    translatePage();
+    if (tauri) canvas.title = petCanvasTitle();
+    updateSceneLabel();
+    status.textContent = activeIdle === null ? ''
+      : restReminder?.phase === 'rubbing' ? restReminderAnnouncement() : idleDescription(character, activeIdle.kind);
+    // Keycap projections are pre-rendered with their legends; the keyboard layer rebuilds itself
+    // when it notices the language changed, and canvas labels are chosen per frame.
+    clearKeyProjections();
+    if (!isHidden()) render();
+  }
+
+  function presenceMood(): string | undefined {
+    // English keys: the settings window translates the mood into its own language.
+    if (napLocked && ownerAsleep) return 'You dozed off, so they are napping too.';
+    if (napLocked) return 'Napping until you click the pet.';
+    if (activeIdle?.manual && (activeIdle.kind === 'tea' || activeIdle.kind === 'boba')) return 'Having a drink with you.';
+    if (activeIdle?.manual && (activeIdle.kind === 'noodle' || activeIdle.kind === 'drumstick')) return 'Having a snack with you.';
+    if (ownerAway) return 'Slacking off while you are gone.';
+    if (ownerEyesShut) return 'Slacking off while your eyes are closed.';
+    if (unwatchedSlacking) return 'Slacking off: you have not looked at them for a while. Stare at them to catch them.';
+    if (ownerOnPhone && activeIdle?.kind === 'phone') return 'On the phone, just like you.';
+    if (smileBack) return 'Smiling back at you.';
+    return undefined;
+  }
+
+  function publishPresence(): void {
+    const mood = cameraStatus.status === 'watching' ? presenceMood() : undefined;
+    publishCameraStatus({
+      ...cameraStatus,
+      ...(cameraStatus.status === 'watching' ? { present: !ownerAway } : {}),
+      ...(mood ? { mood } : {}),
+      ...(cameraStatus.status === 'watching' && cameraDiagnostics ? { diagnostics: cameraDiagnostics } : {}),
+      gaze: gazeStatus(),
+    });
+  }
+
+  function longIdleDelay(): number {
+    // With the camera on, the owner sitting there without working counts as procrastinating sooner.
+    return cameraEnabled && !ownerAway ? Math.min(idleDelayMs, cameraTiming.idleSeconds * 1_000) : idleDelayMs;
+  }
+
+  function noteOwnerInput(): void {
+    if (!cameraEnabled) return;
+    if (cameraPresence) {
+      cameraPresence.noteInput();
+    } else {
+      // Simulated camera (dev): apply what the tracker would report.
+      if (ownerAway) handleOwnerBack();
+      if (ownerAsleep) handleOwnerAsleep(false);
+      if (ownerOnPhone) handleOwnerOnPhone(false);
+      if (ownerEyesShut) handleOwnerEyesShut(false);
+    }
+    // Back and already typing: caught red-handed right away.
+    if (noticing) noticeBeingWatched();
+  }
+
+  /** The owner is on their phone instead of working: so is the pet. */
+  function handleOwnerOnPhone(onPhone: boolean): void {
+    ownerOnPhone = onPhone;
+    const now = performance.now();
+    if (onPhone) {
+      if (napLocked || ownerAway || isManualInteractionActive() || activeVectorRuntime || isHidden()
+        || exitStartedAt !== null || characterSwitch || entranceStartedAt !== null) return;
+      if (activeIdle?.kind === 'phone') return;
+      if (!actionRegistry.hasIdleActions()) return;
+      finishRestReminder(now);
+      resetInput(true, true);
+      if (activeIdle) {
+        beginIdleExit(now, false, false);
+        idleExit = null;
+      }
+      requestStartIdle('phone', now, false);
+      render();
+      scheduleIdleTick(now);
+      scheduleMotion();
+    } else if (activeIdle?.kind === 'phone' && !activeIdle.manual && !ownerAway && !napLocked) {
+      // Put the phone away together.
+      wakeFromIdle(true);
+    }
+    publishPresence();
+  }
+
+  function cancelNoticing(): void {
+    window.clearTimeout(caughtTimer);
+    caughtTimer = undefined;
+    noticing = false;
+  }
+
+  function isSlackingOff(): boolean {
+    return Boolean((activeIdle && !activeIdle.manual && activeIdle.kind !== 'sleep') || (idleExit && !isManualInteractionActive()));
+  }
+
+  /** Caught slacking: break a sweat and scramble back to the keyboard. */
+  function noticeBeingWatched(): void {
+    cancelNoticing();
+    const wasSlacking = isSlackingOff();
+    if (napLocked || ownerAway || ownerEyesShut || isHidden() || exitStartedAt !== null) return;
+    if (!wasSlacking) return;
+    const now = performance.now();
+    wakeFromIdle(true);
+    // Reuse the "typing hard" sweat drop as a 2-second "oops, caught!" moment.
+    sweat = { startedAt: now, lastPressAt: now + caughtSweatMs };
+    scheduleMotion();
+    publishPresence();
+  }
+
+  /** The camera sees the owner asleep at the desk: the pet dozes off too (and stays asleep until clicked). */
+  function handleOwnerAsleep(asleep: boolean): void {
+    ownerAsleep = asleep;
+    // Never doze off in the middle of eating or drinking along with the owner.
+    if (asleep && !napLocked && !ownerAway && cameraEnabled && !activeVectorRuntime && !isHidden() && !activeIdle?.manual
+      && exitStartedAt === null && !characterSwitch) {
+      cancelNoticing();
+      const now = performance.now();
+      endEntrance(now);
+      finishRestReminder(now);
+      stopCheekPinch(true);
+      resetInput(true, true);
+      lastActivityAt = now;
+      if (activeIdle) {
+        // Finish the current pose first; the sleep starts after the exit animation.
+        beginIdleExit(now, true, false);
+      } else {
+        idleExit = null;
+        requestStartIdle('sleep', now, false);
+        render();
+      }
+      scheduleIdleTick(now);
+      scheduleMotion();
+    }
+    publishPresence();
+  }
+
+  /** The camera lost the owner: stop mirroring input and start slacking off right away. */
+  function handleOwnerAway(): void {
+    if (ownerAway) return;
+    cancelNoticing();
+    ownerAway = true;
+    // Slack off now; nap after awayNapAfterMs.
+    startSlackingUnwatched(performance.now(), awayNapAfterMs);
+    publishPresence();
+  }
+
+  /** Nobody is watching (owner away or eyes shut): stop mirroring input and slack off right away. */
+  function startSlackingUnwatched(now: number, napAfterMs: number | null): void {
+    if (napLocked || isHidden() || exitStartedAt !== null) return;
+    resetInput(true, true);
+    // Pretend the desk has been quiet long enough for a long idle now (and, if asked, a nap later).
+    const quietFor = napAfterMs === null ? longIdleDelay() : deepSleepIdleMs - napAfterMs;
+    lastActivityAt = Math.min(lastActivityAt, now - quietFor);
+    vectorIdle = undefined;
+    if (!activeIdle && !idleExit && !pendingSleep) scheduleIdleTick(now);
+  }
+
+  /** The owner closed their eyes for a few seconds (slack off) or opened them again (notice in 3 s). */
+  function handleOwnerEyesShut(shut: boolean): void {
+    if (ownerEyesShut === shut) return;
+    ownerEyesShut = shut;
+    if (shut) {
+      cancelNoticing();
+      if (!ownerAway) startSlackingUnwatched(performance.now(), null);
+    } else if (!ownerAway) {
+      startNoticing();
+    }
+    publishPresence();
+  }
+
+  /** The owner is back. A slacking pet gets back to work; a napping pet keeps sleeping. */
+  function handleOwnerBack(): void {
+    if (!ownerAway) return;
+    ownerAway = false;
+    if (!ownerEyesShut) startNoticing();
+    publishPresence();
+  }
+
+  function gazeStatus(): GazeStatus {
+    return {
+      ready: gazeModel.ready,
+      targets: gazeModel.calibrationTargets,
+      ...(gazeModel.error !== null ? { error: Math.round(gazeModel.error) } : {}),
+      ...(calibration ? { calibrating: { step: calibration.step + 1, total: calibration.total } } : {}),
+      ...(gazeMessage ? { message: gazeMessage } : {}),
+      onPet: gazeOnPet,
+    };
+  }
+
+  function saveGazeModel(): void {
+    try {
+      localStorage.setItem(gazeStorageKey, JSON.stringify(gazeModel));
+    } catch {
+      // Calibration is only lost for the next start.
+    }
+  }
+
+  async function refreshGeometry(): Promise<typeof petGeometry> {
+    if (!tauri) return null;
+    geometryRequestedAt = performance.now();
+    try {
+      const before = petGeometry?.pet;
+      petGeometry = await tauri.core.invoke<{ pet: ScreenRect; monitors: ScreenRect[] }>('pet_screen_geometry');
+      const after = petGeometry.pet;
+      const now = performance.now();
+      if (before && !calibration && Math.hypot(after.x - before.x, after.y - before.y) > 40
+        && now - lastPetPointerAt < 15_000) {
+        dragSampleDueAt = now + 700;
+      }
+    } catch (error) {
+      console.error('Failed to read the pet window position', error);
+    }
+    return petGeometry;
+  }
+
+  function petCenter(): ScreenPoint | null {
+    const pet = petGeometry?.pet;
+    return pet ? { x: pet.x + pet.width / 2, y: pet.y + pet.height / 2 } : null;
+  }
+
+  /** Twice a second: where is the owner looking? Staring at the pet for stareMs is "looking at it". */
+  function handleGaze(features: GazeFeatures | null): void {
+    const now = performance.now();
+    if (features) lastGaze = { features, at: now };
+    if (calibration) {
+      if (calibration.collecting && features && calibration.target) {
+        calibration.samples.push({ features, target: calibration.target });
+      }
+      return;
+    }
+    if (now - geometryRequestedAt > 1_000) void refreshGeometry();
+    if (dragSampleDueAt !== null && now >= dragSampleDueAt && features) {
+      const center = petCenter();
+      if (center) {
+        gazeModel.addClick(features, center);
+        saveGazeModel();
+      }
+      dragSampleDueAt = null;
+    }
+    const point = features ? gazeModel.predict(features) : null;
+    const rect = petGeometry?.pet;
+    const looking = Boolean(point && rect && isLookingAt(point, rect, gazeModel.error));
+    gazeOnPet = looking;
+    if (looking) {
+      lookingSince ??= now;
+      lookMisses = 0;
+      lastLookedAt = now;
+    } else if (++lookMisses >= 2) {
+      lookingSince = null;
+      stareHandled = false;
+    }
+    if (lookingSince !== null && !stareHandled && now - lookingSince >= stareMs) {
+      stareHandled = true;
+      handleStare();
+    }
+    checkBossMode(now);
+  }
+
+  /** The owner stared at the bears for a few seconds. */
+  function handleStare(): void {
+    const now = performance.now();
+    lastLookedAt = now;
+    if (napLocked || ownerAway || ownerEyesShut || isHidden() || exitStartedAt !== null) return;
+    if (unwatchedSlacking || noticing || isSlackingOff()) {
+      // Caught slacking.
+      unwatchedSlacking = false;
+      noticeBeingWatched();
+      return;
+    }
+    // Working: look back and smile (not while they eat, drink, switch or rub cheeks).
+    if (activeIdle || idleExit || characterSwitch || entranceStartedAt !== null || restReminder) return;
+    if (now - lastGreetAt < greetCooldownMs) return;
+    greetStartedAt = now;
+    lastGreetAt = now;
+    scheduleMotion();
+    publishPresence();
+  }
+
+  /** The owner smiles: the bears smile back (only if they are looking at the pet, once eye tracking is set up). */
+  function handleOwnerSmiling(smiling: boolean): void {
+    ownerSmiling = smiling;
+    const now = performance.now();
+    if (smiling) {
+      const atThePet = !gazeModel.ready || now - lastLookedAt <= 1_500;
+      if (atThePet && !napLocked && !activeIdle && !idleExit && !characterSwitch && !restReminder
+        && entranceStartedAt === null && exitStartedAt === null && !isHidden()) {
+        smileBack = true;
+        if (greetStartedAt === null) greetStartedAt = now;
+        scheduleMotion();
+      }
+    } else if (smileBack) {
+      smileBack = false;
+      // Relax: fade out over the last part of the greeting.
+      if (greetStartedAt !== null) greetStartedAt = now - (greetMs - 350);
+      scheduleMotion();
+    }
+    publishPresence();
+  }
+
+  function checkBossMode(now: number): void {
+    if (!gazeModel.ready || !cameraEnabled || unwatchedSlacking || ownerAway || ownerEyesShut || napLocked
+      || isHidden() || exitStartedAt !== null || isManualInteractionActive() || calibration) return;
+    // Not looked at for this long (once calibrated): slack off even while the owner types.
+    if (now - lastLookedAt < cameraTiming.unwatchedSeconds * 1_000) return;
+    unwatchedSlacking = true;
+    startSlackingUnwatched(now, null);
+    publishPresence();
+  }
+
+  /** 0 … 1 … 0 over greetMs while the bears smile back at the owner. */
+  function greetAmount(now: number): number | undefined {
+    if (greetStartedAt === null) return undefined;
+    const elapsed = now - greetStartedAt;
+    // Smiling back at a smiling owner: hold the smile until they stop.
+    if (smileBack && !activeIdle && !idleExit) return Math.min(1, elapsed / 250);
+    if (elapsed >= greetMs || activeIdle || idleExit) {
+      greetStartedAt = null;
+      return undefined;
+    }
+    return Math.min(1, elapsed / 250, (greetMs - elapsed) / 350);
+  }
+
+  function showCalibrationLabel(text: string | null): void {
+    let label = document.querySelector<HTMLDivElement>('#gaze-calibration');
+    if (!text) {
+      label?.remove();
+      return;
+    }
+    if (!label) {
+      label = document.createElement('div');
+      label.id = 'gaze-calibration';
+      label.setAttribute('role', 'status');
+      document.body.append(label);
+    }
+    label.textContent = text;
+  }
+
+  const wait = (ms: number) => new Promise<void>(resolve => window.setTimeout(resolve, ms));
+
+  /** Hop the pet around the screens; the owner looks at it at each spot. */
+  async function runGazeCalibration(): Promise<void> {
+    if (calibration) return;
+    if (!tauri || !cameraPresence?.isRunning || cameraStatus.status !== 'watching') {
+      gazeMessage = 'Turn on Camera Presence and wait until the camera is watching, then try again.';
+      publishPresence();
+      return;
+    }
+    const geometry = await refreshGeometry();
+    if (!geometry || !geometry.monitors.length) {
+      gazeMessage = 'Could not read the screen layout.';
+      publishPresence();
+      return;
+    }
+    const { core } = tauri;
+    const home = { x: geometry.pet.x, y: geometry.pet.y };
+    const { width, height } = geometry.pet;
+    const targets = calibrationTargets(geometry.monitors);
+    calibration = { step: 0, total: targets.length, collecting: false, target: null, samples: [] };
+    gazeMessage = undefined;
+    const current = calibration;
+    try {
+      for (let step = 0; step < targets.length; step++) {
+        const target = targets[step]!;
+        current.step = step;
+        current.collecting = false;
+        await core.invoke('move_pet_window', { x: target.x - width / 2, y: target.y - height / 2 });
+        showCalibrationLabel(t('Look at me! {step}/{total}', { step: step + 1, total: targets.length }));
+        publishPresence();
+        await wait(calibrationSettleMs);
+        // The system may have nudged the window (screen edges): use where it really is.
+        await refreshGeometry();
+        current.target = petCenter() ?? target;
+        current.collecting = true;
+        await wait(calibrationCollectMs);
+      }
+    } catch (error) {
+      console.error('Gaze calibration failed', error);
+    } finally {
+      current.collecting = false;
+      showCalibrationLabel(null);
+      await core.invoke('move_pet_window', home).catch(console.error);
+      void refreshGeometry();
+    }
+    const ok = gazeModel.setCalibration(current.samples);
+    saveGazeModel();
+    calibration = null;
+    lastLookedAt = performance.now();
+    gazeMessage = ok ? undefined : 'Calibration did not get enough good samples. Keep your face in view and try again.';
+    publishPresence();
+  }
+
+  /** Someone is watching again: keep slacking for a few seconds (setting), then get caught. */
+  function startNoticing(): void {
+    lastLookedAt = performance.now();
+    if (!napLocked && !isHidden() && exitStartedAt === null && cameraEnabled) {
+      // Keep slacking for a moment before realising someone is watching.
+      noticing = true;
+      window.clearTimeout(caughtTimer);
+      caughtTimer = window.setTimeout(noticeBeingWatched, cameraTiming.noticeSeconds * 1_000);
+    } else if (!napLocked && !isHidden() && exitStartedAt === null) {
+      wakeFromIdle();
+    }
+    publishPresence();
+  }
+
+  /** A click on the pet: the only thing that ends a locked nap. */
+  function wakeByTouch(): void {
+    cancelNoticing();
+    unwatchedSlacking = false;
+    lastLookedAt = performance.now();
+    napLocked = false;
+    ownerAway = false;
+    cameraPresence?.markPresent();
+    finishRestReminder(performance.now());
+    wakeFromIdle(true);
+    publishPresence();
+  }
+
+  /** The owner is eating or drinking on camera: play along for at least one full loop. */
+  function handleOwnerSnack(activity: ActivitySighting): void {
+    if (ownerAway || napLocked || activeVectorRuntime || isHidden() || exitStartedAt !== null) return;
+    // A snack already playing finishes its full loop first; a new one starts if they are still at it.
+    if (isManualInteractionActive()) return;
+    triggerInteraction(snackActionFor(activity));
+    publishPresence();
+  }
+
+  /** `simulate` (dev only) turns the behaviour on without opening a camera; drive it via `petPresence`. */
+  function setCameraPresence(enabled: boolean, simulate = false): void {
+    if (enabled === cameraEnabled) return;
+    cameraEnabled = enabled;
+    if (!enabled) {
+      const camera = cameraPresence;
+      cameraPresence = null;
+      camera?.stop();
+      cameraStatus = { status: 'off' };
+      napLocked = false;
+      ownerAsleep = false;
+      ownerOnPhone = false;
+      ownerEyesShut = false;
+      unwatchedSlacking = false;
+      gazeOnPet = false;
+      ownerSmiling = false;
+      smileBack = false;
+      cameraDiagnostics = '';
+      handleOwnerBack();
+      cancelNoticing();
+      publishPresence();
+      return;
+    }
+    if (simulate) {
+      cameraStatus = { status: 'watching' };
+      publishPresence();
+      return;
+    }
+    cameraPresence = new CameraPresence({
+      onPresence: present => (present ? handleOwnerBack() : handleOwnerAway()),
+      onActivity: handleOwnerSnack,
+      onOwnerAsleep: handleOwnerAsleep,
+      onOwnerEyesShut: handleOwnerEyesShut,
+      onOwnerSmiling: handleOwnerSmiling,
+      onOwnerOnPhone: handleOwnerOnPhone,
+      onGaze: handleGaze,
+      onDiagnostics: (summary) => {
+        cameraDiagnostics = gazeModel.ready ? `${summary} · gaze ${gazeOnPet ? 'on pet' : 'elsewhere'}` : summary;
+        publishPresence();
+      },
+      onStatus: (next, detail) => {
+        cameraStatus = detail ? { status: next, detail } : { status: next };
+        // Without a working camera, never leave the pet stuck in "away".
+        if (next !== 'watching') handleOwnerBack();
+        publishPresence();
+      },
+    });
+    cameraPresence.setSuspended(isHidden());
+    cameraPresence.setEyesShutAfter(cameraTiming.eyesClosedSeconds * 1_000);
+    void cameraPresence.start();
   }
 
   function selectCharacter(next: Character): void {
@@ -1541,7 +2142,7 @@ async function startBearScene(
       mouseSwing = 0;
       return null;
     }
-    // 只在切入握鼠的首帧衔接当前抬爪高度，避免过渡弧的下压量反过来拖慢进度。
+    // Only on the first frame of switching to the mouse grip, match the current paw lift height, so the press-down of the transition arc doesn't slow progress.
     if (active && left.target !== 'mouse') mouseSwing = left.pose?.swing ?? 0;
     const duration = !active && typing ? keyPressSeconds : mouseReachSeconds;
     const step = immediate ? 1 : seconds / duration;
@@ -1562,7 +2163,7 @@ async function startBearScene(
 
   function keyTarget(side: Hand, motion: KeyMotion | null): HandTarget | null {
     const { devicesFacePet, keyboardLayout } = workstation;
-    // 空闲爪保持稳定悬停，不再随另一只手的按键深度上下抖动；握鼠标时右爪随身体前倾搭在键盘后沿。
+    // The idle paw hovers steadily instead of bobbing with the other hand's key depth; while gripping the mouse, the right paw leans with the body onto the keyboard's back edge.
     const brace = side === 'right' && left.pose ? (left.pose.mouseGrip ?? 0) * left.pose.swing : 0;
     const hover = Math.max(0.78 * typingReady, 0.70 * brace);
     if (!motion) {
@@ -1572,7 +2173,7 @@ async function startBearScene(
     const depth = pressDepthAt(motion.progress);
     let aim: { x: number; y: number } = keyPoint(motion.key, depth, devicesFacePet, keyboardLayout);
     const swing = Math.min(1, motion.progress / contactProgress);
-    // 抬爪时尽早给另一爪让位，落爪时提前对准键帽，避免连敲 G、H 时挤在一起。
+    // Make room for the other paw early when lifting, and line up with the keycap early when landing, so G and H pressed in quick succession don't collide.
     const travel = motion.holds > 0 || motion.completingTap ? hover : typingReady;
     if (swing < travel) {
       const home = typingHover(side, typingOffset.x, brace);
@@ -1593,7 +2194,7 @@ async function startBearScene(
         (rightKey && !isMainTypingKey(rightKey.key)) || (leftKey && !isMainTypingKey(leftKey.key)) ? 'side'
         : leftKey || rightKey ? 'main'
         : typingZoneUntil > now ? typingZone : null;
-      // 主打字区与副键区（方向键/编辑区/小键盘）各固定一个坐姿中心，同区内单手或双手连续打字不再左右来回挪动。
+      // The main typing area and the secondary key area (arrows / editing block / numpad) each have a fixed sitting center, so one-handed or two-handed typing within an area no longer sways side to side.
       if (activeZone === 'main') {
         homeShift = typingShiftFor(keyboardLayout, devicesFacePet);
       } else if (activeZone === 'side') {
@@ -1623,7 +2224,7 @@ async function startBearScene(
     let activeKey: KeyPlacement | undefined;
     depths.clear();
     for (const [key, motion] of motions) {
-      // 左右以画面为准。正在握/动鼠标时左爪留在鼠标上，由右爪接管按键，避免鼠标凭空移动或无法同时操作。
+      // Left and right follow the screen. While gripping or moving the mouse, the left paw stays on it and the right paw takes over the keys, so the mouse never moves by itself or becomes impossible to operate together.
       if (mouseActive || keyPosition(key, workstation.devicesFacePet).hand === 'right') {
         rightKey = motion;
       } else if (needsPaw(motion) || left.target === key) {
@@ -1633,7 +2234,7 @@ async function startBearScene(
       const depth = pressDepthAt(motion.progress);
       if (depth > 0) depths.set(key, depth);
     }
-    // 松键回弹时保持原朝向，避免在连续敲键之间闪回左侧。
+    // On key release, keep the original facing to avoid flicking back to the left between consecutive key presses.
     if (activeKey || motions.size === 0) gazeKey = activeKey;
 
     const now = performance.now();
@@ -1641,13 +2242,13 @@ async function startBearScene(
     const rate = readyGoal ? hoverRate.raise : hoverRate.release;
     typingReady = approach(typingReady, readyGoal, immediate ? 1 : 1 - Math.exp(-rate * seconds), 0.008);
 
-    // 先更新身体侧移再算两爪目标，消除空闲爪悬停坐标落后一帧产生的微抖。
+    // Update the body's lateral shift before computing both paw targets, removing the slight jitter from idle paw hover coordinates lagging one frame.
     const bodyMoving = updateTypingPose(leftKey, rightKey, mouseActive, seconds, immediate);
     let grip: HandTarget | null = null;
     if (leftKey) mouseSwing = 0;
     else grip = mouseTarget(mouseActive, !!rightKey, seconds, immediate);
     const mouseMoving = grip !== null && mouseSwing !== (mouseActive ? 1 : 0);
-    // 右爪的支撑高度取决于本帧左爪的握鼠进度，先更新左爪。
+    // The right paw's support height depends on this frame's left paw mouse-grip progress, so update the left paw first.
     const leftMoving = updateHand(left, grip ?? keyTarget('left', leftKey), seconds);
     const rightMoving = updateHand(right, keyTarget('right', rightKey), seconds);
     return leftMoving || rightMoving || mouseMoving || bodyMoving || typingReady !== readyGoal;
@@ -1672,7 +2273,7 @@ async function startBearScene(
     const pinchDragBlend = immediate ? 1 : 1 - Math.exp(-(cheekPinchGesture ? 24 : 20) * seconds);
     cheekPinch.x = approach(cheekPinch.x, pinchX, pinchDragBlend, 0.1);
     cheekPinch.y = approach(cheekPinch.y, pinchY, pinchDragBlend, 0.1);
-    // 松手时先让脸颊顺着回弹落回第 0 帧，再平滑收回待机姿态。
+    // On release, let the cheek rebound to frame 0 first, then smoothly return to the idle pose.
     const settledToRest = cheekPinchGesture !== null || Math.hypot(cheekPinch.x, cheekPinch.y) < 10;
     const pinchAmountBlend = immediate ? 1 : 1 - Math.exp(-(cheekPinchGesture ? 14 : 13) * seconds);
     if (settledToRest) cheekPinch.amount = approach(cheekPinch.amount, pinchAmount, pinchAmountBlend, 0.005);
@@ -1684,18 +2285,18 @@ async function startBearScene(
 
   function updateKeyMotions(seconds: number): boolean {
     let keysMoving = false;
-    // 单敲留出抬腕的时间，多键同按时沿用较短的落键时长，让两爪能同时按实。
+    // A single tap leaves time to lift the wrist; with several keys pressed together, use the shorter press duration so both paws can press fully at once.
     const pressSeconds = inputs.size > 1 ? chordPressSeconds : keyPressSeconds;
     const releaseSeconds = motions.size > 1 ? keyPressSeconds : keyReleaseSeconds;
     for (const [key, motion] of motions) {
       const held = motion.holds > 0 ? 1 : 0;
-      // 即使在首帧前松手，短敲也会先碰一次键帽，再开始回弹。
+      // Even if released before the first frame, a short tap touches the keycap once before rebounding.
       if (motion.lifting) {
-        // 重敲同一个键时先离开键面，再落下第二拍。
+        // When re-pressing the same key, leave the key surface first, then land the second beat.
         motion.progress = Math.max(repeatLiftProgress, motion.progress - seconds / repeatLiftSeconds);
         motion.lifting = motion.progress > repeatLiftProgress;
       } else if (motion.completingTap || held) {
-        // 轻点已经松开时，让剩下的落爪动作加快，在下一键前完成这一拍。
+        // If a light tap has already been released, speed up the remaining landing motion to finish this beat before the next key.
         const speed = held ? 1 : 1 + 4 * motion.progress;
         motion.progress = Math.min(1, motion.progress + speed * seconds / pressSeconds);
         if (motion.progress === 1) motion.completingTap = false;
@@ -1736,7 +2337,7 @@ async function startBearScene(
     const handsMoving = updateScene(seconds);
     const idleEntering = !isHidden() && activeIdle !== null
       && time - activeIdle.startedAt < idleEnterDuration(activeIdle.kind);
-    const interacting = keysMoving || mouseButtonsMoving || handsMoving || sweat !== null
+    const interacting = keysMoving || mouseButtonsMoving || handsMoving || sweat !== null || greetStartedAt !== null
       || canvasProjections.length > 0 || mouseClickEffects.length > 0
       || Boolean(activeVectorRuntime?.controller.isAnimating);
     // Once exit has taken over, an interrupted switch or idle action must
@@ -1805,7 +2406,9 @@ async function startBearScene(
   }
 
   function updateInput(motion: KeyMotion): void {
-    status.textContent = `${character}${motion.holds > 0 ? '按下' : '松开'} ${motion.key.label} 键`;
+    status.textContent = t(motion.holds > 0 ? '{name} pressed {key}' : '{name} released {key}', {
+      name: characterName(character), key: keyLabelText(motion.key),
+    });
     scheduleMotion();
   }
 
@@ -1875,7 +2478,7 @@ async function startBearScene(
       if (fromKeyboard) scheduleMotion();
       return;
     }
-    // 鼠标已经停下后再敲键，及时收回鼠标爪恢复双手打字；若正在同步晃动鼠标则保留握鼠。
+    // Once the mouse has stopped, a key press quickly retracts the mouse paw to resume two-handed typing; if the mouse is still being shaken in sync, keep the mouse grip.
     if (mouseIdleTimer !== undefined && !hasHeldMouseButton() && performance.now() - lastMouseMoveAt > activeMouseGraceMs) {
       resetPointer();
     }
@@ -1963,7 +2566,9 @@ async function startBearScene(
         if (!fishingFrameVisible && !characterSwitch && entranceStartedAt === null && exitStartedAt === null) {
           addMouseClickEffect(mouseClickEffects, button, mouse, workstation.devicesFacePet, performance.now());
         }
-        status.textContent = `${character}点击鼠标${mouseButtonLabels[button]}`;
+        status.textContent = t('{name} clicked the mouse {button}', {
+          name: characterName(character), button: t(mouseButtonLabels[button]),
+        });
       }
       scheduleMotion();
       return;
@@ -1981,7 +2586,7 @@ async function startBearScene(
     const previousX = mouse.x;
     const previousY = mouse.y;
     if (wasIdle) clearTypingIdle();
-    // 换算桌面上的相对位移，在键盘左侧给鼠标留一小块活动范围；键鼠反向时轨迹同步旋转 180°。
+    // Convert to relative desktop displacement, leaving a small range of motion for the mouse to the left of the keyboard; with reversed keyboard & mouse, the trajectory rotates 180 degrees too.
     const home = mouseHomeFor(workstation.keyboardLayout);
     const direction = workstation.devicesFacePet ? -1 : 1;
     const dx = direction * deltaX * mouseScaleX;
@@ -2105,7 +2710,7 @@ async function startBearScene(
     const box = sample.bounds;
     const dx = (sample.clientX - box.left) * scene.width / box.width - gesture.start.x;
     const dy = (sample.clientY - box.top) * scene.height / box.height - gesture.start.y;
-    // 保留鼠标移动方向，限制拖出头部后颈部的摆幅。
+    // Keep the mouse movement direction and limit the neck swing once dragged out of the head.
     const scale = Math.max(1, Math.hypot(dx, dy) / headRubRadius);
     const x = dx / scale;
     const y = dy / scale;
@@ -2148,7 +2753,7 @@ async function startBearScene(
       cheekPinchGesture = null;
       if (canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
       canvas.classList.remove('head-rubbing');
-      if (status.textContent === `正在捏${character}的脸`) status.textContent = '';
+      if (status.textContent === t("Pinching {name}'s cheek", { name: characterName(character) })) status.textContent = '';
     }
     if (immediate) {
       const wasActive = cheekPinch.amount > 0;
@@ -2223,6 +2828,18 @@ async function startBearScene(
 
   canvas.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || (event.ctrlKey && navigator.platform.startsWith('Mac')) || exitStartedAt !== null || pendingExit) return;
+    // Clicking the pet means looking at it: a free calibration sample for the eye tracker.
+    const center = petCenter();
+    if (lastGaze && center && performance.now() - lastGaze.at < 1_500 && !calibration) {
+      gazeModel.addClick(lastGaze.features, center);
+      saveGazeModel();
+    }
+    lastLookedAt = performance.now();
+    lastPetPointerAt = performance.now();
+    if ((napLocked || ownerAway || noticing || unwatchedSlacking) && inputEnabled && !isHidden()) {
+      wakeByTouch();
+      return;
+    }
     if (!inputEnabled || isInteractionBlocked()) {
       if (event.isPrimary) startPetDragging();
       return;
@@ -2270,7 +2887,7 @@ async function startBearScene(
         clearMouseClickEffects(80);
         canvas.classList.remove('head-rub-hover');
         canvas.classList.add('head-rubbing');
-        status.textContent = `正在捏${character}的脸`;
+        status.textContent = t("Pinching {name}'s cheek", { name: characterName(character) });
         updateSceneLabel();
         scheduleMotion();
       } else if (event.isPrimary && event.pointerType === 'mouse' && canRub && isOnHead(point)) {
@@ -2282,7 +2899,7 @@ async function startBearScene(
         clearMouseClickEffects(80);
         canvas.classList.remove('head-rub-hover');
         canvas.classList.add('head-rubbing');
-        status.textContent = `正在揉${character}的头`;
+        status.textContent = t("Rubbing {name}'s head", { name: characterName(character) });
         scheduleMotion();
       } else if (event.isPrimary) {
         resetMouseButtons();
@@ -2310,7 +2927,7 @@ async function startBearScene(
     }
     release(`pointer:${event.pointerId}`);
     if (!nativeMouse && event.pointerType === 'mouse') {
-      // 指针取消时不一定带有具体键号，结束整次握鼠动作。
+      // A pointer cancel doesn't always carry a specific button, so end the whole mouse-grip action.
       if (event.type === 'pointercancel') {
         resetPointer();
         resetMouseButtons();
@@ -2349,7 +2966,7 @@ async function startBearScene(
 
   function clearInput(cancelGestures: boolean, resetNativeMouse: boolean): void {
     if (cancelGestures) finishVectorGesture(true);
-    // 失焦或进入独占动作时清空输入来源，避免按键一直停在按下的状态。
+    // On blur or when entering an exclusive action, clear the input sources so keys don't stay stuck in the pressed state.
     inputs.clear();
     motions.clear();
     typingStartedAt = -Infinity;
@@ -2388,7 +3005,7 @@ async function startBearScene(
         const builtinRt = createBuiltinPackRuntime();
         return builtinRt;
       }
-      if (!tauri) throw new Error('浏览器演示模式不支持加载外置角色包');
+      if (!tauri) throw new Error(t('Browser demo mode does not support loading external character packs'));
       const payload = await tauri.core.invoke<ValidatedPackPayload>('load_character_pack', {
         packId: selection.packId,
       });
@@ -2509,6 +3126,10 @@ async function startBearScene(
       setProjectionEnabled(payload.keyProjection);
       applyAccessoryPreferences(payload);
       setRestPreferences(payload.restReminder);
+      cameraTiming = normalizeCameraTiming(payload.cameraTiming);
+      cameraPresence?.setEyesShutAfter(cameraTiming.eyesClosedSeconds * 1_000);
+      setCameraPresence(payload.cameraPresence === true);
+      if (payload.language && setLanguage(payload.language)) applyLanguage();
     });
     void petWindow.listen<PassThroughCursor | null>('pet-pass-through-cursor', ({ payload }) => {
       passThroughCursor = payload;
@@ -2549,7 +3170,7 @@ async function startBearScene(
       } else if (payload.kind === 'key' || payload.kind === 'backgroundKey') {
         const source = `background:${payload.code}`;
         if (!payload.down) {
-          // 松开前可能已经把焦点切回桌宠。
+          // Focus may have returned to the pet before release.
           release(source);
         } else if (payload.kind === 'backgroundKey' || !document.hasFocus()) {
           const key = keyForCode(payload.code, workstation.keyboardLayout);
@@ -2576,6 +3197,9 @@ async function startBearScene(
       } else if (isShortIdle(payload.actionId)) {
         triggerInteraction(payload.actionId);
       }
+    });
+    void petWindow.listen('pet-gaze-calibrate', () => {
+      void runGazeCalibration();
     });
     void petWindow.listen('pet-exit', () => {
       if (exitStartedAt !== null || pendingExit) return;
@@ -2618,6 +3242,7 @@ async function startBearScene(
   }
   let hiddenLayerTimer: number | undefined;
   function syncVisibility(): void {
+    cameraPresence?.setSuspended(isHidden());
     window.clearTimeout(hiddenLayerTimer);
     hiddenLayerTimer = undefined;
     if (isHidden()) {
@@ -2695,6 +3320,31 @@ async function startBearScene(
   restartRestTimer(performance.now());
   updateSceneLabel();
   resizeCanvas();
+  setCameraPresence(cameraPresenceWanted || (import.meta.env.DEV && cameraParam === 'sim'), cameraParam === 'sim');
+  if (import.meta.env.DEV) {
+    // Dev-only hook to try the camera behaviours without a camera, e.g. from the devtools console.
+    Object.assign(window, {
+      petPresence: {
+        away: handleOwnerAway,
+        back: handleOwnerBack,
+        snack: (label = 'cup') => handleOwnerSnack({ kind: ['cup', 'bottle', 'wine glass'].includes(label) ? 'drinking' : 'eating', label }),
+        touch: () => (napLocked || ownerAway || noticing) && wakeByTouch(),
+        sleep: () => handleOwnerAsleep(true),
+        phone: (on = true) => handleOwnerOnPhone(on),
+        eyes: (shut = true) => handleOwnerEyesShut(shut),
+        stare: () => handleStare(),
+        smile: (on = true) => handleOwnerSmiling(on),
+        boss: () => {
+          // Pretend nobody looked at the bears for bossIdleMs (works without a calibrated tracker).
+          unwatchedSlacking = true;
+          startSlackingUnwatched(performance.now(), null);
+          publishPresence();
+        },
+        wake: () => handleOwnerAsleep(false),
+        state: () => ({ ownerAway, ownerEyesShut, napLocked, ownerAsleep, ownerOnPhone, noticing, idle: activeIdle?.kind ?? null, manual: Boolean(activeIdle?.manual), camera: cameraStatus.status }),
+      },
+    });
+  }
   if (entranceStartedAt !== null || headphones.isTransitioning()) scheduleMotion();
   updateIdleScene();
 }

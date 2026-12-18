@@ -240,7 +240,8 @@ h2 {
   font: inherit;
 }
 
-#rest-reminder-rule {
+#rest-reminder-rule,
+#camera-presence-rule {
   margin: 0 0 8px;
   color: #725347;
   font-size: 13px;
@@ -257,6 +258,61 @@ h2 {
   font-size: 13px;
 }
 
+.camera-timing-title {
+  margin: 4px 0 0;
+  color: #725347;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.camera-timing .switch-row {
+  font-size: 14px;
+}
+
+.camera-timing-field {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.switch-row .camera-timing-input {
+  box-sizing: border-box;
+  width: 70px;
+  height: auto;
+  margin: 0;
+  padding: 4px 8px;
+  border: 1px solid #e3d4cd;
+  border-radius: 7px;
+  background: #f3e8e0;
+  color: inherit;
+  font: inherit;
+}
+
+#gaze-status {
+  margin: 0 0 8px;
+  color: #725347;
+  font-size: 13px;
+}
+
+#gaze-status[data-tone="error"] {
+  color: #9c322e;
+}
+
+#camera-presence-diagnostics {
+  margin: 0 0 8px;
+  color: #8c6f63;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+#camera-presence-status {
+  margin: 0 0 8px;
+  color: #725347;
+  font-size: 13px;
+}
+
+#camera-presence-status[data-tone="error"],
 #pack-status[data-tone="error"] {
   color: #9c322e;
 }
@@ -496,4 +552,15 @@ h2 {
 #settings-status {
   margin: 12px 0 0;
   color: #9c322e;
+}
+
+.beta-tag {
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #f6dccf;
+  color: #9a4a2f;
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: middle;
 }

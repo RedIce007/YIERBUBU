@@ -2648,13 +2648,13 @@ mod tests {
         let manifest = serde_json::json!({
             "apiVersion": 1,
             "id": "example.stageg",
-            "name": "阶段G校验包",
+            "name": "Stage G Validation Pack",
             "version": "1.0.0",
             "author": "Tester",
             "members": [
                 {
                     "id": "leaf",
-                    "name": "小叶",
+                    "name": "Leaf",
                     "model": "characters/a.json",
                     "actions": [
                         {
@@ -2670,8 +2670,8 @@ mod tests {
                         },
                         {
                             "id": "sip_cup",
-                            "label": "喝口茶",
-                            "triggers": [{ "type": "menu", "label": "喝口茶" }],
+                            "label": "Have Some Tea",
+                            "triggers": [{ "type": "menu", "label": "Have Some Tea" }],
                             "behavior": {
                                 "durationMs": 1400,
                                 "tracks": [
@@ -2695,7 +2695,7 @@ mod tests {
                         }
                     ]
                 },
-                { "id": "bud", "name": "小芽", "model": "characters/b.json" }
+                { "id": "bud", "name": "Sprout", "model": "characters/b.json" }
             ],
             "handoffs": [{
                 "from": "leaf",
@@ -2761,14 +2761,14 @@ mod tests {
         model_a["accessories"] = serde_json::json!([
             {
                 "id": "sunglasses",
-                "label": "墨镜",
+                "label": "Sunglasses",
                 "z": "overlay",
                 "defaultEnabled": true,
                 "layerId": "head",
                 "defaultVariant": "classic",
                 "variants": [
-                    { "id": "classic", "label": "经典黑", "swatch": "#222222", "palette": { "lens": "#1f242c" } },
-                    { "id": "amber", "label": "琥珀橙", "swatch": "#ed9b6c", "palette": { "lens": "#d87b4a" } }
+                    { "id": "classic", "label": "Classic Black", "swatch": "#222222", "palette": { "lens": "#1f242c" } },
+                    { "id": "amber", "label": "Amber", "swatch": "#ed9b6c", "palette": { "lens": "#d87b4a" } }
                 ],
                 "shapes": [
                     { "commands": [["M", 80, 95], ["L", 160, 95], ["L", 155, 115], ["L", 85, 115], ["Z"]], "fill": "lens", "stroke": "ink", "strokeWidth": 3 }
@@ -2776,7 +2776,7 @@ mod tests {
             },
             {
                 "id": "bow",
-                "label": "蝴蝶结",
+                "label": "Bow",
                 "z": "front",
                 "layerId": "head",
                 "shapes": [
@@ -2790,12 +2790,12 @@ mod tests {
         let manifest = serde_json::json!({
             "apiVersion": 1,
             "id": "example.accessories",
-            "name": "配饰测试包",
+            "name": "Accessory Test Pack",
             "version": "1.0.0",
             "author": "Tester",
             "members": [
-                { "id": "m1", "name": "一号", "model": "characters/a.json" },
-                { "id": "m2", "name": "二号", "model": "characters/b.json" }
+                { "id": "m1", "name": "One", "model": "characters/a.json" },
+                { "id": "m2", "name": "Two", "model": "characters/b.json" }
             ]
         });
         let mut models = BTreeMap::new();

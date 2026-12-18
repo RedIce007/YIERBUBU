@@ -23,7 +23,7 @@ export interface HeadphonePalette {
   readonly stroke: string;
 }
 
-// 参考苹果官网 AirPods Max 阳极氧化铝耳罩、透气穹网与记忆海绵耳垫分层色系。
+// Layered colours after Apple's AirPods Max: anodised aluminium ear cups, breathable mesh canopy and memory-foam cushions.
 const airpodsMaxPalettes: Record<AirPodsMaxColor, HeadphonePalette> = {
   silver: {
     cupTop: '#ffffff', cupMid: '#eef1f6', cupBottom: '#d6dce6',
@@ -97,7 +97,7 @@ const headMirrorWidth = 244;
 
 function headbandGeo(spread = 0, turn = 0) {
   const t = clamp(turn, 0, 1);
-  // 与 bearScene 的 headMirrorWidth=244 镜像轴精确对齐：左脸 119 -> 正脸 122 -> 右转 125。
+  // Aligned exactly with bearScene's headMirrorWidth=244 mirror axis: left face 119 -> front 122 -> turned right 125.
   const cx = mix(119, headMirrorWidth - 119, t);
   const cy = 91;
   const rx = 83.5 + spread * 9;

@@ -1,5 +1,6 @@
 import { scene } from './bearScene';
 import { smoothStep } from './drawUtils';
+import { getLanguage } from './i18n';
 
 export const restReminderButtonDelayMs = 3_000;
 export const restReminderResponseMs = 60_000;
@@ -10,7 +11,8 @@ const ink = '#4a251f';
 const titleFadeMs = 240;
 
 // Match the fishing title's rounded, white-outlined handwritten strokes.
-const glyphs = [
+// 休息时间到 for Chinese, BREAK for English.
+const zhGlyphs = [
   // 休
   'M16.2 9.2 Q12.8 18.7 5.5 24.5 M12.2 19.3 Q13.4 29.5 11.7 43.6 ' +
   'M18.1 22 Q31 18.9 43.2 19.5 M30.4 8.4 Q31.6 26.1 30.4 44.4 ' +
@@ -37,7 +39,22 @@ const glyphs = [
   'M39.2 8.8 Q40.2 26.8 39.4 42.6 Q39 46.1 32.6 42.9',
 ].map((strokes) => new Path2D(strokes));
 
-function titleFrame(alternate: boolean): Path2D {
+const enGlyphs = [
+  // B
+  'M11 9.5 Q10.2 27 11.4 44.5 M11 9.5 Q23 8.3 31 10.2 Q38 13 36.4 19.4 Q34.6 26.2 26 26.8 L11.4 27.4 ' +
+  'M11.4 27.4 Q24.6 25.8 33.6 28.6 Q41.4 32 39 38.4 Q36 45 25 45.2 Q17 45.4 11.4 44.5',
+  // R
+  'M10.6 9.8 Q9.9 27 11 44.6 M10.6 9.8 Q22.8 8.4 31.4 10.4 Q39 13.6 36.6 20.6 Q34 27.6 24.6 28.2 L11 28.4 ' +
+  'M23.8 28.4 Q30.4 35 38.6 44.2',
+  // E
+  'M38.4 10 Q24 8.8 11.2 10.2 Q10.4 27 11.4 44.4 Q25 45.6 38.8 44.2 M11.4 27 Q22 25.8 33.4 27',
+  // A
+  'M6.8 44.4 Q15 27 24.2 9.4 Q32.6 27 41.6 44.2 M14.6 33 Q24.2 31.6 34.2 33',
+  // K
+  'M11.2 9.6 Q10.4 27 11.4 44.6 M38.2 9.8 Q25.4 19.4 11.4 29.4 M21 24 Q30 33 39.6 44.4',
+].map((strokes) => new Path2D(strokes));
+
+function titleFrame(glyphs: readonly Path2D[], alternate: boolean): Path2D {
   const lettering = new Path2D();
   for (const [index, glyph] of glyphs.entries()) {
     const shift = alternate ? (index % 2 === 0 ? 0.7 : -0.7) : 0;
@@ -51,7 +68,10 @@ function titleFrame(alternate: boolean): Path2D {
   return lettering;
 }
 
-const titleFrames = [titleFrame(false), titleFrame(true)];
+const titleFrames = {
+  en: [titleFrame(enGlyphs, false), titleFrame(enGlyphs, true)],
+  zh: [titleFrame(zhGlyphs, false), titleFrame(zhGlyphs, true)],
+} as const;
 const buttonBounds = { x: 459, y: 106, width: 139, height: 71 };
 const cloudOutline = new Path2D(
   'M 465 146 C 459 140 462 130 471 127 C 472 117 483 112 494 116 ' +
@@ -123,7 +143,8 @@ export function drawRestReminderTitle(
   const fadeOut = exitElapsedMs === undefined ? 1 : reduceMotion ? 0 : 1 - smoothStep(exitElapsedMs / titleFadeMs);
   const opacity = fadeIn * fadeOut;
   if (opacity <= 0) return;
-  const frame = reduceMotion ? 0 : Math.floor(elapsedMs / restReminderTitleFrameMs) % titleFrames.length;
+  const frames = titleFrames[getLanguage()];
+  const frame = reduceMotion ? 0 : Math.floor(elapsedMs / restReminderTitleFrameMs) % frames.length;
   ctx.save();
   ctx.globalAlpha *= opacity;
   ctx.translate(97, 0);
@@ -132,10 +153,10 @@ export function drawRestReminderTitle(
   ctx.lineJoin = 'round';
   ctx.strokeStyle = '#fff';
   ctx.lineWidth = 10.6;
-  ctx.stroke(titleFrames[frame]);
+  ctx.stroke(frames[frame]);
   ctx.strokeStyle = ink;
   ctx.lineWidth = 4.2;
-  ctx.stroke(titleFrames[frame]);
+  ctx.stroke(frames[frame]);
   ctx.restore();
 }
 

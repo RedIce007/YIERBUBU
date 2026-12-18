@@ -29,6 +29,7 @@ use crate::character_packs::{
     CharacterSelection, MenuActionSummary, PackError, PackSummary, ValidatedPackPayload,
     BUILTIN_MEMBER_BUBU, BUILTIN_MEMBER_YIER, BUILTIN_PACK_ID,
 };
+use crate::i18n::{tr, trf};
 #[cfg(target_os = "macos")]
 use crate::pet_input::macos::{self, InputStatus};
 
@@ -115,6 +116,40 @@ pub struct RestReminder {
     condition: RestReminderCondition,
 }
 
+/// How quickly the bears react to what the camera sees, in seconds.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CameraTiming {
+    /// Owner at the desk but not typing → start slacking.
+    idle_seconds: u16,
+    /// Owner has not looked at the pet (eye tracking) → slack even while typing.
+    unwatched_seconds: u16,
+    /// Owner's eyes closed or covered → start slacking.
+    eyes_closed_seconds: u16,
+    /// Owner back / looking again → get caught after this long.
+    notice_seconds: u16,
+}
+
+impl Default for CameraTiming {
+    fn default() -> Self {
+        Self {
+            idle_seconds: 60,
+            unwatched_seconds: 120,
+            eyes_closed_seconds: 3,
+            notice_seconds: 3,
+        }
+    }
+}
+
+impl CameraTiming {
+    fn is_valid(&self) -> bool {
+        (5..=3600).contains(&self.idle_seconds)
+            && (10..=3600).contains(&self.unwatched_seconds)
+            && (1..=60).contains(&self.eyes_closed_seconds)
+            && self.notice_seconds <= 60
+    }
+}
+
 impl Default for RestReminder {
     fn default() -> Self {
         Self {
@@ -171,6 +206,11 @@ struct Preferences {
     keyboard_layout: KeyboardLayout,
     update_mode: UpdateMode,
     rest_reminder: RestReminder,
+    camera_presence: bool,
+    camera_timing: CameraTiming,
+    /// `None` until chosen: the app then follows the system language (decided by the pet window on first run).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    language: Option<crate::i18n::Language>,
 }
 
 impl Default for Preferences {
@@ -187,6 +227,9 @@ impl Default for Preferences {
             keyboard_layout: KeyboardLayout::default(),
             update_mode: UpdateMode::Manual,
             rest_reminder: RestReminder::default(),
+            camera_presence: false,
+            camera_timing: CameraTiming::default(),
+            language: None,
         }
     }
 }
@@ -204,6 +247,9 @@ pub enum PreferenceChange {
     KeyboardLayout(KeyboardLayout),
     UpdateMode(UpdateMode),
     RestReminder(RestReminder),
+    CameraPresence(bool),
+    CameraTiming(CameraTiming),
+    Language(crate::i18n::Language),
     #[cfg(target_os = "macos")]
     OverFullscreen(bool),
 }
@@ -308,7 +354,10 @@ fn resolve_saved_selection(
         RawSelectionField::Malformed => {
             saved.character_selection = RawSelectionField::Valid(fallback);
             SelectionResolution {
-                fallback_reason: Some("保存的角色选择格式异常，已恢复为内置角色".into()),
+                fallback_reason: Some(
+                    tr("Saved character selection is malformed; restored the built-in character")
+                        .into(),
+                ),
                 repaired: true,
             }
         }
@@ -324,8 +373,9 @@ fn resolve_saved_selection(
                 let bad_member = sel.member_id.clone();
                 saved.character_selection = RawSelectionField::Valid(fallback);
                 return SelectionResolution {
-                    fallback_reason: Some(format!(
-                        "内置角色成员 \"{bad_member}\" 无效，已恢复为默认内置角色"
+                    fallback_reason: Some(trf(
+                        "Built-in character member \"{bad_member}\" is invalid; restored the default built-in character",
+                        &[("bad_member", &bad_member)],
                     )),
                     repaired: true,
                 };
@@ -347,8 +397,9 @@ fn resolve_saved_selection(
                         let bad_pack = sel.pack_id.clone();
                         saved.character_selection = RawSelectionField::Valid(fallback);
                         SelectionResolution {
-                            fallback_reason: Some(format!(
-                                "角色包 \"{bad_pack}\" 中未找到成员 \"{bad_member}\"，已恢复为内置角色"
+                            fallback_reason: Some(trf(
+                                "Member \"{bad_member}\" not found in character pack \"{bad_pack}\"; restored the built-in character",
+                                &[("bad_member", &bad_member), ("bad_pack", &bad_pack)],
                             )),
                             repaired: true,
                         }
@@ -358,11 +409,14 @@ fn resolve_saved_selection(
                     let bad_pack = sel.pack_id.clone();
                     saved.character_selection = RawSelectionField::Valid(fallback);
                     let reason = if err.code == "ERR_PACK_NOT_FOUND" {
-                        format!("角色包 \"{bad_pack}\" 已被移除，已恢复为内置角色")
+                        trf(
+                            "Character pack \"{bad_pack}\" was removed; restored the built-in character",
+                            &[("bad_pack", &bad_pack)],
+                        )
                     } else {
-                        format!(
-                            "角色包 \"{bad_pack}\" 损坏或不兼容（{}），已恢复为内置角色",
-                            err.code
+                        trf(
+                            "Character pack \"{bad_pack}\" is corrupted or incompatible ({code}); restored the built-in character",
+                            &[("bad_pack", &bad_pack), ("code", &err.code)],
                         )
                     };
                     SelectionResolution {
@@ -404,6 +458,7 @@ impl SettingsFile {
         if saved.preferences.rest_reminder.minutes == 0 {
             saved.preferences.rest_reminder.minutes = RestReminder::default().minutes;
         }
+        crate::i18n::set_language(saved.preferences.language.unwrap_or_default());
         Self {
             path,
             saved,
@@ -547,29 +602,65 @@ impl Desktop {
     }
 }
 
-#[cfg(target_os = "linux")]
-fn switch_character_label(character: Character) -> &'static str {
+/// The built-in character's display name in the current language (the enum keeps the
+/// persisted Chinese ids).
+fn builtin_display_name(character: Character) -> &'static str {
     match character {
-        Character::一二 => "让布布交班",
-        Character::布布 => "让一二交班",
+        Character::一二 => tr("Yier"),
+        Character::布布 => tr("Bubu"),
     }
 }
 
-#[cfg(target_os = "linux")]
+fn hand_over_label(partner_name: &str) -> String {
+    trf("Hand Over to {name}", &[("name", &partner_name)])
+}
+
+fn switch_character_label(character: Character) -> String {
+    hand_over_label(builtin_display_name(character.other()))
+}
+
 fn exclusive_interact_label(character: Character) -> &'static str {
     match character {
-        Character::一二 => "补妆",
-        Character::布布 => "抠鼻屎",
+        Character::一二 => tr("Touch Up Makeup"),
+        Character::布布 => tr("Pick Nose"),
     }
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn click_through_label(enabled: bool) -> &'static str {
     if enabled {
-        "关闭鼠标穿透"
+        tr("Disable Click-Through")
     } else {
-        "开启鼠标穿透"
+        tr("Enable Click-Through")
     }
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+fn visibility_label(visible: bool) -> &'static str {
+    if visible {
+        tr("Hide Pet")
+    } else {
+        tr("Show Pet")
+    }
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+fn pause_label(paused: bool) -> &'static str {
+    if paused {
+        tr("Resume Input Response")
+    } else {
+        tr("Pause Input Response")
+    }
+}
+
+/// Window titles in the current language (the config titles are the English ones).
+fn window_title(label: &str) -> Option<&'static str> {
+    Some(match label {
+        "settings" => tr("Yier & Bubu · Settings"),
+        "update" => tr("Yier & Bubu · Update Available"),
+        "pet-menu" => tr("Pet Menu"),
+        _ => return None,
+    })
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -673,13 +764,13 @@ pub async fn set_autostart(
     game_mode: bool,
 ) -> Result<AutostartState, String> {
     if window.label() != "settings" {
-        return Err("请从桌宠设置调整开机自启动。".into());
+        return Err(tr("Change launch at login from the pet's Settings.").into());
     }
     #[cfg(windows)]
     {
         static UPDATING: AtomicBool = AtomicBool::new(false);
         if UPDATING.swap(true, Ordering::Relaxed) {
-            return Err("正在更新开机自启动设置，请稍候。".into());
+            return Err(tr("Launch-at-login setting is being updated. Please wait.").into());
         }
         struct ResetGuard;
         impl Drop for ResetGuard {
@@ -697,7 +788,12 @@ pub async fn set_autostart(
             )
         })
         .await
-        .map_err(|error| format!("无法更新开机自启动：{error}"))??;
+        .map_err(|error| {
+            trf(
+                "Could not update launch at login: {error}",
+                &[("error", &error)],
+            )
+        })??;
         Ok(AutostartState {
             enabled: state.enabled,
             game_mode: state.game_mode,
@@ -727,7 +823,7 @@ pub fn set_macos_input(
     enabled: bool,
 ) -> Result<InputStatus, String> {
     if window.label() != "settings" {
-        return Err("请从桌宠设置调整键鼠同步".into());
+        return Err(tr("Change input sync from the pet's Settings").into());
     }
     let app = window.app_handle();
     let paused = !enabled;
@@ -757,7 +853,9 @@ pub fn set_pet_preference(
     desktop: State<'_, Desktop>,
     change: PreferenceChange,
 ) -> Result<(), String> {
-    let window = app.get_webview_window("main").ok_or("找不到桌宠窗口")?;
+    let window = app
+        .get_webview_window("main")
+        .ok_or(tr("Pet window not found"))?;
     match change {
         PreferenceChange::Character(value) => {
             return dispatch_character_activation(&app, &desktop, value.to_selection())
@@ -766,7 +864,7 @@ pub fn set_pet_preference(
         }
         PreferenceChange::Scale(scale) => {
             if !SCALE_RANGE.contains(&scale) {
-                return Err("不支持这个尺寸".into());
+                return Err(tr("This size is not supported").into());
             }
             if scale == desktop.file.lock().unwrap().saved.preferences.scale {
                 return Ok(());
@@ -803,7 +901,7 @@ pub fn set_pet_preference(
         PreferenceChange::Scale(value) => file.saved.preferences.scale = value,
         PreferenceChange::Opacity(value) => {
             if !OPACITY_RANGE.contains(&value) {
-                return Err("透明度需在 10% 到 100% 之间".into());
+                return Err(tr("Opacity must be between 10% and 100%").into());
             }
             if file.saved.preferences.opacity == value {
                 return Ok(());
@@ -830,9 +928,17 @@ pub fn set_pet_preference(
         PreferenceChange::DevicesFacePet(value) => file.saved.preferences.devices_face_pet = value,
         PreferenceChange::KeyboardLayout(value) => file.saved.preferences.keyboard_layout = value,
         PreferenceChange::UpdateMode(value) => file.saved.preferences.update_mode = value,
+        PreferenceChange::CameraPresence(value) => file.saved.preferences.camera_presence = value,
+        PreferenceChange::CameraTiming(value) => {
+            if !value.is_valid() {
+                return Err(tr("Camera timings are out of range").into());
+            }
+            file.saved.preferences.camera_timing = value;
+        }
+        PreferenceChange::Language(value) => file.saved.preferences.language = Some(value),
         PreferenceChange::RestReminder(value) => {
             if value.minutes == 0 {
-                return Err("提醒间隔至少为 1 分钟".into());
+                return Err(tr("Reminder interval must be at least 1 minute").into());
             }
             let previous = file.saved.preferences.rest_reminder;
             if value == previous {
@@ -866,6 +972,11 @@ pub fn set_pet_preference(
         file.save()
     };
     drop(file);
+    // Switch before the event: windows that receive it (the pet menu) re-read labels at once.
+    if let PreferenceChange::Language(value) = change {
+        crate::i18n::set_language(value);
+        refresh_native_language(&app);
+    }
     if matches!(
         change,
         PreferenceChange::Opacity(_)
@@ -873,6 +984,9 @@ pub fn set_pet_preference(
             | PreferenceChange::Accessory(_)
             | PreferenceChange::DevicesFacePet(_)
             | PreferenceChange::KeyboardLayout(_)
+            | PreferenceChange::CameraPresence(_)
+            | PreferenceChange::CameraTiming(_)
+            | PreferenceChange::Language(_)
     ) {
         app.emit("pet-preferences", preferences)
             .map_err(|error| error.to_string())?;
@@ -996,15 +1110,12 @@ fn resolve_active_menu_metadata(desktop: &Desktop) -> ActiveMenuMetadata {
     let selection_version = desktop.selection_version.load(Ordering::Relaxed);
     if let Some(legacy) = Character::from_selection(&selection) {
         let partner = legacy.other();
-        let exclusive = match legacy {
-            Character::一二 => MenuActionSummary {
-                id: "makeup".into(),
-                label: "补妆".into(),
+        let exclusive = MenuActionSummary {
+            id: match legacy {
+                Character::一二 => "makeup".into(),
+                Character::布布 => "nosePick".into(),
             },
-            Character::布布 => MenuActionSummary {
-                id: "nosePick".into(),
-                label: "抠鼻屎".into(),
-            },
+            label: exclusive_interact_label(legacy).into(),
         };
         return ActiveMenuMetadata {
             selection,
@@ -1012,18 +1123,36 @@ fn resolve_active_menu_metadata(desktop: &Desktop) -> ActiveMenuMetadata {
             is_builtin: true,
             theme: if legacy == Character::布布 { "cool" } else { "warm" },
             partner_selection: partner.to_selection(),
-            switch_label: match partner {
-                Character::一二 => "让一二交班".into(),
-                Character::布布 => "让布布交班".into(),
-            },
+            switch_label: switch_character_label(legacy),
             menu_actions: vec![
-                MenuActionSummary { id: "noodle".into(), label: "吃泡面".into() },
-                MenuActionSummary { id: "drumstick".into(), label: "吃鸡腿".into() },
-                MenuActionSummary { id: "tea".into(), label: "喝热茶".into() },
-                MenuActionSummary { id: "boba".into(), label: "喝珍珠奶茶".into() },
-                MenuActionSummary { id: "cheekRub".into(), label: "揉脸".into() },
-                MenuActionSummary { id: "stretch".into(), label: "伸懒腰".into() },
-                MenuActionSummary { id: "whistle".into(), label: "吹口哨".into() },
+                MenuActionSummary {
+                    id: "noodle".into(),
+                    label: tr("Eat Cup Noodles").into(),
+                },
+                MenuActionSummary {
+                    id: "drumstick".into(),
+                    label: tr("Eat Drumstick").into(),
+                },
+                MenuActionSummary {
+                    id: "tea".into(),
+                    label: tr("Drink Hot Tea").into(),
+                },
+                MenuActionSummary {
+                    id: "boba".into(),
+                    label: tr("Drink Bubble Tea").into(),
+                },
+                MenuActionSummary {
+                    id: "cheekRub".into(),
+                    label: tr("Cheek Rub").into(),
+                },
+                MenuActionSummary {
+                    id: "stretch".into(),
+                    label: tr("Stretch").into(),
+                },
+                MenuActionSummary {
+                    id: "whistle".into(),
+                    label: tr("Whistle").into(),
+                },
                 exclusive,
             ],
         };
@@ -1049,7 +1178,7 @@ fn resolve_active_menu_metadata(desktop: &Desktop) -> ActiveMenuMetadata {
                     pack_id: pack.id,
                     member_id: partner.id,
                 },
-                switch_label: format!("让{}交班", partner.name),
+                switch_label: hand_over_label(&partner.name),
                 menu_actions: active.menu_actions,
             };
         }
@@ -1062,7 +1191,7 @@ fn resolve_active_menu_metadata(desktop: &Desktop) -> ActiveMenuMetadata {
         is_builtin: true,
         theme: "warm",
         partner_selection: CharacterSelection::builtin_bubu(),
-        switch_label: "让布布交班".into(),
+        switch_label: hand_over_label(builtin_display_name(Character::布布)),
         menu_actions: Vec::new(),
     }
 }
@@ -1290,6 +1419,86 @@ pub fn set_character_selection(
     Ok(snapshot)
 }
 
+/// A rectangle in logical desktop coordinates (points on macOS).
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct LogicalRect {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct PetScreenGeometry {
+    pet: LogicalRect,
+    monitors: Vec<LogicalRect>,
+}
+
+/// Where the pet window and the screens are, for webcam gaze tracking (main window only).
+#[tauri::command]
+pub fn pet_screen_geometry(window: WebviewWindow) -> Result<PetScreenGeometry, String> {
+    if window.label() != "main" {
+        return Err("Only the pet window can ask for its geometry".into());
+    }
+    let scale = window.scale_factor().map_err(|error| error.to_string())?;
+    let position = window
+        .outer_position()
+        .map_err(|error| error.to_string())?
+        .to_logical::<f64>(scale);
+    let size = window
+        .outer_size()
+        .map_err(|error| error.to_string())?
+        .to_logical::<f64>(scale);
+    let monitors = window
+        .available_monitors()
+        .map_err(|error| error.to_string())?
+        .iter()
+        .map(|monitor| {
+            let scale = monitor.scale_factor();
+            let position = monitor.position().to_logical::<f64>(scale);
+            let size = monitor.size().to_logical::<f64>(scale);
+            LogicalRect {
+                x: position.x,
+                y: position.y,
+                width: size.width,
+                height: size.height,
+            }
+        })
+        .collect();
+    Ok(PetScreenGeometry {
+        pet: LogicalRect {
+            x: position.x,
+            y: position.y,
+            width: size.width,
+            height: size.height,
+        },
+        monitors,
+    })
+}
+
+/// Move the pet window (gaze calibration hops it around the screens), in logical coordinates.
+#[tauri::command]
+pub fn move_pet_window(window: WebviewWindow, x: f64, y: f64) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Only the pet window can move itself".into());
+    }
+    if !x.is_finite() || !y.is_finite() {
+        return Err("Invalid position".into());
+    }
+    window
+        .set_position(tauri::LogicalPosition::new(x, y))
+        .map_err(|error| error.to_string())
+}
+
+/// Settings asks the pet window to run the webcam gaze calibration.
+#[tauri::command]
+pub fn request_gaze_calibration(app: AppHandle) -> Result<(), String> {
+    // The pet listens with getCurrentWindow().listen(), i.e. as a Window target:
+    // an event sent to EventTarget::webview_window would never reach it.
+    app.emit_to(tauri::EventTarget::window("main"), "pet-gaze-calibrate", ())
+    .map_err(|error| error.to_string())
+}
+
 #[tauri::command]
 pub fn start_pet_dragging(window: WebviewWindow) -> Result<(), String> {
     if window.label() != "main" {
@@ -1367,7 +1576,8 @@ fn show_settings(app: &AppHandle) -> tauri::Result<()> {
         .iter()
         .find(|window| window.label == "settings")
         .expect("desktop settings window is configured");
-    let builder = WebviewWindowBuilder::from_config(app, config)?;
+    let builder =
+        WebviewWindowBuilder::from_config(app, config)?.title(tr("Yier & Bubu · Settings"));
     #[cfg(target_os = "macos")]
     let builder = builder.inner_size(config.width, MACOS_SETTINGS_HEIGHT);
     #[cfg(windows)]
@@ -1857,7 +2067,7 @@ pub fn focus_existing(app: &AppHandle) {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         if desktop.click_through.load(Ordering::Relaxed) {
             if let Err(error) = run_menu_action(app, MenuAction::DisablePassThrough) {
-                eprintln!("恢复桌宠点击失败: {error}");
+                eprintln!("Failed to restore pet clicks: {error}");
             }
         }
         let _ = set_visible(&window, &desktop, true);
@@ -1912,9 +2122,29 @@ pub fn flush_settings(app: &AppHandle) {
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 struct TrayItems {
+    settings: MenuItem<tauri::Wry>,
     visibility: MenuItem<tauri::Wry>,
     pause: MenuItem<tauri::Wry>,
     click_through: MenuItem<tauri::Wry>,
+    reset_position: MenuItem<tauri::Wry>,
+    quit: MenuItem<tauri::Wry>,
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+impl TrayItems {
+    /// Re-apply every label in the current language, matching the pet's current state.
+    fn relabel(&self, desktop: &Desktop) -> tauri::Result<()> {
+        self.settings.set_text(tr("Settings…"))?;
+        self.visibility
+            .set_text(visibility_label(desktop.visible.load(Ordering::Relaxed)))?;
+        self.pause
+            .set_text(pause_label(desktop.paused.load(Ordering::Relaxed)))?;
+        self.click_through.set_text(click_through_label(
+            desktop.click_through.load(Ordering::Relaxed),
+        ))?;
+        self.reset_position.set_text(tr("Reset Position"))?;
+        self.quit.set_text(tr("Quit"))
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -1929,43 +2159,36 @@ fn rebuild_linux_context_menu(app: &AppHandle, desktop: &Desktop) -> tauri::Resu
     let paused = desktop.paused.load(Ordering::Relaxed);
     let item = |id: &str, label: &str| MenuItem::with_id(app, id, label, true, None::<&str>);
     let switch_character = item("switch-character", &meta.switch_label)?;
-    let pause = item(
-        "pause-input",
-        if paused {
-            "恢复键鼠响应"
-        } else {
-            "暂停键鼠响应"
-        },
-    )?;
+    let pause = item("pause-input", pause_label(paused))?;
 
     let mut builder = MenuBuilder::new(app)
-        .text("settings", "设置…")
+        .text("settings", tr("Settings…"))
         .separator()
         .items(&[&switch_character]);
 
     if meta.is_builtin {
         let character = Character::from_selection(&meta.selection).unwrap_or_default();
         let exclusive_interact = item("interact-exclusive", exclusive_interact_label(character))?;
-        let eat_menu = SubmenuBuilder::new(app, "吃点啥")
-            .text("interact-noodle", "吃泡面")
-            .text("interact-drumstick", "吃鸡腿")
+        let eat_menu = SubmenuBuilder::new(app, tr("Eat"))
+            .text("interact-noodle", tr("Eat Cup Noodles"))
+            .text("interact-drumstick", tr("Eat Drumstick"))
             .build()?;
-        let drink_menu = SubmenuBuilder::new(app, "喝点啥")
-            .text("interact-tea", "喝热茶")
-            .text("interact-boba", "喝珍珠奶茶")
+        let drink_menu = SubmenuBuilder::new(app, tr("Drink"))
+            .text("interact-tea", tr("Drink Hot Tea"))
+            .text("interact-boba", tr("Drink Bubble Tea"))
             .build()?;
-        let do_menu = SubmenuBuilder::new(app, "做点啥")
-            .text("interact-cheek-rub", "揉脸")
-            .text("interact-stretch", "伸懒腰")
-            .text("interact-whistle", "吹口哨")
+        let do_menu = SubmenuBuilder::new(app, tr("Do"))
+            .text("interact-cheek-rub", tr("Cheek Rub"))
+            .text("interact-stretch", tr("Stretch"))
+            .text("interact-whistle", tr("Whistle"))
             .items(&[&exclusive_interact])
             .build()?;
-        let interact_menu = SubmenuBuilder::new(app, "互动")
+        let interact_menu = SubmenuBuilder::new(app, tr("Interact"))
             .items(&[&eat_menu, &drink_menu, &do_menu])
             .build()?;
         builder = builder.items(&[&interact_menu]);
     } else if !meta.menu_actions.is_empty() {
-        let mut sub = SubmenuBuilder::new(app, "互动");
+        let mut sub = SubmenuBuilder::new(app, tr("Interact"));
         for action in &meta.menu_actions {
             let item_id = format!("act:{}:{}", meta.selection_version, action.id);
             sub = sub.text(item_id, &action.label);
@@ -1975,11 +2198,11 @@ fn rebuild_linux_context_menu(app: &AppHandle, desktop: &Desktop) -> tauri::Resu
     }
 
     let context_menu = builder
-        .text("visibility", "隐藏桌宠")
+        .text("visibility", tr("Hide Pet"))
         .items(&[&pause])
-        .text("click-through", "开启鼠标穿透")
+        .text("click-through", tr("Enable Click-Through"))
         .separator()
-        .text("quit", "退出")
+        .text("quit", tr("Quit"))
         .build()?;
     *desktop.context_menu.lock().unwrap() = Some(ContextMenu {
         menu: context_menu,
@@ -1988,25 +2211,63 @@ fn rebuild_linux_context_menu(app: &AppHandle, desktop: &Desktop) -> tauri::Resu
     Ok(())
 }
 
+/// Re-label native UI (tray / context / Dock menus, window titles) after a language change.
+fn refresh_native_language(app: &AppHandle) {
+    for label in ["settings", "update", "pet-menu"] {
+        if let (Some(window), Some(title)) = (app.get_webview_window(label), window_title(label)) {
+            if let Err(error) = window.set_title(title) {
+                eprintln!("failed to retitle the {label} window: {error}");
+            }
+        }
+    }
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    {
+        let desktop = app.state::<Desktop>();
+        if let Some(items) = desktop.tray_items.get() {
+            if let Err(error) = items.relabel(&desktop) {
+                eprintln!("failed to relabel the tray menu: {error}");
+            }
+        }
+        if let Some(tray) = app.tray_by_id("pet-tray") {
+            let _ = tray.set_tooltip(Some(tr("Yier & Bubu")));
+        }
+        #[cfg(target_os = "linux")]
+        if let Err(error) = rebuild_linux_context_menu(app, &desktop) {
+            eprintln!("failed to rebuild the context menu: {error}");
+        }
+    }
+    #[cfg(target_os = "macos")]
+    crate::dock_menu::refresh_language(app);
+}
+
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn setup_tray(app: &App, tray: &TrayIcon) -> tauri::Result<()> {
     let desktop = app.state::<Desktop>();
     let click_through = desktop.click_through.load(Ordering::Relaxed);
     let item = |id: &str, label: &str| MenuItem::with_id(app, id, label, true, None::<&str>);
     let items = TrayItems {
-        visibility: item("visibility", "隐藏桌宠")?,
-        pause: item("pause-input", "暂停键鼠响应")?,
+        settings: item("settings", tr("Settings…"))?,
+        visibility: item("visibility", visibility_label(true))?,
+        pause: item("pause-input", pause_label(false))?,
         click_through: item("click-through", click_through_label(click_through))?,
+        reset_position: item("reset-position", tr("Reset Position"))?,
+        quit: item("quit", tr("Quit"))?,
     };
     let menu = MenuBuilder::new(app)
-        .text("settings", "设置…")
+        .items(&[&items.settings])
         .separator()
-        .items(&[&items.visibility, &items.pause, &items.click_through])
-        .text("reset-position", "重置位置")
+        .items(&[
+            &items.visibility,
+            &items.pause,
+            &items.click_through,
+            &items.reset_position,
+        ])
         .separator()
-        .text("quit", "退出")
+        .items(&[&items.quit])
         .build()?;
     tray.set_menu(Some(menu))?;
+    // The config tooltip is the English one. Not every platform supports tooltips.
+    let _ = tray.set_tooltip(Some(tr("Yier & Bubu")));
     let _ = desktop.tray_items.set(items);
     Ok(())
 }
@@ -2200,11 +2461,7 @@ fn set_visible(window: &WebviewWindow, desktop: &Desktop, visible: bool) -> taur
     sync_pass_through_hover(window.app_handle());
     let _ = window.emit("pet-input-enabled", desktop.input_enabled());
     if let Some(items) = desktop.tray_items.get() {
-        items.visibility.set_text(if visible {
-            "隐藏桌宠"
-        } else {
-            "显示桌宠"
-        })?;
+        items.visibility.set_text(visibility_label(visible))?;
     }
     Ok(())
 }
@@ -2314,14 +2571,16 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
             .map_err(|err| err.message)?;
         return Ok(());
     }
-    let window = app.get_webview_window("main").ok_or("找不到桌宠窗口")?;
+    let window = app
+        .get_webview_window("main")
+        .ok_or(tr("Pet window not found"))?;
     let apply = || -> tauri::Result<()> {
         match action {
             MenuAction::Settings => {
                 let app = app.clone();
                 async_runtime::spawn(async move {
                     if let Err(error) = open_pet_settings(app).await {
-                        eprintln!("打开设置失败: {error}");
+                        eprintln!("Failed to open Settings: {error}");
                     }
                 });
             }
@@ -2349,11 +2608,7 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
             }
             MenuAction::Pause | MenuAction::Resume => {
                 let paused = matches!(action, MenuAction::Pause);
-                let label = if paused {
-                    "恢复键鼠响应"
-                } else {
-                    "暂停键鼠响应"
-                };
+                let label = pause_label(paused);
                 desktop.paused.store(paused, Ordering::Relaxed);
                 let _ = window.emit("pet-input-enabled", desktop.input_enabled());
                 if let Some(items) = desktop.tray_items.get() {
@@ -2501,7 +2756,7 @@ pub async fn open_pet_menu(
     viewport_height: Option<f64>,
 ) -> Result<(), String> {
     if window.label() != "main" {
-        return Err("请从桌宠打开菜单".into());
+        return Err(tr("Open the menu from the pet").into());
     }
     async_runtime::spawn_blocking(move || {
         show_pet_menu(&window, x, y, viewport_width, viewport_height)
@@ -2626,7 +2881,7 @@ fn show_pet_menu(
         existing
     } else {
         desktop.pet_menu_focused.store(false, Ordering::Relaxed);
-        let builder = WebviewWindowBuilder::from_config(app, config)?;
+        let builder = WebviewWindowBuilder::from_config(app, config)?.title(tr("Pet Menu"));
         #[cfg(windows)]
         let builder = builder.owner(window)?;
         #[cfg(target_os = "macos")]
@@ -2670,7 +2925,7 @@ pub async fn fit_pet_menu(
     layout_seq: u64,
 ) -> Result<bool, String> {
     if window.label() != "pet-menu" {
-        return Err("请从桌宠菜单调整尺寸".into());
+        return Err(tr("Change size from the pet menu").into());
     }
     async_runtime::spawn_blocking(move || {
         apply_pet_menu_fit(
@@ -2877,7 +3132,7 @@ pub fn pet_menu_state(desktop: State<'_, Desktop>) -> PetMenuState {
 #[tauri::command]
 pub fn close_pet_menu(window: WebviewWindow, action: Option<MenuAction>) -> Result<(), String> {
     if window.label() != "pet-menu" {
-        return Err("请从桌宠菜单操作".into());
+        return Err(tr("Use the pet menu for this action").into());
     }
     let app = window.app_handle().clone();
     if let Some(desktop) = app.try_state::<Desktop>() {
@@ -2910,7 +3165,7 @@ pub async fn open_pet_menu(
     _viewport_height: Option<f64>,
 ) -> Result<(), String> {
     if window.label() != "main" {
-        return Err("请从桌宠打开菜单".into());
+        return Err(tr("Open the menu from the pet").into());
     }
     let menu = window
         .state::<Desktop>()
@@ -2918,7 +3173,7 @@ pub async fn open_pet_menu(
         .lock()
         .unwrap()
         .as_ref()
-        .ok_or("找不到桌宠菜单")?
+        .ok_or(tr("Pet menu not found"))?
         .menu
         .clone();
     async_runtime::spawn_blocking(move || {
@@ -3480,6 +3735,27 @@ mod windows_topmost {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn camera_timing_defaults_and_validation() {
+        let partial: Preferences =
+            serde_json::from_str(r#"{"cameraTiming":{"idleSeconds":30}}"#).unwrap();
+        assert_eq!(partial.camera_timing.idle_seconds, 30);
+        assert_eq!(partial.camera_timing.notice_seconds, 3);
+        let legacy: Preferences = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.camera_timing, CameraTiming::default());
+        assert!(CameraTiming::default().is_valid());
+        assert!(!CameraTiming {
+            idle_seconds: 1,
+            ..CameraTiming::default()
+        }
+        .is_valid());
+        assert!(!CameraTiming {
+            notice_seconds: 61,
+            ..CameraTiming::default()
+        }
+        .is_valid());
+    }
+
     use super::*;
 
     #[cfg(target_os = "macos")]
@@ -3692,17 +3968,17 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn formats_linux_context_menu_labels() {
-        assert_eq!(switch_character_label(Character::一二), "让布布交班");
-        assert_eq!(switch_character_label(Character::布布), "让一二交班");
-        assert_eq!(exclusive_interact_label(Character::一二), "补妆");
-        assert_eq!(exclusive_interact_label(Character::布布), "抠鼻屎");
+        assert_eq!(switch_character_label(Character::一二), "Hand Over to Bubu");
+        assert_eq!(switch_character_label(Character::布布), "Hand Over to Yier");
+        assert_eq!(exclusive_interact_label(Character::一二), "Touch Up Makeup");
+        assert_eq!(exclusive_interact_label(Character::布布), "Pick Nose");
     }
 
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     #[test]
     fn formats_tray_click_through_labels() {
-        assert_eq!(click_through_label(false), "开启鼠标穿透");
-        assert_eq!(click_through_label(true), "关闭鼠标穿透");
+        assert_eq!(click_through_label(false), "Enable Click-Through");
+        assert_eq!(click_through_label(true), "Disable Click-Through");
     }
 
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -3887,7 +4163,7 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let store = CharacterPackStore::new(root.join("character-packs"));
 
-        // 1. Legacy file with only preferences.character = "布布"
+        // 1. Legacy file with only preferences.character set to Bubu (persisted as the Chinese name)
         let legacy_path = root.join("legacy-bubu.json");
         fs::write(
             &legacy_path,
@@ -3996,7 +4272,7 @@ mod tests {
         assert_eq!(res.fallback_reason, None);
         assert!(!res.repaired);
 
-        // 4. Uninstall pack while app is offline -> next startup falls back to 布布 with reason & preserves opacity
+        // 4. Uninstall pack while app is offline -> next startup falls back to Bubu with reason & preserves opacity
         store
             .uninstall_pack("example.sprouts", &CharacterSelection::builtin_yier())
             .unwrap();
@@ -4074,13 +4350,13 @@ mod tests {
         let custom_exit_manifest = serde_json::to_vec(&serde_json::json!({
             "apiVersion": 1,
             "id": "example.g3exit",
-            "name": "退场时长测试包",
+            "name": "Exit Duration Test Pack",
             "version": "1.0.0",
             "author": "Tester",
             "members": [
                 {
                     "id": "leaf",
-                    "name": "小叶",
+                    "name": "Leaf",
                     "model": "characters/a.json",
                     "actions": [{
                         "id": "bye",
@@ -4092,7 +4368,7 @@ mod tests {
                         }
                     }]
                 },
-                { "id": "bud", "name": "小芽", "model": "characters/b.json" }
+                { "id": "bud", "name": "Sprout", "model": "characters/b.json" }
             ]
         }))
         .unwrap();

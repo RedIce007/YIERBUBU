@@ -212,13 +212,13 @@ for (const off of ['cheekRub', 'stretch', 'makeup', 'fishing', 'phone', 'sleep']
     accessories: [
       {
         id: 'strawHat',
-        label: '小草帽',
+        label: 'Straw Hat',
         z: 'overlay',
         layerId: 'head',
         defaultVariant: 'sunny',
         variants: [
-          { id: 'sunny', label: '阳光黄', swatch: '#f3d27a', palette: { hatFill: '#f3d27a' } },
-          { id: 'mint', label: '薄荷绿', swatch: '#9cd8c2', palette: { hatFill: '#9cd8c2' } },
+          { id: 'sunny', label: 'Sunny Yellow', swatch: '#f3d27a', palette: { hatFill: '#f3d27a' } },
+          { id: 'mint', label: 'Mint', swatch: '#9cd8c2', palette: { hatFill: '#9cd8c2' } },
         ],
         shapes: [{ commands: [['M', 70, 38], ['L', 170, 38], ['L', 150, 14], ['L', 90, 14], ['Z']], fill: 'hatFill', stroke: 'ink' }],
       },
@@ -227,12 +227,12 @@ for (const off of ['cheekRub', 'stretch', 'makeup', 'fishing', 'phone', 'sleep']
   const manifest = {
     apiVersion: 1,
     id: 'test.accpack',
-    name: '配饰包测试',
+    name: 'Accessory Pack Test',
     version: '1.0.0',
     author: 'Tester',
     members: [
-      { id: 'a', name: '甲', model: 'characters/a.json' },
-      { id: 'b', name: '乙', model: 'characters/b.json' },
+      { id: 'a', name: 'A', model: 'characters/a.json' },
+      { id: 'b', name: 'B', model: 'characters/b.json' },
     ],
   };
   const res = validateVectorPack(manifest, { 'characters/a.json': model, 'characters/b.json': model });

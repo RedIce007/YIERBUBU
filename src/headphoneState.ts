@@ -16,8 +16,8 @@ export type HeadphoneFrameState =
   | { readonly kind: 'wearing'; readonly color?: AirPodsMaxColor | null }
   | { readonly kind: 'transition'; readonly progress: number; readonly reverse: boolean; readonly color?: AirPodsMaxColor | null };
 
-// 短动作中揉脸、伸懒腰、补妆以及全部长待机（摸鱼、玩手机、趴睡）需先摘下耳机；
-// 喝热茶、喝奶茶、吃泡面、吃鸡腿、吹口哨、抠鼻屎可直接戴着耳机执行。
+// Cheek rub, stretch, makeup and every long idle (slacking off, phone, napping) take the headphones off first;
+// hot tea, bubble tea, cup noodles, drumstick, whistling and nose-picking play with them on.
 export function actionRequiresHeadphonesOff(kind: IdleKind): boolean {
   return (
     kind === 'cheekRub'
@@ -44,7 +44,7 @@ export class HeadphoneController {
   pending: PendingAfterTakeOff | null = null;
   pausedForBlocker = false;
 
-  // 启动时从持久化配置初始化：若有出场动画或其他阻塞态，则等结束后再自动播放戴耳机动画。
+  // Initialised from saved settings at startup: if the entrance or another blocking state is running, the put-on animation plays once it ends.
   initFromPreference(
     enabled: boolean,
     now: number,
@@ -93,9 +93,9 @@ export class HeadphoneController {
     }
   }
 
-  // 当即将触发必须摘下耳机的动作时调用：
-  // 返回 true 表示当前正在佩戴或收放过渡中，需等待摘下完成后再启动该动作；
-  // 返回 false 表示耳机已经完全摘下（off），可直接立即启动。
+  // Called just before an action that needs the headphones off:
+  // returns true while they are worn or mid-transition, so the action waits until they are off;
+  // returns false when they are fully off and the action can start at once.
   requestTakeOffFor(action: PendingAfterTakeOff, now: number): boolean {
     this.advance(now);
     if (this.phase === 'off' || (this.phase === 'puttingOn' && this.progress <= 0.001)) {
@@ -114,8 +114,8 @@ export class HeadphoneController {
     return true;
   }
 
-  // 自动待机/随机动作触发摘耳机途中，若用户恢复键鼠活动则取消排队，
-  // 且若配置仍开启则平滑反向戴回耳机。
+  // If keyboard/mouse activity resumes while an idle or random action is taking them off, the queued action is cancelled
+  // and, if still enabled, the headphones smoothly go back on.
   cancelAutoPending(now: number): boolean {
     if (this.pending?.kind !== 'idle' || this.pending.manual) return false;
     this.cancelPendingIdle(now);
@@ -132,7 +132,7 @@ export class HeadphoneController {
     if (this.desired) this.startPutOn(now);
   }
 
-  // 当出场动画、需摘耳机的动作、休息提醒或交班切换全部结束后调用。
+  // Called once the entrance, any headphones-off action, the rest reminder or a handover has finished.
   onBlockerFinished(now: number, stillBlocked: boolean): boolean {
     if (stillBlocked || this.pending || this.phase !== 'off') return false;
     if (this.desired && this.pausedForBlocker) {
@@ -143,7 +143,7 @@ export class HeadphoneController {
     return false;
   }
 
-  // 切换到外部矢量角色包等场景时重置过渡态。
+  // Resets the transition, e.g. when switching to an external vector character pack.
   resetToOff(keepDesired = true): void {
     if (!keepDesired) this.desired = false;
     this.phase = 'off';

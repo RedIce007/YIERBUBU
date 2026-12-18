@@ -139,7 +139,7 @@ export { CharacterRuntimeHost, createVectorPackRuntime, mouseHomeFor };
     );
     const wsEndpoint = await new Promise((resolve, reject) => {
       let stderr = '';
-      const timer = setTimeout(() => reject(new Error(`Chrome startup timeout:\n${stderr}`)), 15000);
+      const timer = setTimeout(() => reject(new Error(`Chrome startup timeout:\n${stderr}`)), 60000);
       proc.stderr.on('data', (d) => {
         stderr += d.toString();
         const m = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
@@ -253,15 +253,15 @@ async function main() {
 
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     manifest.id = 'author.clover';
-    manifest.name = '三叶草搭档';
+    manifest.name = 'Clover Duo';
     manifest.version = '1.0.1';
     manifest.author = 'CleanRoomAuthor';
     manifest.members[0].id = 'clover_a';
-    manifest.members[0].name = '青青';
+    manifest.members[0].name = 'Qingqing';
     manifest.members[1].id = 'clover_b';
-    manifest.members[1].name = '翠翠';
+    manifest.members[1].name = 'Cuicui';
     manifest.members[0].actions[0].id = 'pull_leaf';
-    manifest.members[0].actions[0].label = '扯叶片';
+    manifest.members[0].actions[0].label = 'Pull leaf';
     manifest.members[0].actions[0].triggers[0].area = 'leaf_tip';
     manifest.handoffs[0].from = 'clover_a';
     manifest.handoffs[0].to = 'clover_b';

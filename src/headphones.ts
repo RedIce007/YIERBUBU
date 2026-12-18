@@ -9,7 +9,7 @@ import { clamp, clipAboveKeyboard, easeInOutCubic, mix, oval, smoothStep } from 
 const torsoBottomY = 202;
 const pawTorsoSwitchLift = 0.38;
 
-// 精准沿一二 / 布布各自真实下颌弧线的上方裁切区：手臂内侧线只在下颌线上方显示，绝不伸入下颌线下方。
+// Clip area above Yier's / Bubu's actual jaw curve: the inner arm line only shows above the jaw line, never below it.
 const yierAboveJawClip = new Path2D(
   'M 0 0 L 240 0 L 240 113 L 195 113 '
   + 'C 192 129 184 140 169 145 '
@@ -169,7 +169,7 @@ function drawBubuEar(ctx: CanvasRenderingContext2D, x: number, tilt: number, y: 
   oval(ctx, x, y + 1, 9.5, 10, tilt);
 }
 
-// 戴上（reverse=false, progress 0→1）与摘下（reverse=true, progress 1→0）专用帧渲染。
+// Frames for putting on (reverse=false, progress 0→1) and taking off (reverse=true, progress 1→0).
 export function drawHeadphoneTransitionFrame(
   ctx: CanvasRenderingContext2D,
   workstation: Workstation,
@@ -240,10 +240,10 @@ export function drawHeadphoneTransitionFrame(
     .rotate((headRot * 180) / Math.PI)
     .translate(-120, -145);
 
-  // 1) 转椅
+  // 1) Swivel chair
   drawSceneChair(ctx, character);
 
-  // 2) 躯干底层（低抬臂时用原版静息躯干托底，高抬臂无缝切换到一体化胸芯）
+  // 2) Torso base (the original resting torso while the arms are low, switching seamlessly to the combined chest when raised)
   const useUnifiedChest = !!(leftPaw && rightPaw && armLift >= pawTorsoSwitchLift);
   const bodyPaths: Path2D[] = [];
   ctx.save();
@@ -276,10 +276,10 @@ export function drawHeadphoneTransitionFrame(
   }
   ctx.restore();
 
-  // 3) 键盘与鼠标（自适应当前配列与正反方向）
+  // 3) Keyboard and mouse (follow the current layout and direction)
   drawWorkstation(ctx, workstation, character);
 
-  // 4) 头部层 + 佩戴态耳机（耳朵始终在圆拱横梁前）
+  // 4) Head layer + worn headphones (the ears always in front of the headband)
   ctx.save();
   ctx.transform(bearToScene.a, bearToScene.b, bearToScene.c, bearToScene.d, bearToScene.e, bearToScene.f);
   ctx.transform(headTransform.a, headTransform.b, headTransform.c, headTransform.d, headTransform.e, headTransform.f);
@@ -357,7 +357,7 @@ export function drawHeadphoneTransitionFrame(
   }
   ctx.restore();
 
-  // 5) 从桌下拿出 / 放回桌下阶段：由小变大在键盘后沿上方升起
+  // 5) Taking them out from under / putting them back under the desk: growing as they rise above the keyboard's back edge
   if (showHp && inFront) {
     ctx.save();
     clipAboveKeyboard(ctx, -0.8);
@@ -371,7 +371,7 @@ export function drawHeadphoneTransitionFrame(
     ctx.restore();
   }
 
-  // 6) 圆柱形胖熊双臂：外侧与圆爪连续描边，内侧手臂线严格裁切在下颌线上方
+  // 6) Chubby cylindrical arms: the outer outline runs into the round paws; the inner arm line is clipped strictly above the jaw line
   if (leftPaw && rightPaw) {
     ctx.save();
     clipAboveKeyboard(ctx, -0.8);
