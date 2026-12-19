@@ -31,6 +31,7 @@ export interface PetPreferences {
   headphones?: boolean;
   accessories?: Readonly<Record<string, SavedAccessoryState>>;
   devicesFacePet: boolean;
+  soundEnabled: boolean;
   keyboardLayout: KeyboardLayout;
   updateMode: UpdateMode;
   restReminder: RestReminderPreferences;
@@ -103,6 +104,7 @@ export interface PetSettings {
   characterSelection?: CharacterSelection;
   selectionVersion?: number;
   selectionFallbackReason?: string;
+  doubleClickApp: string | null;
   inputEnabled: boolean;
   autostart: boolean;
   autostartGameMode?: boolean;
