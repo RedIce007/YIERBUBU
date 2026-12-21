@@ -63,6 +63,10 @@ fn main() {
     ));
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     let builder = builder.manage(music::MusicMonitor::default());
+    // Showing the pet must not move typing away from the active editor.
+    // The settings and menu windows can still explicitly request focus.
+    #[cfg(target_os = "macos")]
+    let builder = builder.activate_ignoring_other_apps(false);
     #[cfg(windows)]
     let builder = builder.device_event_filter(tauri::DeviceEventFilter::Always);
 
