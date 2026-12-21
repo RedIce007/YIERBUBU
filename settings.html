@@ -104,6 +104,18 @@
               <p id="macos-input-status" role="status"></p>
             </div>
             <p id="linux-input-status" role="status" hidden></p>
+            <fieldset id="ai-settings" hidden>
+              <legend>AI 编程联动</legend>
+              <p>需先按仓库的 docs/ai-hooks.md 配置本地 Hook。仅提醒，不代为授权。</p>
+              <label class="switch-row">Codex<input type="checkbox" data-ai="codex"></label>
+              <label class="switch-row">Claude Code<input type="checkbox" data-ai="claude"></label>
+              <label class="switch-row">小终端表情<input type="checkbox" data-ai="reactions"></label>
+              <label class="switch-row">合并多会话提醒与双角色互动<input type="checkbox" data-ai="team"></label>
+              <div class="switch-row">
+                <button type="button">清除所有提醒</button>
+                <span role="status"></span>
+              </div>
+            </fieldset>
           </section>
           <section aria-labelledby="rest-reminder-title">
             <h2 id="rest-reminder-title">休息提醒</h2>

@@ -171,6 +171,10 @@ function installPetMock(pack) {
   window.__TAURI__ = {
     window: { getCurrentWindow: () => ({ listen: async (key, handler) => { handlers[key] = handler; } }) },
     core: { async invoke(command, args) {
+      if (command === 'ai_status') return {
+        revision: 0, preferences: { codex: false, claude: false, reactions: false, team: false },
+        codex: { active: 0, pending: 0 }, claude: { active: 0, pending: 0 }, notice: null,
+      };
       if (command === 'set_music_monitor') monitors.push(args);
       if (command === 'get_pet_settings') {
         await startup;
@@ -286,6 +290,13 @@ function installPetMock(pack) {
       emit('pet-interact', 'tea');
       tick(2000);
       check(label().includes('喝热茶'), 'Compatible action did not start');
+      const busySignals = [];
+      canvas.addEventListener('pet-reaction', event => busySignals.push(event.detail), { once: true });
+      emit('pet-ai-status', {
+        revision: 1, preferences: { codex: true, claude: false, reactions: true, team: false },
+        codex: { active: 1, pending: 0 }, claude: { active: 0, pending: 0 }, notice: { tool: 'codex', kind: 'attention' },
+      });
+      check(label().includes('喝热茶') && !busySignals.length, 'Approval interrupted a manual action');
       tick(6000);
       wearing('一二');
 
@@ -313,6 +324,46 @@ function installPetMock(pack) {
       check(musicNotes > 0, 'Music notes missing');
       check(frames - before >= 28 && frames - before <= 31, 'Music must have its own 30fps cadence');
       check(matrices.some(([a,b]) => Math.abs(b) > .01 && a > .9), 'No music tilt');
+      const announcement = document.querySelector('#ai-announcement');
+      const preferences = { codex: true, claude: true, reactions: true, team: false };
+      const notify = (revision, tool, kind, active, pending) => emit('pet-ai-status', {
+        revision: revision + 1, preferences, notice: kind ? { tool, kind } : null,
+        codex: { active, pending: 0 }, claude: { active: pending ? 1 : 0, pending },
+      });
+      const signals = [];
+      canvas.addEventListener('pet-reaction', event => signals.push(event.detail));
+      const texts = [];
+      const fillText = ctx.fillText;
+      ctx.fillText = function (value, ...args) {
+        texts.push(value);
+        return fillText.call(this, value, ...args);
+      };
+      notify(1, 'claude', 'attention', 1, 2);
+      notify(1, 'claude', 'attention', 1, 2);
+      notify(0, 'codex', 'end', 0, 0);
+      check(announcement.textContent.includes('2 项待确认') && signals.join() === 'signalWave', 'Lost or repeated prompt');
+      notify(2, 'codex', 'end', 0, 2);
+      check(announcement.textContent.includes('待确认'), 'Another session dismissed a pending approval');
+      canvas.dispatchEvent(new Event('pointerenter'));
+      check(texts.includes('Codex 本轮已结束'), 'Missing last completed tool alongside pending prompt');
+      canvas.dispatchEvent(new Event('pointerleave'));
+      notify(3, 'claude', 'resume', 1, 1);
+      check(!announcement.textContent && texts.at(-1) === '1', 'Missing remaining approval badge');
+      canvas.dispatchEvent(new Event('pointerenter'));
+      check(texts.includes('Codex · 1 个会话运行中') && texts.includes('Claude Code · 1 项待确认'), 'Missing hover details');
+      canvas.dispatchEvent(new Event('pointerleave'));
+      notify(4, 'claude', 'cancel', 1, 0);
+      check(!announcement.textContent, 'Cancellation reported a failure');
+      notify(5, 'codex', 'attention', 1, 0);
+      check(announcement.textContent === 'Codex 等你确认', 'Missing transient prompt');
+      tick(5100);
+      check(!announcement.textContent, 'Transient prompt failed to expire');
+      notify(6, 'codex', 'end', 0, 0);
+      check(announcement.textContent === 'Codex 本轮已结束', 'Stop should not imply success');
+      notify(7, 'codex', null, 0, 0);
+      check(!announcement.textContent, 'Manual clear retained stale text');
+      ctx.fillText = fillText;
+      dancing();
       const musicGeneration = current().generation;
       for (const powerSaving of [true, false]) {
         emit('pet-preferences', { ...prefs, powerSaving });
@@ -992,6 +1043,11 @@ async function runTests(port, baseUrl) {
       core: {
         async invoke(cmd, args) {
           window.__mockState.invokes.push({ cmd, args });
+          if (cmd === 'ai_status' || cmd === 'set_ai_preferences' || cmd === 'clear_ai_sessions') {
+            window.__mockState.ai = args?.preferences ?? window.__mockState.ai ??
+              { codex: false, claude: false, reactions: false, team: false };
+            return { preferences: window.__mockState.ai };
+          }
           if (cmd === 'get_pet_settings') {
             return {
               appVersion: '0.3.0',
@@ -1098,6 +1154,22 @@ async function runTests(port, baseUrl) {
       };
     `);
     assert(initial.panelVisible, 'Desktop settings pack panel should be visible');
+    const ai = await evalJson(`
+      const panel = document.querySelector('#ai-settings');
+      const controls = [...panel.querySelectorAll('input')];
+      const off = controls.every(input => !input.checked);
+      controls[0].click();
+      await Promise.resolve();
+      controls[1].click();
+      await Promise.resolve();
+      controls[0].click();
+      await Promise.resolve();
+      panel.querySelector('button').click();
+      await Promise.resolve();
+      return off && !panel.hidden && !controls[0].checked && controls[1].checked
+        && !controls[2].disabled && window.__mockState.invokes.at(-1).cmd === 'clear_ai_sessions';
+    `);
+    assert(ai, 'AI settings should default off, preserve the other tool, and support clearing');
     const powerToggle = await evalJson(`
       const input = document.querySelector('input[name="powerSaving"]');
       if (!input?.getClientRects().length || input.checked) return false;
