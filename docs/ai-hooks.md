@@ -46,12 +46,16 @@ node scripts/ai-hook.mjs --config claude
 普通 Hook 中，`Stop`、单条命令退出、某个子任务完成都不能证明整项任务已通过验收。
 
 - **Codex CLI 整轮失败**。使用 [`codex exec --json`](https://developers.openai.com/codex/noninteractive/) 时，可在 Bash 或 Zsh 将实时输出分一份给下方脚本。仅在同一次调用依次收到 `thread.started`、`turn.started` 和最终的 `turn.failed` 时提示失败。跳过超过 1 MiB 的行，不保存内容。普通 `turn.completed` 不触发验收通过。这个选项不会自动启用，也不适用于桌面端。
+- **Claude Code 非交互模式**。如果客户端在 API 错误时只发 `SessionEnd`，可选用下方 `--claude-json`。脚本只接受同一次调用中与 `system/init` 会话匹配、标有 `is_error: true` 且 `api_error_status` 为 400–599 的最终 `result`。只看结构化字段，忽略错误正文、缺少状态码的中断和单条工具错误。若已收到 `StopFailure`，只用 Hook 即可，避免重复。两种命令行方式都跳过超过 1 MiB 的行。
 - **独立验收结果**。仅让已有的验收流程在最终判定后运行对应的 `--report` 命令。传入工具、结果、每次验收唯一且不含敏感信息的短 ID。桌宠信任本机调用方的结论，不运行验收命令。每个工具和 ID 只认首次结果，共保留最近 64 条用于去重。验收报告不改变会话与审批计数。
 
 ```sh
 # 保留终端输出，管道中任一环节失败时返回非零
 set -o pipefail
 codex exec --json "你的任务" | tee >(node scripts/ai-hook.mjs --codex-json)
+
+# Claude Code 仅在非交互客户端缺少 StopFailure 时使用
+claude -p "你的任务" --verbose --output-format stream-json | tee >(node scripts/ai-hook.mjs --claude-json)
 
 # 在验收脚本通过或失败的分支中二选一。也可将 codex 替换为 claude
 node scripts/ai-hook.mjs --report codex passed "$CHECK_RUN_ID"

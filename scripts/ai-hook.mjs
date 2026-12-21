@@ -22,7 +22,9 @@ const events = {
 const config = process.argv[2] === '--config';
 const report = process.argv[2] === '--report';
 const codexJson = process.argv[2] === '--codex-json';
-const tool = codexJson ? 'codex' : process.argv[config || report ? 3 : 2];
+const claudeJson = process.argv[2] === '--claude-json';
+const resultStream = codexJson || claudeJson;
+const tool = codexJson ? 'codex' : claudeJson ? 'claude' : process.argv[config || report ? 3 : 2];
 if (tool === 'claude') {
   events.PostToolUseFailure = 'resume';
   events.PermissionDenied = 'resume';
@@ -69,8 +71,8 @@ function snippet() {
   return { hooks };
 }
 
-// Optional side channel for a single "codex exec --json" invocation. Process
-// bounded lines locally. A normal turn.completed never attests task success.
+// Optional JSONL from one CLI invocation. Only the final explicit error
+// counts. A normal stop or a tool's exit code cannot attest task success.
 async function failedTurn() {
   let thread;
   let started = false;
@@ -81,6 +83,19 @@ async function failedTurn() {
     if (!length || length > 1024 * 1024) return;
     let event;
     try { event = JSON.parse(Buffer.concat(parts).toString()); } catch { return; }
+    if (claudeJson) {
+      if (event?.type === 'system' && event.subtype === 'init') {
+        thread = event.session_id;
+        failed = false;
+      } else if (event?.type === 'result') {
+        // Some print-mode clients send SessionEnd without StopFailure.
+        // Ignore interruptions, tool errors and unrelated sessions.
+        failed = event.session_id === thread && event.is_error === true
+          && Number.isInteger(event.api_error_status)
+          && event.api_error_status >= 400 && event.api_error_status < 600;
+      }
+      return;
+    }
     if (event?.type === 'thread.started') {
       thread = event.thread_id;
       started = failed = false;
@@ -112,8 +127,8 @@ async function failedTurn() {
 
 async function observe() {
   const started = Date.now();
-  const failedThread = codexJson ? await failedTurn() : null;
-  if (codexJson && !failedThread) return;
+  const failedThread = resultStream ? await failedTurn() : null;
+  if (resultStream && !failedThread) return;
   const at = Date.now();
   const channel = JSON.parse(readFileSync(join(homedir(), '.yierbubu', 'ai-v1.json'), 'utf8'));
   if (channel[tool] !== true) return;
@@ -127,7 +142,7 @@ async function observe() {
     socket.on('error', () => socket.close());
     socket.send(packet, port, '127.0.0.1', () => socket.close());
   };
-  if (codexJson) {
+  if (resultStream) {
     const thread = opaque(failedThread);
     if (thread) send('runfailed', opaque(thread + '-' + started));
     return;

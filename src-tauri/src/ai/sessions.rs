@@ -250,11 +250,7 @@ impl Sessions {
         // or create new ones. The CLI may already have sent SessionEnd.
         if matches!(e.kind, Kind::Passed | Kind::CheckFailed | Kind::RunFailed) {
             let key = (e.tool, e.session);
-            if e.turn.is_some()
-                || e.request.is_some()
-                || self.reports.contains(&key)
-                || (e.kind == Kind::RunFailed && e.tool != Tool::Codex)
-            {
+            if e.turn.is_some() || e.request.is_some() || self.reports.contains(&key) {
                 return None;
             }
             if self.reports.len() == MAX_SESSIONS {

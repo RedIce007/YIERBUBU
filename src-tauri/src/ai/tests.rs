@@ -257,7 +257,7 @@ fn verified_results_do_not_finish_active_turns_or_resolve_approvals() {
         .is_none());
     assert!(s
         .apply(event(Tool::Claude, Kind::RunFailed, 3, None), prefs(), 3)
-        .is_none());
+        .is_some());
     let mut duplicate = event(Tool::Codex, Kind::Passed, 4, None);
     duplicate.session = "0".repeat(32);
     assert!(s.apply(duplicate, prefs(), 4).is_none());
@@ -426,6 +426,23 @@ fn command_hook_round_trip() {
         rx.recv_timeout(Duration::from_secs(3)).unwrap().kind,
         Kind::RunFailed
     );
+    let init = r#"{"type":"system","subtype":"init","session_id":"private"}"#;
+    let failure = r#"{"type":"result","session_id":"private","is_error":true,"api_error_status":403,"result":"secret"}"#;
+    invoke(&["--claude-json"], failure);
+    for line in [
+        r#"{"type":"result","session_id":"private","is_error":false,"api_error_status":403}"#,
+        r#"{"type":"result","session_id":"private","is_error":true}"#,
+        r#"{"type":"result","session_id":"other","is_error":true,"api_error_status":403}"#,
+        r#"{"type":"assistant","session_id":"private","is_error":true,"api_error_status":403}"#,
+    ] {
+        invoke(&["--claude-json"], &format!("{init}\n{line}\n"));
+    }
+    assert!(rx.recv_timeout(Duration::from_millis(150)).is_err());
+    invoke(&["--claude-json"], &format!("{init}\n{failure}"));
+    let error = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(error.tool, Tool::Claude);
+    assert_eq!(error.kind, Kind::RunFailed);
+    assert_eq!(error.session.len(), 32);
     for (status, expected) in [("passed", Kind::Passed), ("failed", Kind::CheckFailed)] {
         invoke(&["--report", "claude", status, "ci-job"], "");
         let result = rx.recv_timeout(Duration::from_secs(3)).unwrap();
