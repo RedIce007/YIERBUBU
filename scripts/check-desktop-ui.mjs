@@ -541,6 +541,33 @@ function installPetMock(pack) {
       });
       check(announcement.textContent === '还有 2 项待确认', 'A parallel session displaced a counted prompt');
       notify(39, 'codex', null, 0, 0);
+      tick(8100);
+      preferences.reactions = true;
+      preferences.team = false;
+      Object.assign(actions, { start: 'aiThink', typing: 'aiType', command: 'aiType', testing: 'aiType',
+        attention: 'aiRaise', end: 'none', passed: 'aiCelebrate', failed: 'aiFrustrated' });
+      const initialCount = requests.length;
+      let stops = 0;
+      const countStops = () => stops++;
+      canvas.addEventListener('pet-ai-stop', countStops);
+      notify(40, 'codex', 'start', 1, 0);
+      tick(100);
+      notify(41, 'codex', 'typing', 1, 0);
+      notify(42, 'codex', 'testing', 1, 0);
+      notify(43, 'claude', 'attention', 1, 1);
+      notify(44, 'codex', 'passed', 1, 1);
+      check(requests.slice(initialCount).join() === 'aiThink,aiType,aiRaise', 'Missed first work or displaced approval: ' + requests.slice(initialCount).join());
+      notify(45, 'claude', 'resume', 1, 0);
+      check(stops === 1, 'Resolved approval did not release its pose');
+      notify(46, 'codex', 'end', 0, 0);
+      check(requests.length === initialCount + 3, 'Normal Stop triggered a result');
+      notify(47, 'codex', 'passed', 0, 0);
+      notify(48, 'codex', 'runfailed', 0, 0);
+      check(requests.slice(-2).join() === 'aiCelebrate,aiFrustrated', 'Explicit results lost their motions');
+      preferences.reactions = false;
+      notify(49, 'codex', null, 0, 0);
+      check(stops === 2, 'Disabling reactions left a pose running');
+      canvas.removeEventListener('pet-ai-stop', countStops);
       canvas.removeEventListener('pet-ai-action', collectRequest);
       ctx.fillText = fillText;
       wearing('一二');
@@ -1168,8 +1195,8 @@ async function runTests(port, baseUrl) {
           if (cmd === 'ai_status' || cmd === 'set_ai_preferences' || cmd === 'clear_ai_sessions') {
             window.__mockState.ai = args?.preferences ?? window.__mockState.ai ??
               { codex: false, claude: false, reactions: false, team: false,
-                actionsOnly: false, actions: { start: 'tea', typing: 'none', command: 'none', testing: 'none',
-                  attention: 'cheekRub', end: 'stretch', passed: 'none', failed: 'none' } };
+                actionsOnly: false, actions: { start: 'aiThink', typing: 'aiType', command: 'aiType', testing: 'aiType',
+                  attention: 'aiRaise', end: 'none', passed: 'aiCelebrate', failed: 'aiFrustrated' } };
             return { preferences: window.__mockState.ai };
           }
           if (cmd === 'get_pet_settings') {
@@ -1294,8 +1321,8 @@ async function runTests(port, baseUrl) {
       await Promise.resolve();
       const only = panel.querySelector('[data-ai="actionsOnly"]');
       const valid = !bindings.hidden && !only.disabled && document.documentElement.scrollWidth <= document.documentElement.clientWidth
-        && choices.map(s => s.value).join() === 'tea,none,none,none,cheekRub,stretch,none,none'
-        && choices.every(s => [...s.options].map(o => o.value).join() === 'none,tea,boba,noodle,drumstick,cheekRub,stretch,whistle');
+        && choices.map(s => s.value).join() === 'aiThink,aiType,aiType,aiType,aiRaise,none,aiCelebrate,aiFrustrated'
+        && choices.every(s => [...s.options].map(o => o.value).join() === 'none,aiThink,aiType,aiRaise,aiCelebrate,aiFrustrated,tea,boba,noodle,drumstick,cheekRub,stretch,whistle');
       only.click();
       await Promise.resolve();
       const attention = panel.querySelector('[data-ai-action="attention"]');

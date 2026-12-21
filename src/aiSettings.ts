@@ -2,6 +2,11 @@ import { tauri } from './desktopApi';
 import type { ActionKind, AiPreferences, AiSnapshot, AiSwitch } from './aiReminders';
 import { BUILTIN_BUBU_ACTIONS, BUILTIN_YIER_ACTIONS } from './characters/builtin/actions';
 
+const reactions = [
+  ['aiThink', '托腮思考'], ['aiType', '专注敲键'], ['aiRaise', '举爪提醒'],
+  ['aiCelebrate', '开心庆祝'], ['aiFrustrated', '抱头懊恼'],
+] as const;
+
 export async function loadAiSettings() {
   if (!tauri) return;
   const panel = document.querySelector<HTMLFieldSetElement>('#ai-settings')!;
@@ -17,6 +22,7 @@ export async function loadAiSettings() {
       && other.triggers.some(trigger => trigger.type === 'menu')));
   for (const choice of choices) {
     choice.add(new Option('不播放', 'none'));
+    for (const [id, label] of reactions) choice.add(new Option(label, id));
     for (const action of menu) choice.add(new Option(action.label ?? action.id, action.id));
   }
   const api = tauri.core;
@@ -35,7 +41,7 @@ export async function loadAiSettings() {
     for (const choice of choices) {
       const id = saved.actions?.[choice.dataset.aiAction as ActionKind];
       choice.disabled = id === undefined;
-      choice.value = id && menu.some(action => action.id === id) ? id : 'none';
+      choice.value = id && [...choice.options].some(option => option.value === id) ? id : 'none';
     }
     clear.disabled = !enabled;
   }

@@ -307,7 +307,8 @@ async function startBearScene(
   let lowPowerMode = false;
   const cadence = new MotionCadence();
   const reminders = new AiReminders(canvas, document.querySelector('#ai-announcement')!, render,
-    () => !isInteractionBlocked() && !isHeadphonePutOnBlocked() && !headRub.amount && !typingReady);
+    // The action listener decides whether a running motion can be replaced.
+    () => !isInteractionBlocked() && !isHidden() && !headRub.amount && !typingReady);
   let paceMotion = false;
   let macWindow = false;
   const displayContext = ctx;

@@ -47,7 +47,9 @@ export class AiReminders {
   }
   private bubble?: { text: string; tool: Tool; kind: Kind };
   private timer?: number;
-  private lastMotion = -Infinity;
+  private lastStart = -Infinity;
+  private lastWork = -Infinity;
+  private reaction?: { tool: Tool; kind: Kind };
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -91,6 +93,17 @@ export class AiReminders {
     const active = codex.active + claude.active;
     const pending = codex.pending + claude.pending;
     const workers = (codex.workers ?? 0) + (claude.workers ?? 0);
+    // Let a resolved prompt or a short turn release its dedicated pose before
+    // offering an end action to the group. Other tools retain their own state.
+    const owner = this.reaction?.tool;
+    if (owner && (!preferences.reactions || !preferences[owner]
+      || (!active && !notice)
+      || (owner === notice?.tool && notice.kind === 'resume' && !pending && this.reaction?.kind === 'attention')
+      || (!active && (notice?.kind === 'end' || notice?.kind === 'cancel' || notice?.kind === 'failed')))) {
+      this.canvas.dispatchEvent(new Event('pet-ai-stop'));
+      this.reaction = undefined;
+    }
+
     // A separate consumer may opt into paired reactions. No session metadata
     // leaves the bridge, and no UI event ever grants permission.
     // Verification reports are independent of the current group of sessions.
@@ -155,15 +168,20 @@ export class AiReminders {
         }, attention ? 5000 : 2800);
       }
       const action = actionFor(preferences, kind);
-      // A group sign-off consumes the final end, including when it was skipped.
+      // A turn may start editing immediately. Limit repeated work without
+      // suppressing that first transition or delaying an approval or result.
+      const working = kind === 'typing' || kind === 'command' || kind === 'testing';
+      const coolingDown = (kind === 'start' && now - this.lastStart < 8000)
+        || (working && now - this.lastWork < 8000);
       if (action && allowSingle && (kind !== 'end' || !active) && (attention || !protectedPrompt)
-        && (!activityLabels[kind] || now - this.lastMotion >= 8000)
-        && this.canReact()) {
-        this.lastMotion = now;
+        && !coolingDown && this.canReact()) {
+        if (kind === 'start') this.lastStart = now;
+        if (working) this.lastWork = now;
+        this.reaction = { tool, kind };
         this.canvas.dispatchEvent(new CustomEvent('pet-ai-action', { detail: action }));
       }
     }
-    // An accepted menu request already starts its own render. When overlays
+    // An accepted action already starts its own render. When overlays
     // are hidden there is nothing else to paint except the mode transition.
     if (wasActionsOnly !== this.actionsOnly || (!this.actionsOnly && (prev || active || this.bubble))) this.render();
   }
