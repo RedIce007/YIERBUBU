@@ -111,12 +111,17 @@
               <label class="switch-row">Claude Code<input type="checkbox" data-ai="claude"></label>
               <label class="switch-row">使用当前角色的动作<input type="checkbox" data-ai="reactions"></label>
               <div id="ai-actions" hidden>
-                <p>一二和布布共用这些已有动作。忙碌或戴着不兼容的配饰时跳过，提醒仍会显示。</p>
+                <label class="switch-row">只显示动作<input type="checkbox" data-ai="actionsOnly" aria-describedby="ai-actions-note"></label>
+                <p id="ai-actions-note">只显示动作时隐藏气泡、角标和悬停摘要。忙碌或配饰不兼容时会跳过动作，可能错过提醒。</p>
                 <label class="switch-row">开始任务<select data-ai-action="start"></select></label>
                 <label class="switch-row">编辑文件<select data-ai-action="typing"></select></label>
+                <label class="switch-row">执行命令<select data-ai-action="command"></select></label>
+                <label class="switch-row">运行测试<select data-ai-action="testing"></select></label>
                 <label class="switch-row">等待确认<select data-ai-action="attention"></select></label>
                 <label class="switch-row">本轮结束<select data-ai-action="end"></select></label>
-                <label class="switch-row">本轮失败<select data-ai-action="failed"></select></label>
+                <label class="switch-row">验收通过<select data-ai-action="passed"></select></label>
+                <label class="switch-row">本轮或验收失败<select data-ai-action="failed"></select></label>
+                <p>验收结果需要单独接入。普通任务结束只触发「本轮结束」。</p>
               </div>
               <label class="switch-row">合并多会话提醒与双角色互动<input type="checkbox" data-ai="team"></label>
               <div class="switch-row">

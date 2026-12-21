@@ -290,7 +290,8 @@ function installPetMock(pack) {
       emit('pet-interact', 'tea');
       tick(2000);
       check(label().includes('喝热茶'), 'Compatible action did not start');
-      const actions = { start: 'tea', typing: 'none', attention: 'cheekRub', end: 'stretch', failed: 'none' };
+      const actions = { start: 'tea', typing: 'none', command: 'none', testing: 'none',
+        attention: 'cheekRub', end: 'stretch', passed: 'none', failed: 'none' };
       const requests = [];
       const collectRequest = event => requests.push(event.detail);
       canvas.addEventListener('pet-ai-action', collectRequest);
@@ -331,7 +332,7 @@ function installPetMock(pack) {
       canvas.addEventListener('pet-ai-action', collectRequest);
       const preferences = { codex: true, claude: true, reactions: true, team: false, actions };
       const notify = (revision, tool, kind, active, pending) => emit('pet-ai-status', {
-        revision: revision + 1, preferences, notice: kind ? { tool, kind } : null,
+        revision: revision + 1, preferences: { ...preferences, actions: { ...actions } }, notice: kind ? { tool, kind } : null,
         codex: { active, pending: 0 }, claude: { active: pending ? 1 : 0, pending },
       });
       const texts = [];
@@ -454,6 +455,61 @@ function installPetMock(pack) {
       emit('pet-input', { kind: 'activity' });
       tick(1200);
       notify(16, 'codex', null, 0, 0);
+      wearing('一二');
+
+      // Exercise the same production settings in both standalone and combined builds.
+      const overlay = [];
+      ctx.fillText = function (value, ...args) {
+        if (/Codex|Claude|待确认|^[1-9]$/.test(value)) overlay.push(value);
+        return fillText.call(this, value, ...args);
+      };
+      canvas.addEventListener('pet-ai-action', collectRequest);
+      Object.assign(actions, { command: 'tea', testing: 'boba', passed: 'stretch', failed: 'cheekRub' });
+      tick(8100);
+      notify(17, 'codex', 'command', 1, 0);
+      check(requests.at(-1) === 'tea', 'Command action ignored');
+      canvas.dispatchEvent(new Event('pointerenter'));
+      check(overlay.some(s => s.includes('最近发起命令')), 'Missing command activity on hover');
+      emit('pet-input', { kind: 'activity' });
+      tick(8100);
+      notify(18, 'codex', 'testing', 1, 0);
+      check(overlay.some(s => s.includes('最近发起测试')) && requests.at(-1) === 'boba',
+        'Test activity did not replace command activity');
+      emit('pet-input', { kind: 'activity' });
+      tick(1200);
+      notify(19, 'claude', 'attention', 1, 2);
+      check(announcement.textContent.includes('待确认'), 'Missing approval before mode change');
+      preferences.actionsOnly = true;
+      overlay.length = 0;
+      notify(20, 'claude', null, 1, 2);
+      canvas.dispatchEvent(new Event('pointerleave'));
+      canvas.dispatchEvent(new Event('pointerenter'));
+      const beforeSilentRequest = requests.length;
+      notify(21, 'claude', 'attention', 1, 3);
+      notify(22, 'codex', 'passed', 1, 3);
+      check(!announcement.textContent && !overlay.length
+        && requests.length === beforeSilentRequest + 1 && requests.at(-1) === 'boba',
+        'Overlay leaked in actions-only mode or a report displaced an approval');
+      emit('pet-input', { kind: 'activity' });
+      tick(1200);
+      preferences.actionsOnly = false;
+      notify(23, 'claude', null, 1, 3);
+      check(overlay.includes('3') && overlay.some(s => s.includes('3 项待确认')), 'Lost pending approvals on mode toggle');
+      canvas.dispatchEvent(new Event('pointerleave'));
+      notify(24, 'claude', 'resume', 1, 0);
+      notify(25, 'codex', 'passed', 0, 0);
+      check(announcement.textContent === 'Codex 验收通过' && requests.at(-1) === 'stretch', 'Explicit success missing');
+      notify(26, 'codex', 'checkfailed', 0, 0);
+      check(announcement.textContent === 'Codex 验收未通过' && requests.at(-1) === 'cheekRub', 'Check failure missing');
+      notify(27, 'codex', 'runfailed', 0, 0);
+      check(announcement.textContent === 'Codex 本轮失败', 'Codex CLI error was not distinguished from check failure');
+      preferences.actionsOnly = true;
+      preferences.reactions = false;
+      notify(28, 'codex', 'end', 0, 0);
+      check(announcement.textContent === 'Codex 本轮已结束', 'Disabling actions left text hidden');
+      notify(29, 'codex', null, 0, 0);
+      canvas.removeEventListener('pet-ai-action', collectRequest);
+      ctx.fillText = fillText;
       wearing('一二');
       const stale = current().generation;
       music(true);
@@ -1079,7 +1135,8 @@ async function runTests(port, baseUrl) {
           if (cmd === 'ai_status' || cmd === 'set_ai_preferences' || cmd === 'clear_ai_sessions') {
             window.__mockState.ai = args?.preferences ?? window.__mockState.ai ??
               { codex: false, claude: false, reactions: false, team: false,
-                actions: { start: 'tea', typing: 'none', attention: 'cheekRub', end: 'stretch', failed: 'none' } };
+                actionsOnly: false, actions: { start: 'tea', typing: 'none', command: 'none', testing: 'none',
+                  attention: 'cheekRub', end: 'stretch', passed: 'none', failed: 'none' } };
             return { preferences: window.__mockState.ai };
           }
           if (cmd === 'get_pet_settings') {
@@ -1202,17 +1259,23 @@ async function runTests(port, baseUrl) {
       await Promise.resolve();
       controls[2].click();
       await Promise.resolve();
-      const valid = !bindings.hidden && choices.map(s => s.value).join() === 'tea,none,cheekRub,stretch,none'
+      const only = panel.querySelector('[data-ai="actionsOnly"]');
+      const valid = !bindings.hidden && !only.disabled && document.documentElement.scrollWidth <= document.documentElement.clientWidth
+        && choices.map(s => s.value).join() === 'tea,none,none,none,cheekRub,stretch,none,none'
         && choices.every(s => [...s.options].map(o => o.value).join() === 'none,tea,boba,noodle,drumstick,cheekRub,stretch,whistle');
-      choices[2].value = 'boba';
-      choices[2].dispatchEvent(new Event('change'));
+      only.click();
+      await Promise.resolve();
+      const attention = panel.querySelector('[data-ai-action="attention"]');
+      attention.value = 'boba';
+      attention.dispatchEvent(new Event('change'));
       await Promise.resolve();
       controls[2].click();
       await Promise.resolve();
-      const saved = bindings.hidden && window.__mockState.ai.actions.attention === 'boba';
+      const saved = bindings.hidden && only.disabled && window.__mockState.ai.actionsOnly
+        && window.__mockState.ai.actions.attention === 'boba';
       panel.querySelector('button').click();
       await Promise.resolve();
-      return off && valid && saved && choices[2].value === 'boba' && !panel.hidden
+      return off && valid && saved && attention.value === 'boba' && !panel.hidden
         && !controls[0].checked && controls[1].checked && !controls[2].disabled
         && window.__mockState.invokes.at(-1).cmd === 'clear_ai_sessions';
     `);

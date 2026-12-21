@@ -2,9 +2,9 @@ import { tauri } from './desktopApi';
 import { fillRoundRect, oval, scene } from './drawUtils';
 
 type Tool = 'codex' | 'claude';
-type Kind = 'start' | 'join' | 'leave' | 'attention' | 'typing' | 'resume' | 'end' | 'failed' | 'cancel';
-export type AiSwitch = Tool | 'reactions' | 'team';
-export type ActionKind = 'start' | 'typing' | 'attention' | 'end' | 'failed';
+export type ActionKind = 'start' | 'typing' | 'command' | 'testing' | 'attention' | 'end' | 'passed' | 'failed';
+type Kind = ActionKind | 'join' | 'leave' | 'resume' | 'cancel' | 'runfailed' | 'checkfailed';
+export type AiSwitch = Tool | 'reactions' | 'team' | 'actionsOnly';
 export type AiPreferences = Record<AiSwitch, boolean> & { actions?: Record<ActionKind, string> };
 interface Counts { active: number; pending: number; workers?: number }
 export interface AiSnapshot {
@@ -16,9 +16,16 @@ export interface AiSnapshot {
 }
 const labels = { codex: 'Codex', claude: 'Claude Code' };
 const tools = ['codex', 'claude'] as const;
+const activityLabels: Partial<Record<Kind, string>> = {
+  start: '提交任务', typing: '编辑文件', command: '发起命令', testing: '发起测试',
+};
+const resultLabels: Partial<Record<Kind, string>> = {
+  passed: '验收通过', checkfailed: '验收未通过', runfailed: '本轮失败',
+};
+
 function actionFor(preferences: AiPreferences, kind: Kind) {
   if (!preferences.reactions || kind === 'join' || kind === 'leave' || kind === 'resume' || kind === 'cancel') return;
-  const choice = preferences.actions?.[kind];
+  const choice = preferences.actions?.[kind === 'checkfailed' || kind === 'runfailed' ? 'failed' : kind];
   return choice === 'none' ? undefined : choice;
 }
 
@@ -28,9 +35,15 @@ export class AiReminders {
   private state?: AiSnapshot;
   private hover = false;
   private lastEnded?: Tool;
+  private readonly activity: Partial<Record<Tool, string>> = {};
+  private transient?: { tool: Tool; until: number };
+
+  private get actionsOnly() {
+    return Boolean(this.state?.preferences.reactions && this.state.preferences.actionsOnly);
+  }
 
   get hasSessions() {
-    return Boolean(this.state && (this.state.codex.active || this.state.claude.active));
+    return !this.actionsOnly && Boolean(this.state && (this.state.codex.active || this.state.claude.active));
   }
   private bubble?: { text: string; tool: Tool; kind: Kind };
   private timer?: number;
@@ -71,18 +84,30 @@ export class AiReminders {
   private receive(next: AiSnapshot) {
     if (this.state && next.revision <= this.state.revision) return;
     const prev = this.state;
+    const wasActionsOnly = this.actionsOnly;
     this.state = next;
+    if (this.actionsOnly && this.bubble) this.clearBubble();
     const { preferences, notice, codex, claude } = next;
     const active = codex.active + claude.active;
     const pending = codex.pending + claude.pending;
     const workers = (codex.workers ?? 0) + (claude.workers ?? 0);
     // A separate consumer may opt into paired reactions. No session metadata
     // leaves the bridge, and no UI event ever grants permission.
-    const allowSingle = this.canvas.dispatchEvent(new CustomEvent('pet-ai-group', {
+    // Verification reports are independent of the current group of sessions.
+    const report = notice && resultLabels[notice.kind];
+    const allowSingle = Boolean(report) || this.canvas.dispatchEvent(new CustomEvent('pet-ai-group', {
       cancelable: true,
       detail: { enabled: preferences.team, active, workers, pending, kind: notice?.kind },
     }));
 
+    const now = performance.now();
+    for (const tool of tools) {
+      if (!next[tool].active || !preferences[tool]) delete this.activity[tool];
+    }
+    if (this.transient && (now >= this.transient.until || !next[this.transient.tool].active
+      || !preferences[this.transient.tool] || (notice?.tool === this.transient.tool && notice.kind === 'start'))) {
+      this.transient = undefined;
+    }
     if (!active || !notice || (this.lastEnded && next[this.lastEnded].active)) this.lastEnded = undefined;
     if (active && notice?.kind === 'end' && !next[notice.tool].active) this.lastEnded = notice.tool;
     if (this.bubble) {
@@ -99,17 +124,20 @@ export class AiReminders {
       const { kind, tool } = notice;
       const label = labels[tool];
       const attention = kind === 'attention';
-      const protectedPrompt = pending > 0 || this.bubble?.kind === 'attention';
+      if (activityLabels[kind] && next[tool].active) this.activity[tool] = activityLabels[kind];
+      if (attention && !next[tool].pending) this.transient = { tool, until: now + 5000 };
+      const protectedPrompt = pending > 0 || Boolean(this.transient) || this.bubble?.kind === 'attention';
       let text = '';
       if (attention) {
         text = pending > 1 ? '还有 ' + pending + ' 项待确认' : label + ' 等你确认';
       } else if (!protectedPrompt) {
+        if (report) text = label + ' ' + report;
         if (kind === 'failed') text = label + ' 本轮失败';
         if (kind === 'end' && (!preferences.team || !active)) text = label + ' 本轮已结束';
         if (kind === 'start' && preferences.team && active > 1) text = active + ' 个会话运行中';
         if (kind === 'join' && preferences.team && workers === 1) text = label + ' 开始协作';
       }
-      if (text) {
+      if (text && !this.actionsOnly) {
         this.clearBubble();
         this.bubble = { text, tool, kind };
         this.live.textContent = text;
@@ -118,21 +146,22 @@ export class AiReminders {
           this.render();
         }, attention ? 5000 : 2800);
       }
-      const now = performance.now();
       const action = actionFor(preferences, kind);
       // A group sign-off consumes the final end, including when it was skipped.
       if (action && allowSingle && (kind !== 'end' || !active) && (attention || !protectedPrompt)
-        && ((kind !== 'start' && kind !== 'typing') || now - this.lastMotion >= 8000)
+        && (!activityLabels[kind] || now - this.lastMotion >= 8000)
         && this.canReact()) {
         this.lastMotion = now;
         this.canvas.dispatchEvent(new CustomEvent('pet-ai-action', { detail: action }));
       }
     }
-    if (prev || active || this.bubble) this.render();
+    // An accepted menu request already starts its own render. When overlays
+    // are hidden there is nothing else to paint except the mode transition.
+    if (wasActionsOnly !== this.actionsOnly || (!this.actionsOnly && (prev || active || this.bubble))) this.render();
   }
 
   paint(ctx: CanvasRenderingContext2D, transform: DOMMatrix, top: number, passThroughHover: boolean) {
-    if (!this.state) return;
+    if (!this.state || this.actionsOnly) return;
     const { codex, claude } = this.state;
     const pending = codex.pending + claude.pending;
     const hovering = (this.hover || passThroughHover) && (codex.active || claude.active);
@@ -146,7 +175,8 @@ export class AiReminders {
         if (!active || (this.bubble?.tool === tool && this.bubble.kind === 'attention')) continue;
         const summary = pending ? pending + ' 项待确认'
           : workers ? active + ' 会话 · ' + workers + ' 子任务' : active + ' 个会话运行中';
-        lines.push(labels[tool] + ' · ' + summary);
+        const recent = !pending && this.activity[tool] ? ' · 最近' + this.activity[tool] : '';
+        lines.push(labels[tool] + ' · ' + summary + recent);
       }
     }
     ctx.save();

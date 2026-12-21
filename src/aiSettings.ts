@@ -27,12 +27,14 @@ export async function loadAiSettings() {
     const enabled = saved.codex || saved.claude;
     for (const input of controls) {
       const key = input.dataset.ai as AiSwitch;
-      input.checked = saved[key];
-      input.disabled = (key === 'reactions' && (!enabled || !saved.actions)) || (key === 'team' && !enabled);
+      input.checked = Boolean(saved[key]);
+      input.disabled = (key === 'reactions' && (!enabled || !saved.actions)) || (key === 'team' && !enabled)
+        || (key === 'actionsOnly' && (!enabled || !saved.reactions || saved.actionsOnly === undefined));
     }
     actions.hidden = !enabled || !saved.reactions || !saved.actions;
     for (const choice of choices) {
       const id = saved.actions?.[choice.dataset.aiAction as ActionKind];
+      choice.disabled = id === undefined;
       choice.value = id && menu.some(action => action.id === id) ? id : 'none';
     }
     clear.disabled = !enabled;
