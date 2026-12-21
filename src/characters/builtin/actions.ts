@@ -16,8 +16,10 @@ export const BUILTIN_TIMINGS = Object.freeze({
   shortIdleCooldownMs: 3 * 60_000,
   teaDurationMs: 1_250 + 5_350,
   bobaDurationMs: 1_150 + 1_080 * 5,
+  colaDurationMs: 1_100 + 1_440 * 4,
   noodleDurationMs: 7_800,
   drumstickDurationMs: 7_200,
+  cookieDurationMs: 1_450 + 320 * 14,
   cheekRubDurationMs: 740 + 840 * 3,
   headStackDurationMs,
   stretchDurationMs: 5_160,
@@ -67,6 +69,15 @@ const BUILTIN_SHARED_ACTIONS: readonly ActionRegistration[] = Object.freeze([
     behavior: Object.freeze({ kind: 'builtin' as const, handler: 'boba', durationMs: BUILTIN_TIMINGS.bobaDurationMs }),
   }),
   Object.freeze({
+    id: 'cola',
+    label: '喝可乐',
+    triggers: Object.freeze([
+      Object.freeze({ type: 'menu' as const, label: '喝可乐' }),
+      randomTrigger(2),
+    ]),
+    behavior: Object.freeze({ kind: 'builtin' as const, handler: 'cola', durationMs: BUILTIN_TIMINGS.colaDurationMs }),
+  }),
+  Object.freeze({
     id: 'noodle',
     label: '吃泡面',
     triggers: Object.freeze([Object.freeze({ type: 'menu' as const, label: '吃泡面' })]),
@@ -77,6 +88,15 @@ const BUILTIN_SHARED_ACTIONS: readonly ActionRegistration[] = Object.freeze([
     label: '吃鸡腿',
     triggers: Object.freeze([Object.freeze({ type: 'menu' as const, label: '吃鸡腿' })]),
     behavior: Object.freeze({ kind: 'builtin' as const, handler: 'drumstick', durationMs: BUILTIN_TIMINGS.drumstickDurationMs }),
+  }),
+  Object.freeze({
+    id: 'cookie',
+    label: '吃饼干',
+    triggers: Object.freeze([
+      Object.freeze({ type: 'menu' as const, label: '吃饼干' }),
+      randomTrigger(2),
+    ]),
+    behavior: Object.freeze({ kind: 'builtin' as const, handler: 'cookie', durationMs: BUILTIN_TIMINGS.cookieDurationMs }),
   }),
   Object.freeze({
     id: 'headStack',
