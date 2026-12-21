@@ -479,6 +479,11 @@ function installPetMock(pack) {
       tick(1200);
       notify(19, 'claude', 'attention', 1, 2);
       check(announcement.textContent.includes('待确认'), 'Missing approval before mode change');
+      // Release the previous action before expecting another one. The full
+      // desktop intentionally ignores motion requests while a menu pose is busy.
+      emit('pet-input', { kind: 'activity' });
+      tick(1200);
+      wearing('一二');
       preferences.actionsOnly = true;
       overlay.length = 0;
       notify(20, 'claude', null, 1, 2);
