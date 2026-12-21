@@ -280,41 +280,38 @@ function installPetMock(pack) {
         tick(1000);
         wearing(member);
       };
+      const requestAction = detail => canvas.dispatchEvent(new CustomEvent('pet-ai-action', { detail }));
       // A compatible action can start while putting on headphones. Its timer must survive.
       tick(3100);
       check(label().includes('戴上耳机'), 'Startup did not begin putting on headphones');
+      requestAction('tea');
+      check(label().includes('戴上耳机'), 'AI action interrupted an accessory transition');
       emit('pet-interact', 'tea');
-      tick(2000);
+      tick(1900);
+      requestAction('boba');
+      check(label().includes('喝热茶'), 'AI action interrupted a menu action');
+      tick(100);
       check(label().includes('喝热茶'), 'Compatible action did not start');
       tick(6000);
       wearing('一二');
-
-      // The terminal uses a separate corner of the live scene, never synthetic input.
-      const corner = () => {
-        const pixels = ctx.getImageData(0, 0, canvas.width / 3, canvas.height / 2).data;
-        let count = 0;
-        for (let p = 0; p < pixels.length; p += 4) {
-          if (pixels[p] === 153 && pixels[p + 1] === 244 && pixels[p + 2] === 207) count++;
-        }
-        return count;
-      };
-      const initial = corner();
-      for (const kind of ['signalThink', 'signalType', 'signalWave', 'signalCheer', 'signalOops']) {
-        emit('pet-interact', kind);
-        tick(610);
-        wearing('一二');
-        check(corner() > initial, 'Missing terminal face for ' + kind);
-      }
-      tick(1900);
-      check(corner() === initial, 'Terminal did not clear');
-      const settled = frames;
-      tick(200);
-      check(frames === settled, 'Terminal kept repainting after completion');
 
       const current = () => monitors.at(-1);
       check(current()?.enabled, 'Wearing headphones should start the media monitor');
       const music = (playing, generation = current().generation) => emit('pet-music', [generation, playing]);
       const dancing = () => check(label() === '一二正在听歌', 'Expected music, got ' + label());
+      for (const id of [null, {}, 'unknown', 'sleep', 'headStack', 'nosePick', 'cheekRub']) {
+        requestAction(id);
+        wearing('一二');
+      }
+      emit('pet-low-power', true);
+      requestAction('tea');
+      wearing('一二');
+      emit('pet-low-power', false);
+      requestAction('tea');
+      check(label().includes('喝热茶'), 'AI action did not use the current menu');
+      emit('pet-input', { kind: 'activity' });
+      tick(1200);
+      wearing('一二');
       music(true);
       tick(650);
       wearing('一二');
@@ -323,6 +320,8 @@ function installPetMock(pack) {
       wearing('一二');
       music(true);
       tick(900);
+      dancing();
+      requestAction('tea');
       dancing();
       let musicNotes = 0;
       const previousStroke = ctx.stroke;
@@ -664,6 +663,12 @@ function installPetMock(pack) {
       );
       emit('pet-input', { kind: 'backgroundKey', code: 'MetaLeft', down: false });
       tick(9000);
+      wearing('布布');
+
+      requestAction('boba');
+      check(label().includes('布布') && label().includes('奶茶'), 'Stale member used after handoff');
+      emit('pet-input', { kind: 'activity' });
+      tick(1200);
       wearing('布布');
 
       // Changing the preference during the peek must not start a second take-off or put-on.
@@ -1315,10 +1320,6 @@ async function runTests(port, baseUrl) {
         throw new Error('Head stack should be first in the builtin action submenu');
       }
 
-      const signals = [...document.querySelectorAll('#submenu-signal [data-interact]')];
-      if (signals.map(button => button.dataset.interact).join() !== 'signalThink,signalType,signalWave,signalCheer,signalOops') {
-        throw new Error('Missing terminal preview options');
-      }
       // Switch to 0-action external member
       window.__menuMock.state = {
         paused: false,

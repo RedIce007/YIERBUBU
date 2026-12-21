@@ -55,7 +55,6 @@ import {
 } from './restReminder';
 import { headphonePreference, type SavedAccessoryState } from './accessories';
 import { actionRequiresHeadphonesOff, HeadphoneController } from './headphoneState';
-import { isReaction, ReactionPlayer } from './reactions';
 import { MusicMotion, musicPose } from './musicMotion';
 
 // 按键进度从 0 到 1。重敲时只需抬到接触点上方，不必整只爪子收回。
@@ -295,7 +294,6 @@ async function startBearScene(
   const stage = canvas.closest<HTMLDivElement>('.scene-stage')!;
   let sceneTop = 0;
   const sceneToCanvas = new DOMMatrix();
-  const reactions = new ReactionPlayer(render);
   const projectionControl = document.querySelector<HTMLInputElement>('#pet-key-projection')!;
   const layoutControl = document.querySelector<HTMLSelectElement>('#pet-keyboard-layout');
   const projectionLayer = document.querySelector<HTMLDivElement>('#key-projections')!;
@@ -1071,7 +1069,6 @@ async function startBearScene(
     cancelMusicFrame();
     wantsMusicFrame = false;
     drawFrame();
-    reactions.paint(ctx, sceneToCanvas, reducedMotion.matches, lowPowerMode);
     syncMusicMonitor();
     // Continuous motion owns the redraw until its final frame.
     if (previousTime === 0) scheduleMusicFrame();
@@ -1591,6 +1588,26 @@ async function startBearScene(
     if (activeVectorRuntime) return activeVectorRuntime.controller.isTimelineLocked ? 'locked' : 'normal';
     return activeIdle?.mode ?? (idleExit?.kind === 'desk' ? idleExit.mode : 'normal');
   }
+
+  // Optional AI feedback uses the current member's menu, with normal idle
+  // interruption rules. Never queue it or take off an accessory on its behalf.
+  if (petWindow) canvas.addEventListener('pet-ai-action', event => {
+    const kind: unknown = (event as CustomEvent).detail;
+    if (typeof kind !== 'string' || !isShortIdle(kind)) return;
+    if (reducedMotion.matches || lowPowerMode || !inputEnabled || isHeadphonePutOnBlocked()
+      || isInteractionBlocked() || music.active || pendingKeyTap || headRub.amount
+      || inputs.size || typingReady || mouseSwing || hasHeldMouseButton()
+      || (headphones.isVisiblyWorn() && actionRequiresHeadphonesOff(kind))) return;
+    const binding = actionRegistry.findMenuAction(kind);
+    if (!binding || requiresCompletion(binding.action)) return;
+
+    const now = performance.now();
+    if (requestStartIdle(kind, now)) {
+      scheduleIdleTick(now);
+      render();
+      scheduleMotion();
+    }
+  });
 
   function triggerInteraction(kind: string): void {
     if (exitStartedAt !== null || pendingExit || isHidden() || characterSwitch
@@ -2728,21 +2745,15 @@ async function startBearScene(
         }
       }
     });
-    canvas.addEventListener('pet-reaction', event => {
-      const kind = (event as CustomEvent<unknown>).detail;
-      if (isReaction(kind) && !isHidden() && !pendingExit && exitStartedAt === null) reactions.play(kind);
-    });
     void petWindow.listen<string | { actionId: string; version: number }>('pet-interact', ({ payload }) => {
       if (typeof payload === 'string') {
-        if (isReaction(payload)) canvas.dispatchEvent(new CustomEvent('pet-reaction', { detail: payload }));
-        else if (!activeVectorRuntime && isShortIdle(payload)) triggerInteraction(payload);
+        if (!activeVectorRuntime && isShortIdle(payload)) triggerInteraction(payload);
         return;
       }
       if (payload.version === activation.version) triggerInteraction(payload.actionId);
     });
     void petWindow.listen('pet-exit', () => {
       if (exitStartedAt !== null || pendingExit) return;
-      reactions.stop();
       activation.beginExit();
       const now = performance.now();
       const exitPlan = actionRegistry.planExit();
@@ -2792,7 +2803,6 @@ async function startBearScene(
     window.clearTimeout(hiddenLayerTimer);
     hiddenLayerTimer = undefined;
     if (isHidden()) {
-      reactions.stop();
       syncMusicMonitor();
       if (pendingExit || exitStartedAt !== null) return;
       cancelMotion();

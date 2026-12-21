@@ -2019,15 +2019,8 @@ fn rebuild_linux_context_menu(app: &AppHandle, desktop: &Desktop) -> tauri::Resu
             .text("interact-whistle", "吹口哨")
             .items(&[&exclusive_interact])
             .build()?;
-        let signal_menu = SubmenuBuilder::new(app, "小终端")
-            .text("signal-think", "托腮思考")
-            .text("signal-type", "敲键盘")
-            .text("signal-wave", "举手提醒")
-            .text("signal-cheer", "开心庆祝")
-            .text("signal-oops", "抱头懊恼")
-            .build()?;
         let interact_menu = SubmenuBuilder::new(app, "互动")
-            .items(&[&eat_menu, &drink_menu, &do_menu, &signal_menu])
+            .items(&[&eat_menu, &drink_menu, &do_menu])
             .build()?;
         builder = builder.items(&[&interact_menu]);
     } else if !meta.menu_actions.is_empty() {
@@ -2111,11 +2104,6 @@ fn menu_action_for_id(
     Some(match id {
         "settings" => MenuAction::Settings,
         "switch-character" => MenuAction::SwitchCharacter,
-        "signal-think" => MenuAction::Interact(PetInteraction::SignalThink),
-        "signal-type" => MenuAction::Interact(PetInteraction::SignalType),
-        "signal-wave" => MenuAction::Interact(PetInteraction::SignalWave),
-        "signal-cheer" => MenuAction::Interact(PetInteraction::SignalCheer),
-        "signal-oops" => MenuAction::Interact(PetInteraction::SignalOops),
         "interact-noodle" => MenuAction::Interact(PetInteraction::Noodle),
         "interact-drumstick" => MenuAction::Interact(PetInteraction::Drumstick),
         "interact-tea" => MenuAction::Interact(PetInteraction::Tea),
@@ -2285,11 +2273,6 @@ fn set_visible(window: &WebviewWindow, desktop: &Desktop, visible: bool) -> taur
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PetInteraction {
-    SignalThink,
-    SignalType,
-    SignalWave,
-    SignalCheer,
-    SignalOops,
     Noodle,
     Drumstick,
     Tea,
@@ -3693,19 +3676,6 @@ mod tests {
         assert_eq!(Character::布布.other(), Character::一二);
         let action: MenuAction = serde_json::from_str("\"switchCharacter\"").unwrap();
         assert_eq!(action, MenuAction::SwitchCharacter);
-        for (id, name) in [
-            ("signal-think", "signalThink"),
-            ("signal-type", "signalType"),
-            ("signal-wave", "signalWave"),
-            ("signal-cheer", "signalCheer"),
-            ("signal-oops", "signalOops"),
-        ] {
-            let action = serde_json::from_value(serde_json::json!({ "interact": name })).unwrap();
-            assert_eq!(
-                menu_action_for_id(id, true, false, false, Character::一二),
-                Some(action)
-            );
-        }
         let interact: MenuAction = serde_json::from_str("{\"interact\":\"nosePick\"}").unwrap();
         assert_eq!(interact, MenuAction::Interact(PetInteraction::NosePick));
         let noodle: MenuAction = serde_json::from_str("{\"interact\":\"noodle\"}").unwrap();

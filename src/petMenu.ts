@@ -20,7 +20,7 @@ type MenuActionPayload =
   | string
   | { interact: string }
   | { interactAction: { actionId: string; selectionVersion: number } };
-type CategoryId = 'eat' | 'drink' | 'do' | 'signal';
+type CategoryId = 'eat' | 'drink' | 'do';
 
 const stage = document.querySelector<HTMLDivElement>('#menu-stage')!;
 const rootMenu = document.querySelector<HTMLDivElement>('#menu-root')!;
