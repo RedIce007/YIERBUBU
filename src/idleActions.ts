@@ -11,6 +11,8 @@ import { makeupExitPoseAt, makeupPoseAt, type MakeupPose } from './makeupMotion'
 import { nosePickExitPoseAt, nosePickPoseAt, type NosePickPose } from './nosePick';
 import { noodleEnterMs, noodleExitPoseAt, noodlePoseAt, type NoodlePose } from './noodle';
 import { drumstickEnterMs, drumstickExitPoseAt, drumstickPoseAt, type DrumstickPose } from './drumstick';
+import { cookieEnterMs, cookieExitPoseAt, cookiePoseAt, type CookiePose } from './cookie';
+import { colaEnterMs, colaExitPoseAt, colaPoseAt, type ColaPose } from './cola';
 import { cheekRubEnterMs, cheekRubExitPoseAt, cheekRubPoseAt, type CheekRubPose } from './cheekRubMotion';
 
 type DeskIdleKind = DeskIdlePose['kind'];
@@ -40,8 +42,10 @@ export const deskIdleEnterMs: Record<Exclude<DeskIdleKind, 'headStack'>, number>
   phone: phoneEnterMs,
   tea: teaEnterMs,
   boba: bobaEnterMs,
+  cola: colaEnterMs,
   noodle: noodleEnterMs,
   drumstick: drumstickEnterMs,
+  cookie: cookieEnterMs,
   cheekRub: cheekRubEnterMs,
   stretch: stretchEnterMs,
   whistle: whistleEnterMs,
@@ -127,8 +131,10 @@ export type BearIdlePose =
   | { kind: 'phone'; pose: PhonePose }
   | { kind: 'tea'; pose: TeaPose }
   | { kind: 'boba'; pose: BobaPose }
+  | { kind: 'cola'; pose: ColaPose }
   | { kind: 'noodle'; pose: NoodlePose }
   | { kind: 'drumstick'; pose: DrumstickPose }
+  | { kind: 'cookie'; pose: CookiePose }
   | { kind: 'whistle'; pose: WhistlePose }
   | { kind: 'nosePick'; pose: NosePickPose }
   | { kind: 'sleep'; pose: SleepPose };
@@ -639,8 +645,10 @@ export function deskIdlePoseAt(kind: DeskIdleKind, elapsedMs: number, character:
   if (kind === 'phone') return { kind: 'phone', pose: phonePoseAt(elapsedMs) };
   if (kind === 'tea') return { kind: 'tea', pose: teaPoseAt(elapsedMs) };
   if (kind === 'boba') return { kind: 'boba', pose: bobaPoseAt(elapsedMs) };
+  if (kind === 'cola') return { kind: 'cola', pose: colaPoseAt(elapsedMs) };
   if (kind === 'noodle') return { kind: 'noodle', pose: noodlePoseAt(elapsedMs) };
   if (kind === 'drumstick') return { kind: 'drumstick', pose: drumstickPoseAt(elapsedMs) };
+  if (kind === 'cookie') return { kind: 'cookie', pose: cookiePoseAt(elapsedMs) };
   if (kind === 'cheekRub') return { kind: 'cheekRub', pose: cheekRubPoseAt(elapsedMs) };
   if (kind === 'headStack') return { kind, pose: headStackPoseAt(character, elapsedMs) };
   if (kind === 'stretch') return { kind: 'stretch', pose: stretchPoseAt(character, elapsedMs) };
@@ -672,6 +680,10 @@ export function deskIdleExitPoseAt(from: DeskIdlePose, exitElapsedMs: number): D
     const pose = bobaExitPoseAt(exitElapsedMs, from.pose);
     return pose ? { kind: 'boba', pose } : null;
   }
+  if (from.kind === 'cola') {
+    const pose = colaExitPoseAt(exitElapsedMs, from.pose);
+    return pose ? { kind: 'cola', pose } : null;
+  }
   if (from.kind === 'noodle') {
     const pose = noodleExitPoseAt(exitElapsedMs, from.pose);
     return pose ? { kind: 'noodle', pose } : null;
@@ -679,6 +691,10 @@ export function deskIdleExitPoseAt(from: DeskIdlePose, exitElapsedMs: number): D
   if (from.kind === 'drumstick') {
     const pose = drumstickExitPoseAt(exitElapsedMs, from.pose);
     return pose ? { kind: 'drumstick', pose } : null;
+  }
+  if (from.kind === 'cookie') {
+    const pose = cookieExitPoseAt(exitElapsedMs, from.pose);
+    return pose ? { kind: 'cookie', pose } : null;
   }
   if (from.kind === 'cheekRub') {
     const pose = cheekRubExitPoseAt(exitElapsedMs, from.pose);
