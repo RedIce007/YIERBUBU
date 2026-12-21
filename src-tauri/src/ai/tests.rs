@@ -27,32 +27,51 @@ fn event(tool: Tool, kind: Kind, at: u64, request: Option<&str>) -> Event {
 }
 
 #[test]
+fn dedicated_reactions_round_trip_without_overwriting_saved_choices() {
+    let default = Preferences::default();
+    assert!(!default.codex && !default.claude && !default.reactions);
+    let expected = serde_json::json!({
+        "start": "aiThink", "typing": "aiType", "command": "aiType", "testing": "aiType",
+        "attention": "aiRaise", "end": "none", "passed": "aiCelebrate", "failed": "aiFrustrated"
+    });
+    assert_eq!(serde_json::to_value(default.actions).unwrap(), expected);
+    let restored: Preferences =
+        serde_json::from_value(serde_json::json!({"actions": expected})).unwrap();
+    assert_eq!(restored.actions, default.actions);
+
+    let saved = serde_json::json!({
+        "start": "tea", "typing": "none", "command": "none", "testing": "none",
+        "attention": "cheekRub", "end": "stretch", "passed": "none", "failed": "none"
+    });
+    let legacy: Preferences =
+        serde_json::from_value(serde_json::json!({"actions": saved})).unwrap();
+    assert_eq!(serde_json::to_value(legacy.actions).unwrap(), saved);
+}
+
+#[test]
 fn local_action_bindings_preserve_preferences_and_reject_unknown_actions() {
-    use sessions::MenuAction;
+    use sessions::ReactionChoice;
 
     let old: Preferences = serde_json::from_str(r#"{"codex":true}"#).unwrap();
     assert!(old.codex && !old.reactions && !old.actions_only);
-    assert_eq!(old.actions.testing, MenuAction::None);
-    assert_eq!(old.actions.command, MenuAction::None);
-    assert_eq!(old.actions.passed, MenuAction::None);
-    assert_eq!(old.actions.attention, MenuAction::CheekRub);
+    assert_eq!(old.actions, Preferences::default().actions);
 
     let prefs: Preferences = serde_json::from_str(
         r#"{"reactions":true,"actionsOnly":true,"actions":{"start":"none","typing":"boba","attention":"headStack","failed":"whistle","testing":"tea","command":"noodle","passed":"stretch"}}"#,
     )
     .unwrap();
-    assert_eq!(prefs.actions.start, MenuAction::None);
-    assert_eq!(prefs.actions.typing, MenuAction::Boba);
-    assert_eq!(prefs.actions.attention, MenuAction::None);
-    assert_eq!(prefs.actions.end, MenuAction::Stretch);
-    assert_eq!(prefs.actions.failed, MenuAction::Whistle);
+    assert_eq!(prefs.actions.start, ReactionChoice::None);
+    assert_eq!(prefs.actions.typing, ReactionChoice::Boba);
+    assert_eq!(prefs.actions.attention, ReactionChoice::None);
+    assert_eq!(prefs.actions.end, ReactionChoice::None);
+    assert_eq!(prefs.actions.failed, ReactionChoice::Whistle);
     let stored = serde_json::to_vec(&prefs).unwrap();
     let restored: Preferences = serde_json::from_slice(&stored).unwrap();
     assert_eq!(restored.actions, prefs.actions);
     assert!(restored.reactions && restored.actions_only && !restored.codex && !restored.claude);
-    assert_eq!(restored.actions.testing, MenuAction::Tea);
-    assert_eq!(restored.actions.command, MenuAction::Noodle);
-    assert_eq!(restored.actions.passed, MenuAction::Stretch);
+    assert_eq!(restored.actions.testing, ReactionChoice::Tea);
+    assert_eq!(restored.actions.command, ReactionChoice::Noodle);
+    assert_eq!(restored.actions.passed, ReactionChoice::Stretch);
 
     let mut payload = serde_json::json!({
         "token":"unused", "tool":"codex", "session":"s", "kind":"start", "at":1

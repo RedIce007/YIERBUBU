@@ -23,7 +23,12 @@ pub struct Preferences {
 // never an action ID. Unknown choices degrade to a silent state.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub enum MenuAction {
+pub enum ReactionChoice {
+    AiThink,
+    AiType,
+    AiRaise,
+    AiCelebrate,
+    AiFrustrated,
     Tea,
     Boba,
     Noodle,
@@ -38,27 +43,27 @@ pub enum MenuAction {
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct ActionBindings {
-    pub start: MenuAction,
-    pub typing: MenuAction,
-    pub command: MenuAction,
-    pub testing: MenuAction,
-    pub passed: MenuAction,
-    pub attention: MenuAction,
-    pub end: MenuAction,
-    pub failed: MenuAction,
+    pub start: ReactionChoice,
+    pub typing: ReactionChoice,
+    pub command: ReactionChoice,
+    pub testing: ReactionChoice,
+    pub passed: ReactionChoice,
+    pub attention: ReactionChoice,
+    pub end: ReactionChoice,
+    pub failed: ReactionChoice,
 }
 
 impl Default for ActionBindings {
     fn default() -> Self {
         Self {
-            start: MenuAction::Tea,
-            typing: MenuAction::None,
-            command: MenuAction::None,
-            testing: MenuAction::None,
-            passed: MenuAction::None,
-            attention: MenuAction::CheekRub,
-            end: MenuAction::Stretch,
-            failed: MenuAction::None,
+            start: ReactionChoice::AiThink,
+            typing: ReactionChoice::AiType,
+            command: ReactionChoice::AiType,
+            testing: ReactionChoice::AiType,
+            passed: ReactionChoice::AiCelebrate,
+            attention: ReactionChoice::AiRaise,
+            end: ReactionChoice::None,
+            failed: ReactionChoice::AiFrustrated,
         }
     }
 }
