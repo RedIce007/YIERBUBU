@@ -1327,10 +1327,17 @@ async function runTests(port, baseUrl) {
       const only = panel.querySelector('[data-ai="actionsOnly"]');
       const valid = !bindings.hidden && !only.disabled && document.documentElement.scrollWidth <= document.documentElement.clientWidth
         && choices.map(s => s.value).join() === 'aiThink,aiType,aiType,aiType,aiRaise,none,aiCelebrate,aiFrustrated'
-        && choices.every(s => [...s.options].map(o => o.value).join() === 'none,aiThink,aiType,aiRaise,aiCelebrate,aiFrustrated,tea,boba,noodle,drumstick,cheekRub,stretch,whistle');
+        && choices.every(s => [...s.options].map(o => o.value).join() === 'none,aiThink,aiType,aiRaise,aiCelebrate,aiFrustrated,tea,boba,cola,noodle,drumstick,cookie,cheekRub,stretch,whistle');
       only.click();
       await Promise.resolve();
       const attention = panel.querySelector('[data-ai-action="attention"]');
+      for (const [kind, value] of [['start', 'cola'], ['passed', 'cookie']]) {
+        const item = panel.querySelector('[data-ai-action="' + kind + '"]');
+        item.value = value;
+        item.dispatchEvent(new Event('change'));
+        await Promise.resolve();
+        if (window.__mockState.ai.actions[kind] !== value) return false;
+      }
       attention.value = 'boba';
       attention.dispatchEvent(new Event('change'));
       await Promise.resolve();

@@ -15,8 +15,10 @@ export async function loadAiSettings() {
   const actions = panel.querySelector<HTMLElement>('#ai-actions')!;
   const choices = [...actions.querySelectorAll<HTMLSelectElement>('select[data-ai-action]')];
   const clear = panel.querySelector<HTMLButtonElement>('button')!;
-  // Only offer interruptible menu entries shared by both built-in members.
-  const menu = BUILTIN_YIER_ACTIONS.filter(action => action.interruptible !== false
+  // Keep in sync with ReactionChoice. A new menu item is not automatically
+  // safe to play from a hook, or necessarily accepted by the backend.
+  const menuChoices = new Set(['tea', 'boba', 'cola', 'noodle', 'drumstick', 'cookie', 'cheekRub', 'stretch', 'whistle']);
+  const menu = BUILTIN_YIER_ACTIONS.filter(action => menuChoices.has(action.id) && action.interruptible !== false
     && action.triggers.some(trigger => trigger.type === 'menu')
     && BUILTIN_BUBU_ACTIONS.some(other => other.id === action.id && other.interruptible !== false
       && other.triggers.some(trigger => trigger.type === 'menu')));
