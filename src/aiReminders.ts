@@ -177,6 +177,9 @@ export class AiReminders {
         && !coolingDown && this.canReact()) {
         if (kind === 'start') this.lastStart = now;
         if (working) this.lastWork = now;
+        // Release any paired pose only when the result can actually play.
+        // Reports aren't session updates and must not reset the group.
+        if (report) this.canvas.dispatchEvent(new Event('pet-ai-result'));
         this.reaction = { tool, kind };
         this.canvas.dispatchEvent(new CustomEvent('pet-ai-action', { detail: action }));
       }

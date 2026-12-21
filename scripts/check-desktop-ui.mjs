@@ -489,10 +489,13 @@ function installPetMock(pack) {
       notify(20, 'claude', null, 1, 2);
       canvas.dispatchEvent(new Event('pointerleave'));
       canvas.dispatchEvent(new Event('pointerenter'));
+      let resultReactions = 0;
+      const onResult = () => resultReactions++;
+      canvas.addEventListener('pet-ai-result', onResult);
       const beforeSilentRequest = requests.length;
       notify(21, 'claude', 'attention', 1, 3);
       notify(22, 'codex', 'passed', 1, 3);
-      check(!announcement.textContent && !overlay.length
+      check(!announcement.textContent && !overlay.length && resultReactions === 0
         && requests.length === beforeSilentRequest + 1 && requests.at(-1) === 'boba',
         'Overlay leaked in actions-only mode or a report displaced an approval');
       emit('pet-input', { kind: 'activity' });
@@ -508,6 +511,8 @@ function installPetMock(pack) {
       check(announcement.textContent === 'Codex 验收未通过' && requests.at(-1) === 'cheekRub', 'Check failure missing');
       notify(27, 'codex', 'runfailed', 0, 0);
       check(announcement.textContent === 'Codex 本轮失败', 'Codex CLI error was not distinguished from check failure');
+      check(resultReactions === 3, 'A result reaction failed to release the paired pose');
+      canvas.removeEventListener('pet-ai-result', onResult);
       preferences.actionsOnly = true;
       preferences.reactions = false;
       notify(28, 'codex', 'end', 0, 0);
