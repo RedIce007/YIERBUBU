@@ -13,13 +13,16 @@ const events = {
   SubagentStart: 'join',
   SubagentStop: 'leave',
   PermissionRequest: 'attention',
+  PreToolUse: 'activity',
   PostToolUse: 'resume',
   Stop: 'end',
   Interrupt: 'cancel',
   SessionEnd: 'cancel',
 };
 const config = process.argv[2] === '--config';
-const tool = process.argv[config ? 3 : 2];
+const report = process.argv[2] === '--report';
+const codexJson = process.argv[2] === '--codex-json';
+const tool = codexJson ? 'codex' : process.argv[config || report ? 3 : 2];
 if (tool === 'claude') {
   events.PostToolUseFailure = 'resume';
   events.PermissionDenied = 'resume';
@@ -34,18 +37,110 @@ function quote(path) {
   return "'" + path.replaceAll("'", "'\\''") + "'";
 }
 
+const editTools = ['apply_patch', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit'];
+const shellTools = ['Bash', 'PowerShell', 'exec_command', 'shell_command'];
+// Only classify a leading test runner. Quoted examples, shell pipelines and
+// compound commands are ordinary commands. Never evaluate or forward the input.
+function activity(input) {
+  if (editTools.includes(input.tool_name)) return 'editing';
+  if (!shellTools.includes(input.tool_name)) return;
+  const cmd = input.tool_input?.command ?? input.tool_input?.cmd;
+  if (typeof cmd !== 'string' || cmd.length > 4096 || /[;&|\r\n`$<>]/.test(cmd)) return 'command';
+  const words = cmd.trim().split(/\s+/);
+  const program = words[0].split(/[\\/]/).at(-1).replace(/\.(exe|cmd|bat)$/i, '');
+  const sub = words[1];
+  const test = name => /^(?:test|tests)(?::[\w-]+)?$/.test(name);
+  if (['npm', 'pnpm', 'yarn', 'bun'].includes(program) && test(sub === 'run' ? words[2] : sub)) return 'testing';
+  if (['cargo', 'go', 'dotnet', 'swift', 'deno', 'mvn', 'gradle', 'gradlew', 'make'].includes(program)
+    && sub === 'test') return 'testing';
+  if (program === 'node' && sub === '--test') return 'testing';
+  if (/^python(?:3(?:\.\d+)?)?$/.test(program) && sub === '-m' && ['pytest', 'unittest'].includes(words[2])) return 'testing';
+  const runner = program === 'npx' ? sub : program;
+  if (['pytest', 'jest', 'vitest'].includes(runner)
+    || (runner === 'playwright' && words[program === 'npx' ? 2 : 1] === 'test')) return 'testing';
+  return 'command';
+}
+
 function snippet() {
   const command = [quote(process.execPath), quote(fileURLToPath(import.meta.url)), tool].join(' ');
   const group = [{ hooks: [{ type: 'command', command, timeout: 2 }] }];
-  return { hooks: Object.fromEntries(Object.keys(events).map(name => [name, group])) };
+  const hooks = Object.fromEntries(Object.keys(events).map(name => [name, group]));
+  hooks.PreToolUse = [{ ...group[0], matcher: '^(' + [...editTools, ...shellTools].join('|') + ')$' }];
+  return { hooks };
+}
+
+// Optional side channel for a single "codex exec --json" invocation. Process
+// bounded lines locally. A normal turn.completed never attests task success.
+async function failedTurn() {
+  let thread;
+  let started = false;
+  let failed = false;
+  let parts = [];
+  let length = 0;
+  const line = () => {
+    if (!length || length > 1024 * 1024) return;
+    let event;
+    try { event = JSON.parse(Buffer.concat(parts).toString()); } catch { return; }
+    if (event?.type === 'thread.started') {
+      thread = event.thread_id;
+      started = failed = false;
+    } else if (event?.type === 'turn.started') {
+      started = true;
+      failed = false;
+    } else if (started && (event?.type === 'turn.completed' || event?.type === 'turn.failed')) {
+      failed = event.type === 'turn.failed';
+      started = false;
+    }
+  };
+  for await (const chunk of process.stdin) {
+    let pos = 0;
+    while (pos < chunk.length) {
+      const end = chunk.indexOf(10, pos);
+      const segment = chunk.subarray(pos, end < 0 ? chunk.length : end);
+      length += segment.length;
+      if (length <= 1024 * 1024) parts.push(segment);
+      if (end < 0) break;
+      line();
+      parts = [];
+      length = 0;
+      pos = end + 1;
+    }
+  }
+  line();
+  return failed ? thread : null;
 }
 
 async function observe() {
+  const started = Date.now();
+  const failedThread = codexJson ? await failedTurn() : null;
+  if (codexJson && !failedThread) return;
   const at = Date.now();
   const channel = JSON.parse(readFileSync(join(homedir(), '.yierbubu', 'ai-v1.json'), 'utf8'));
   if (channel[tool] !== true) return;
   const { port, token } = channel;
   if (!Number.isInteger(port) || port < 1 || port > 65535 || !/^[0-9a-f]{32}$/.test(token)) return;
+  const opaque = value => typeof value === 'string' && value.length > 0 && value.length <= 512
+    ? createHmac('sha256', token).update(value).digest('hex').slice(0, 32) : null;
+  const send = (kind, session, request = null, turn = null) => {
+    const packet = JSON.stringify({ token, tool, session, request, turn, kind, at });
+    const socket = createSocket('udp4');
+    socket.on('error', () => socket.close());
+    socket.send(packet, port, '127.0.0.1', () => socket.close());
+  };
+  if (codexJson) {
+    const thread = opaque(failedThread);
+    if (thread) send('runfailed', opaque(thread + '-' + started));
+    return;
+  }
+  if (report) {
+    // Only an explicitly configured verification step can attest its outcome.
+    const [, , , , outcome, runId] = process.argv;
+    const run = opaque(runId);
+    if (run && (outcome === 'passed' || outcome === 'failed') && process.argv.length === 6) {
+      send(outcome === 'passed' ? 'passed' : 'checkfailed', run);
+    }
+    return;
+  }
   const chunks = [];
   let bytes = 0;
   for await (const chunk of process.stdin) {
@@ -58,18 +153,14 @@ async function observe() {
   if (!Object.hasOwn(events, event)) return;
   const worker = event === 'SubagentStart' || event === 'SubagentStop';
   if (worker ? !channel.team || !input.agent_id : Boolean(input.agent_id)) return;
-  const opaque = value => typeof value === 'string' && value.length > 0 && value.length <= 512
-    ? createHmac('sha256', token).update(value).digest('hex').slice(0, 32) : null;
   const session = opaque(input.session_id);
   if (!session) return;
   const request = opaque(worker ? input.agent_id : input.tool_use_id);
-  const kind = event === 'PostToolUse' && ['apply_patch', 'Edit', 'MultiEdit', 'Write'].includes(input.tool_name)
-    ? 'typing' : events[event];
-  if (kind === 'resume' && !request) return;
-  const packet = JSON.stringify({ token, tool, session, request, turn: opaque(input.turn_id), kind, at });
-  const socket = createSocket('udp4');
-  socket.on('error', () => socket.close());
-  socket.send(packet, port, '127.0.0.1', () => socket.close());
+  let kind = events[event];
+  if (event === 'PreToolUse') kind = activity(input);
+  if (event === 'PostToolUse' && editTools.includes(input.tool_name)) kind = 'typing';
+  if (!kind || (kind === 'resume' && !request)) return;
+  send(kind, session, request, opaque(input.turn_id));
 }
 
 if (tool === 'claude' || tool === 'codex') {

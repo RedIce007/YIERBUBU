@@ -14,6 +14,7 @@ pub struct Preferences {
     pub codex: bool,
     pub claude: bool,
     pub reactions: bool,
+    pub actions_only: bool,
     pub team: bool,
     pub actions: ActionBindings,
 }
@@ -39,6 +40,9 @@ pub enum MenuAction {
 pub struct ActionBindings {
     pub start: MenuAction,
     pub typing: MenuAction,
+    pub command: MenuAction,
+    pub testing: MenuAction,
+    pub passed: MenuAction,
     pub attention: MenuAction,
     pub end: MenuAction,
     pub failed: MenuAction,
@@ -49,6 +53,9 @@ impl Default for ActionBindings {
         Self {
             start: MenuAction::Tea,
             typing: MenuAction::None,
+            command: MenuAction::None,
+            testing: MenuAction::None,
+            passed: MenuAction::None,
             attention: MenuAction::CheekRub,
             end: MenuAction::Stretch,
             failed: MenuAction::None,
@@ -73,7 +80,13 @@ pub enum Kind {
     Leave,
     Attention,
     Resume,
+    Editing,
     Typing,
+    Command,
+    Testing,
+    Passed,
+    CheckFailed,
+    RunFailed,
     End,
     Failed,
     Cancel,
@@ -126,7 +139,24 @@ struct Session {
     workers: Vec<String>,
     resolved: VecDeque<String>,
     last_alert: Option<u64>,
-    last_typing: Option<u64>,
+    announced: VecDeque<String>,
+    last_activity: [Option<u64>; 3],
+}
+
+impl Session {
+    fn announce_activity(&mut self, kind: Kind, at: u64) -> bool {
+        let index = match kind {
+            Kind::Typing => 0,
+            Kind::Command => 1,
+            Kind::Testing => 2,
+            _ => return false,
+        };
+        if self.last_activity[index].is_some_and(|last| at.saturating_sub(last) < 10_000) {
+            return false;
+        }
+        self.last_activity[index] = Some(at);
+        true
+    }
 }
 
 // Expire silently if a tool dies. Keep a short-lived record of stopped sessions
@@ -138,6 +168,7 @@ const MAX_REQUESTS: usize = 32;
 #[derive(Default)]
 pub struct Sessions {
     entries: Vec<Session>,
+    reports: VecDeque<(Tool, String)>,
     revision: u64,
 }
 
@@ -208,6 +239,27 @@ impl Sessions {
         {
             return None;
         }
+        // Out-of-band results never resolve approvals, end active sessions
+        // or create new ones. The CLI may already have sent SessionEnd.
+        if matches!(e.kind, Kind::Passed | Kind::CheckFailed | Kind::RunFailed) {
+            let key = (e.tool, e.session);
+            if e.turn.is_some()
+                || e.request.is_some()
+                || self.reports.contains(&key)
+                || (e.kind == Kind::RunFailed && e.tool != Tool::Codex)
+            {
+                return None;
+            }
+            if self.reports.len() == MAX_SESSIONS {
+                self.reports.pop_front();
+            }
+            self.reports.push_back(key);
+            self.revision += 1;
+            return Some(Notice {
+                tool: e.tool,
+                kind: e.kind,
+            });
+        }
         let i = match self
             .entries
             .iter()
@@ -217,7 +269,14 @@ impl Sessions {
             None => {
                 if matches!(
                     e.kind,
-                    Kind::Resume | Kind::Typing | Kind::Cancel | Kind::Join | Kind::Leave
+                    Kind::Resume
+                        | Kind::Typing
+                        | Kind::Editing
+                        | Kind::Command
+                        | Kind::Testing
+                        | Kind::Cancel
+                        | Kind::Join
+                        | Kind::Leave
                 ) {
                     return None;
                 }
@@ -236,7 +295,8 @@ impl Sessions {
                     workers: vec![],
                     resolved: VecDeque::new(),
                     last_alert: None,
-                    last_typing: None,
+                    announced: VecDeque::new(),
+                    last_activity: [None; 3],
                 });
                 self.entries.len() - 1
             }
@@ -263,7 +323,8 @@ impl Sessions {
             s.pending.clear();
             s.resolved.clear();
             s.workers.clear();
-            s.last_typing = None;
+            s.announced.clear();
+            s.last_activity = [None; 3];
             s.last_alert = None;
             s.active = true;
         } else if new_turn || !s.active {
@@ -303,9 +364,28 @@ impl Sessions {
                 }
                 s.last_alert = Some(e.at);
             }
+            Kind::Editing | Kind::Command | Kind::Testing => {
+                if let Some(id) = e.request {
+                    if s.resolved.contains(&id) || s.announced.contains(&id) {
+                        return None;
+                    }
+                    if s.announced.len() == MAX_REQUESTS {
+                        s.announced.pop_front();
+                    }
+                    s.announced.push_back(id);
+                }
+                if e.kind == Kind::Editing {
+                    notice_kind = Kind::Typing;
+                }
+                if !s.announce_activity(notice_kind, e.at) {
+                    return None;
+                }
+            }
             Kind::Resume | Kind::Typing => {
                 let mut cleared = false;
+                let mut announced = false;
                 if let Some(id) = e.request {
+                    announced = s.announced.contains(&id);
                     if s.resolved.contains(&id) {
                         return None;
                     }
@@ -320,15 +400,11 @@ impl Sessions {
                 }
                 // A burst of edits can resolve multiple permissions. Update the
                 // badge immediately without replaying the same menu action.
-                if e.kind == Kind::Typing
-                    && s.last_typing
-                        .is_none_or(|last| e.at.saturating_sub(last) >= 10_000)
-                {
-                    s.last_typing = Some(e.at);
-                } else if cleared {
+                if e.kind != Kind::Typing || announced || !s.announce_activity(Kind::Typing, e.at) {
+                    if !cleared {
+                        return None;
+                    }
                     notice_kind = Kind::Resume;
-                } else {
-                    return None;
                 }
             }
             Kind::End | Kind::Failed | Kind::Cancel => {
@@ -336,6 +412,9 @@ impl Sessions {
                 s.pending.clear();
             }
             Kind::Start => {}
+            Kind::Passed | Kind::CheckFailed | Kind::RunFailed => {
+                unreachable!("handled before session lookup")
+            }
         }
         self.revision += 1;
         Some(Notice {

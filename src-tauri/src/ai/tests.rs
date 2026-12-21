@@ -31,11 +31,14 @@ fn local_action_bindings_preserve_preferences_and_reject_unknown_actions() {
     use sessions::MenuAction;
 
     let old: Preferences = serde_json::from_str(r#"{"codex":true}"#).unwrap();
-    assert!(old.codex && !old.reactions);
+    assert!(old.codex && !old.reactions && !old.actions_only);
+    assert_eq!(old.actions.testing, MenuAction::None);
+    assert_eq!(old.actions.command, MenuAction::None);
+    assert_eq!(old.actions.passed, MenuAction::None);
     assert_eq!(old.actions.attention, MenuAction::CheekRub);
 
     let prefs: Preferences = serde_json::from_str(
-        r#"{"reactions":true,"actions":{"start":"none","typing":"boba","attention":"headStack","failed":"whistle"}}"#,
+        r#"{"reactions":true,"actionsOnly":true,"actions":{"start":"none","typing":"boba","attention":"headStack","failed":"whistle","testing":"tea","command":"noodle","passed":"stretch"}}"#,
     )
     .unwrap();
     assert_eq!(prefs.actions.start, MenuAction::None);
@@ -46,7 +49,10 @@ fn local_action_bindings_preserve_preferences_and_reject_unknown_actions() {
     let stored = serde_json::to_vec(&prefs).unwrap();
     let restored: Preferences = serde_json::from_slice(&stored).unwrap();
     assert_eq!(restored.actions, prefs.actions);
-    assert!(restored.reactions && !restored.codex && !restored.claude);
+    assert!(restored.reactions && restored.actions_only && !restored.codex && !restored.claude);
+    assert_eq!(restored.actions.testing, MenuAction::Tea);
+    assert_eq!(restored.actions.command, MenuAction::Noodle);
+    assert_eq!(restored.actions.passed, MenuAction::Stretch);
 
     let mut payload = serde_json::json!({
         "token":"unused", "tool":"codex", "session":"s", "kind":"start", "at":1
@@ -164,6 +170,83 @@ fn editing_during_cooldown_clears_the_permission_without_another_action() {
 }
 
 #[test]
+fn activities_are_distinct_bounded_and_do_not_create_phantom_sessions() {
+    let mut s = Sessions::default();
+    let step = |kind, id, at| event(Tool::Codex, kind, at, Some(id));
+    for kind in [Kind::Command, Kind::Editing, Kind::Testing] {
+        assert!(s.apply(step(kind, "a", 1), prefs(), 1).is_none());
+    }
+    s.apply(event(Tool::Codex, Kind::Start, 2, None), prefs(), 2)
+        .unwrap();
+    for (kind, expected, id, at) in [
+        (Kind::Editing, Kind::Typing, "a", 3),
+        (Kind::Command, Kind::Command, "b", 4),
+        (Kind::Testing, Kind::Testing, "c", 5),
+    ] {
+        assert_eq!(
+            s.apply(step(kind, id, at), prefs(), at).unwrap().kind,
+            expected
+        );
+    }
+    assert!(s.apply(step(Kind::Editing, "d", 6), prefs(), 6).is_none());
+    assert!(s
+        .apply(step(Kind::Testing, "c", 15_000), prefs(), 15_000)
+        .is_none());
+    s.apply(step(Kind::Attention, "a", 15_001), prefs(), 15_001)
+        .unwrap();
+    assert_eq!(
+        s.apply(step(Kind::Typing, "a", 15_002), prefs(), 15_002)
+            .unwrap()
+            .kind,
+        Kind::Resume
+    );
+    assert_eq!(s.snapshot(prefs(), None).codex.pending, 0);
+    assert!(s
+        .apply(step(Kind::Resume, "e", 15_003), prefs(), 15_003)
+        .is_none());
+    assert!(s
+        .apply(step(Kind::Command, "e", 15_004), prefs(), 15_004)
+        .is_none());
+}
+
+#[test]
+fn verified_results_do_not_finish_active_turns_or_resolve_approvals() {
+    let mut s = Sessions::default();
+    s.apply(
+        event(Tool::Codex, Kind::Attention, 1, Some("a")),
+        prefs(),
+        1,
+    )
+    .unwrap();
+    for (idx, kind) in [Kind::Passed, Kind::CheckFailed, Kind::RunFailed]
+        .into_iter()
+        .enumerate()
+    {
+        let mut e = event(Tool::Codex, kind, 2, None);
+        e.session = format!("{idx:032x}");
+        assert_eq!(s.apply(e, prefs(), 2).unwrap().kind, kind);
+    }
+    assert!(s
+        .apply(event(Tool::Codex, Kind::Passed, 3, Some("a")), prefs(), 3)
+        .is_none());
+    assert!(s
+        .apply(event(Tool::Claude, Kind::RunFailed, 3, None), prefs(), 3)
+        .is_none());
+    let mut duplicate = event(Tool::Codex, Kind::Passed, 4, None);
+    duplicate.session = "0".repeat(32);
+    assert!(s.apply(duplicate, prefs(), 4).is_none());
+    let snap = s.snapshot(prefs(), None);
+    assert_eq!((snap.codex.active, snap.codex.pending), (1, 1));
+    assert_eq!(snap.claude.active, 0);
+    assert_eq!(
+        s.apply(event(Tool::Codex, Kind::End, 5, None), prefs(), 5)
+            .unwrap()
+            .kind,
+        Kind::End
+    );
+}
+
+#[test]
 fn subagents_do_not_finish_the_parent_or_create_phantom_sessions() {
     let mut s = Sessions::default();
     let child = |kind| event(Tool::Claude, kind, 2, Some("a"));
@@ -216,10 +299,10 @@ fn command_hook_round_trip() {
         assert_eq!(path.metadata().unwrap().permissions().mode() & 0o077, 0);
     }
 
-    let run = |tool: &str, input: &str| {
+    let invoke = |args: &[&str], input: &str| {
         let mut child = Command::new("node")
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/ai-hook.mjs"))
-            .arg(tool)
+            .args(args)
             .env("HOME", &home)
             .env("USERPROFILE", &home)
             .stdin(Stdio::piped())
@@ -237,6 +320,7 @@ fn command_hook_round_trip() {
         assert!(output.status.success());
         assert!(output.stdout.is_empty() && output.stderr.is_empty());
     };
+    let run = |tool: &str, input: &str| invoke(&[tool], input);
     for tool in ["codex", "claude"] {
         let mut sessions = Sessions::default();
         for (name, expected) in [
@@ -270,6 +354,57 @@ fn command_hook_round_trip() {
                 assert!(!snapshot.contains(word));
             }
         }
+    }
+    for (tool, command, expected) in [
+        ("Bash", "npm run test:ci", Kind::Testing),
+        ("Bash", "node --test smoke.test.js", Kind::Testing),
+        ("Bash", "python3 -m pytest -q", Kind::Testing),
+        ("PowerShell", "cargo test --locked", Kind::Testing),
+        ("Bash", "echo 'npm test'", Kind::Command),
+        ("Bash", "npm test && do-other-things", Kind::Command),
+        ("Bash", "npm run contest", Kind::Command),
+        ("apply_patch", "private path", Kind::Editing),
+        ("Write", "private path", Kind::Editing),
+    ] {
+        let input = serde_json::json!({
+            "session_id":"private", "hook_event_name":"PreToolUse","tool_name":tool,
+            "tool_input":{"command":command}, "tool_use_id":"private request"
+        });
+        run("claude", &input.to_string());
+        let received = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(received.kind, expected);
+        assert_eq!(received.request.unwrap().len(), 32);
+    }
+    let header =
+        "{\"type\":\"thread.started\",\"thread_id\":\"temporary\"}\n{\"type\":\"turn.started\"}\n";
+    invoke(
+        &["--codex-json"],
+        &format!("{header}{{\"type\":\"turn.completed\"}}\n"),
+    );
+    invoke(&["--codex-json"], "{\"type\":\"turn.failed\"}\n");
+    invoke(&["--report", "codex", "unknown", "ci-job"], "");
+    run(
+        "codex",
+        r#"{"session_id":"private","hook_event_name":"TaskCompleted"}"#,
+    );
+    run(
+        "claude",
+        r#"{"session_id":"private","hook_event_name":"PreToolUse","tool_name":"Read"}"#,
+    );
+    assert!(rx.recv_timeout(Duration::from_millis(150)).is_err());
+    invoke(
+        &["--codex-json"],
+        &format!("{header}{{\"type\":\"turn.failed\",\"error\":\"private\"}}"),
+    );
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(3)).unwrap().kind,
+        Kind::RunFailed
+    );
+    for (status, expected) in [("passed", Kind::Passed), ("failed", Kind::CheckFailed)] {
+        invoke(&["--report", "claude", status, "ci-job"], "");
+        let result = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(result.kind, expected);
+        assert_ne!(result.session, "ci-job");
     }
     listener
         .publish(Preferences {

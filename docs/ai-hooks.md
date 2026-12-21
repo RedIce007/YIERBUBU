@@ -25,18 +25,37 @@ node scripts/ai-hook.mjs --config claude
 | 事件 | 行为 |
 | --- | --- |
 | UserPromptSubmit | 开始一轮，按工具和匿名会话分别计数 |
+| PreToolUse | 按工具名和直接调用的测试命令区分准备编辑、执行命令、运行测试。仅表示发起操作，可能仍需授权。各类活动在同一会话内 10 秒最多触发一次 |
 | PermissionRequest | 有可配对的 tool_use_id 才计入待处理。缺失时仅短暂提醒，相同会话 5 秒内合并 |
-| PostToolUse | 只清除对应的待处理项。编辑类工具在同一会话内 10 秒最多触发一次动作。合并期间仍及时减少待确认计数，近期已处理的请求 ID 不重复触发 |
+| PostToolUse | 只清除对应的待处理项。没有收到前置编辑事件时补报一次编辑活动。近期已处理的请求 ID 不重复触发 |
 | PostToolUseFailure、PermissionDenied（Claude Code） | 结束对应的单次等待，单条命令失败不算整轮失败 |
 | Stop / StopFailure（后者限 Claude Code） | 分别报告本轮结束 / 本轮失败。Stop 不代表测试通过 |
 | Interrupt、SessionEnd | 静默清理，不播放失败提示 |
 
-- 角色动作只从本机设置中选取，工具不能指定动作。可分别为开始、编辑活动、待确认、本轮结束和整轮失败选择已有菜单动作或「不播放」。编辑活动不代表真实键盘输入，不会模拟按键。
+- 升级旧配置时只需补充新生成的 `PreToolUse` 组，并按客户端要求重新审核。测试命令按开头的程序名和子命令保守识别，例如 `npm test`、`node --test`、`cargo test`、`python -m pytest`。组合命令、自定义脚本可能归入普通命令。脚本不执行输入的命令。
+- 角色动作只从本机设置中选取，工具不能指定动作。可以分别选择菜单动作或「不播放」。编辑活动不模拟按键。
 - 两种工具的授权事件都可能缺少请求 ID。没有可靠的恢复事件时，不能推断审批结果。中断、丢包或强退后可手动清除，连续 30 分钟没有消息会静默移除。只保留至多 64 个会话，每个会话最多 32 项待确认。
 - 开启多会话互动后，SubagentStart / SubagentStop 只更新能匹配主会话和轮次的子任务计数。收到子任务停止时不会把主会话标记为完成。没有匹配主会话的子任务事件会忽略。
 - 脚本在本地读取 Hook 标准输入，超过 1 MiB 的输入直接忽略。只转发工具类别、临时匿名标识、事件类别和时间，不转发或记录路径、提示词、命令、工具结果、代码与原始事件。脚本不读取会话历史，不输出审批决定。
 - 仅开启时绑定随机的 `127.0.0.1` UDP 端口。`~/.yierbubu/ai-v1.json` 保存临时端口、随机令牌和启用的工具，正常退出或全部关闭时移除。请勿分享此文件。同一系统用户下能读取该文件的程序可以发送提示。消息只用于展示，不执行操作。UDP 为尽力送达，不用作审批依据。
 - 不轮询进程或扫描文件。桌宠未运行时脚本静默退出。想彻底停止 Node 进程启动开销需从工具移除对应的 Hook。
+
+## 可选的结果来源
+
+普通 Hook 中，`Stop`、单条命令退出、某个子任务完成都不能证明整项任务已通过验收。
+
+- **Codex CLI 整轮失败**。使用 [`codex exec --json`](https://developers.openai.com/codex/noninteractive/) 时，可在 Bash 或 Zsh 将实时输出分一份给下方脚本。仅在同一次调用依次收到 `thread.started`、`turn.started` 和最终的 `turn.failed` 时提示失败。跳过超过 1 MiB 的行，不保存内容。普通 `turn.completed` 不触发验收通过。这个选项不会自动启用，也不适用于桌面端。
+- **独立验收结果**。仅让已有的验收流程在最终判定后运行对应的 `--report` 命令。传入工具、结果、每次验收唯一且不含敏感信息的短 ID。桌宠信任本机调用方的结论，不运行验收命令。每个工具和 ID 只认首次结果，共保留最近 64 条用于去重。验收报告不改变会话与审批计数。
+
+```sh
+# 保留终端输出，管道中任一环节失败时返回非零
+set -o pipefail
+codex exec --json "你的任务" | tee >(node scripts/ai-hook.mjs --codex-json)
+
+# 在验收脚本通过或失败的分支中二选一。也可将 codex 替换为 claude
+node scripts/ai-hook.mjs --report codex passed "$CHECK_RUN_ID"
+node scripts/ai-hook.mjs --report codex failed "$CHECK_RUN_ID"
+```
 
 ## 隔离测试
 
