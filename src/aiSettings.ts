@@ -1,29 +1,47 @@
 import { tauri } from './desktopApi';
-import type { AiPreferences, AiSnapshot } from './aiReminders';
+import type { ActionKind, AiPreferences, AiSnapshot, AiSwitch } from './aiReminders';
+import { BUILTIN_BUBU_ACTIONS, BUILTIN_YIER_ACTIONS } from './characters/builtin/actions';
 
 export async function loadAiSettings() {
   if (!tauri) return;
   const panel = document.querySelector<HTMLFieldSetElement>('#ai-settings')!;
   const status = panel.querySelector<HTMLElement>('[role=status]')!;
   const controls = [...panel.querySelectorAll<HTMLInputElement>('input[data-ai]')];
+  const actions = panel.querySelector<HTMLElement>('#ai-actions')!;
+  const choices = [...actions.querySelectorAll<HTMLSelectElement>('select[data-ai-action]')];
   const clear = panel.querySelector<HTMLButtonElement>('button')!;
+  // Only offer interruptible menu entries shared by both built-in members.
+  const menu = BUILTIN_YIER_ACTIONS.filter(action => action.interruptible !== false
+    && action.triggers.some(trigger => trigger.type === 'menu')
+    && BUILTIN_BUBU_ACTIONS.some(other => other.id === action.id && other.interruptible !== false
+      && other.triggers.some(trigger => trigger.type === 'menu')));
+  for (const choice of choices) {
+    choice.add(new Option('不播放', 'none'));
+    for (const action of menu) choice.add(new Option(action.label ?? action.id, action.id));
+  }
   const api = tauri.core;
   let saved: AiPreferences;
 
-  function display(state: AiSnapshot) {
-    saved = state.preferences;
+  function display(preferences: AiPreferences) {
+    saved = preferences;
+    const enabled = saved.codex || saved.claude;
     for (const input of controls) {
-      const key = input.dataset.ai as keyof AiPreferences;
+      const key = input.dataset.ai as AiSwitch;
       input.checked = saved[key];
-      input.disabled = (key === 'reactions' || key === 'team') && !saved.codex && !saved.claude;
+      input.disabled = (key === 'reactions' && (!enabled || !saved.actions)) || (key === 'team' && !enabled);
     }
-    clear.disabled = !saved.codex && !saved.claude;
+    actions.hidden = !enabled || !saved.reactions || !saved.actions;
+    for (const choice of choices) {
+      const id = saved.actions?.[choice.dataset.aiAction as ActionKind];
+      choice.value = id && menu.some(action => action.id === id) ? id : 'none';
+    }
+    clear.disabled = !enabled;
   }
 
   try {
     const snapshot = await api.invoke<AiSnapshot>('ai_status');
     if (!snapshot) return;
-    display(snapshot);
+    display(snapshot.preferences);
     panel.hidden = false;
   } catch (error) {
     if (String(error).includes('ai_status')) return; // Older desktop backend.
@@ -39,10 +57,10 @@ export async function loadAiSettings() {
       const next = preferences
         ? await api.invoke<AiSnapshot>('set_ai_preferences', { preferences })
         : await api.invoke<AiSnapshot>('clear_ai_sessions', { tool: null });
-      display(next);
+      display(next.preferences);
       status.textContent = preferences ? '已保存。' : '已清除桌宠提醒，原任务继续运行。';
     } catch {
-      for (const input of controls) input.checked = saved[input.dataset.ai as keyof AiPreferences];
+      display(saved);
       status.textContent = '未能更新，请重试。';
     } finally {
       panel.disabled = false;
@@ -51,6 +69,11 @@ export async function loadAiSettings() {
 
   for (const input of controls) {
     input.addEventListener('change', () => void change({ ...saved, [input.dataset.ai!]: input.checked }));
+  }
+  for (const choice of choices) {
+    choice.addEventListener('change', () => {
+      if (saved.actions) void change({ ...saved, actions: { ...saved.actions, [choice.dataset.aiAction!]: choice.value } });
+    });
   }
   clear.addEventListener('click', () => void change());
 }

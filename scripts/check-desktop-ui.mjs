@@ -290,13 +290,14 @@ function installPetMock(pack) {
       emit('pet-interact', 'tea');
       tick(2000);
       check(label().includes('喝热茶'), 'Compatible action did not start');
-      const busySignals = [];
-      canvas.addEventListener('pet-reaction', event => busySignals.push(event.detail), { once: true });
+      const actions = { start: 'tea', typing: 'none', attention: 'cheekRub', end: 'stretch', failed: 'none' };
+      const requests = [];
+      canvas.addEventListener('pet-ai-action', event => requests.push(event.detail));
       emit('pet-ai-status', {
-        revision: 1, preferences: { codex: true, claude: false, reactions: true, team: false },
+        revision: 1, preferences: { codex: true, claude: false, reactions: true, team: false, actions },
         codex: { active: 1, pending: 0 }, claude: { active: 0, pending: 0 }, notice: { tool: 'codex', kind: 'attention' },
       });
-      check(label().includes('喝热茶') && !busySignals.length, 'Approval interrupted a manual action');
+      check(label().includes('喝热茶') && !requests.length, 'Approval interrupted a manual action');
       tick(6000);
       wearing('一二');
 
@@ -325,13 +326,11 @@ function installPetMock(pack) {
       check(frames - before >= 28 && frames - before <= 31, 'Music must have its own 30fps cadence');
       check(matrices.some(([a,b]) => Math.abs(b) > .01 && a > .9), 'No music tilt');
       const announcement = document.querySelector('#ai-announcement');
-      const preferences = { codex: true, claude: true, reactions: true, team: false };
+      const preferences = { codex: true, claude: true, reactions: true, team: false, actions };
       const notify = (revision, tool, kind, active, pending) => emit('pet-ai-status', {
         revision: revision + 1, preferences, notice: kind ? { tool, kind } : null,
         codex: { active, pending: 0 }, claude: { active: pending ? 1 : 0, pending },
       });
-      const signals = [];
-      canvas.addEventListener('pet-reaction', event => signals.push(event.detail));
       const texts = [];
       const fillText = ctx.fillText;
       ctx.fillText = function (value, ...args) {
@@ -341,9 +340,10 @@ function installPetMock(pack) {
       notify(1, 'claude', 'attention', 1, 2);
       notify(1, 'claude', 'attention', 1, 2);
       notify(0, 'codex', 'end', 0, 0);
-      check(announcement.textContent.includes('2 项待确认') && signals.join() === 'signalWave', 'Lost or repeated prompt');
+      check(announcement.textContent.includes('2 项待确认') && requests.join() === 'cheekRub', 'Lost or repeated prompt');
       notify(2, 'codex', 'end', 0, 2);
-      check(announcement.textContent.includes('待确认'), 'Another session dismissed a pending approval');
+      check(announcement.textContent.includes('待确认') && requests.length === 1,
+        'Another session displaced a pending approval');
       canvas.dispatchEvent(new Event('pointerenter'));
       check(texts.includes('Codex 本轮已结束'), 'Missing last completed tool alongside pending prompt');
       canvas.dispatchEvent(new Event('pointerleave'));
@@ -374,6 +374,15 @@ function installPetMock(pack) {
       check(!announcement.textContent, 'Subagent stop announced completion');
       canvas.dispatchEvent(new Event('pointerleave'));
       notify(10, 'codex', null, 0, 0);
+      check(requests.join() === 'cheekRub,cheekRub,stretch', 'Unexpected motion for approval, stop or subagent');
+      notify(11, 'codex', 'typing', 1, 0);
+      notify(12, 'codex', 'failed', 0, 0);
+      check(requests.length === 3 && announcement.textContent === 'Codex 本轮失败', 'Silent choices lost failure text');
+      preferences.reactions = false;
+      notify(13, 'codex', 'attention', 1, 0);
+      check(requests.length === 3 && announcement.textContent === 'Codex 等你确认', 'Motion switch disabled reminders');
+      notify(14, 'codex', null, 0, 0);
+      preferences.reactions = true;
       ctx.fillText = fillText;
       dancing();
       const musicGeneration = current().generation;
@@ -434,6 +443,14 @@ function installPetMock(pack) {
       const stopped = frames;
       tick(600);
       check(frames === stopped, 'Music kept rendering after fade-out');
+      // Test the configured choice without relying on the optional action consumer.
+      actions.attention = 'boba';
+      notify(15, 'codex', 'attention', 1, 0);
+      check(requests.at(-1) === 'boba' && requests.length === 4, 'Ignored custom action choice');
+      emit('pet-input', { kind: 'activity' });
+      tick(1200);
+      notify(16, 'codex', null, 0, 0);
+      wearing('一二');
       const stale = current().generation;
       music(true);
       const caps = [...document.querySelectorAll('#key-projections canvas')];
@@ -1057,7 +1074,8 @@ async function runTests(port, baseUrl) {
           window.__mockState.invokes.push({ cmd, args });
           if (cmd === 'ai_status' || cmd === 'set_ai_preferences' || cmd === 'clear_ai_sessions') {
             window.__mockState.ai = args?.preferences ?? window.__mockState.ai ??
-              { codex: false, claude: false, reactions: false, team: false };
+              { codex: false, claude: false, reactions: false, team: false,
+                actions: { start: 'tea', typing: 'none', attention: 'cheekRub', end: 'stretch', failed: 'none' } };
             return { preferences: window.__mockState.ai };
           }
           if (cmd === 'get_pet_settings') {
@@ -1169,17 +1187,30 @@ async function runTests(port, baseUrl) {
     const ai = await evalJson(`
       const panel = document.querySelector('#ai-settings');
       const controls = [...panel.querySelectorAll('input')];
-      const off = controls.every(input => !input.checked);
+      const bindings = document.querySelector('#ai-actions');
+      const choices = [...bindings.querySelectorAll('select')];
+      const off = controls.every(input => !input.checked) && bindings.hidden && controls[2].disabled;
       controls[0].click();
       await Promise.resolve();
       controls[1].click();
       await Promise.resolve();
       controls[0].click();
       await Promise.resolve();
+      controls[2].click();
+      await Promise.resolve();
+      const valid = !bindings.hidden && choices.map(s => s.value).join() === 'tea,none,cheekRub,stretch,none'
+        && choices.every(s => [...s.options].map(o => o.value).join() === 'none,tea,boba,noodle,drumstick,cheekRub,stretch,whistle');
+      choices[2].value = 'boba';
+      choices[2].dispatchEvent(new Event('change'));
+      await Promise.resolve();
+      controls[2].click();
+      await Promise.resolve();
+      const saved = bindings.hidden && window.__mockState.ai.actions.attention === 'boba';
       panel.querySelector('button').click();
       await Promise.resolve();
-      return off && !panel.hidden && !controls[0].checked && controls[1].checked
-        && !controls[2].disabled && window.__mockState.invokes.at(-1).cmd === 'clear_ai_sessions';
+      return off && valid && saved && choices[2].value === 'boba' && !panel.hidden
+        && !controls[0].checked && controls[1].checked && !controls[2].disabled
+        && window.__mockState.invokes.at(-1).cmd === 'clear_ai_sessions';
     `);
     assert(ai, 'AI settings should default off, preserve the other tool, and support clearing');
     const powerToggle = await evalJson(`

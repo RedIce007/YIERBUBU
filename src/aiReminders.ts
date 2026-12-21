@@ -3,7 +3,9 @@ import { fillRoundRect, oval, scene } from './drawUtils';
 
 type Tool = 'codex' | 'claude';
 type Kind = 'start' | 'join' | 'leave' | 'attention' | 'typing' | 'resume' | 'end' | 'failed' | 'cancel';
-export type AiPreferences = Record<Tool | 'reactions' | 'team', boolean>;
+export type AiSwitch = Tool | 'reactions' | 'team';
+export type ActionKind = 'start' | 'typing' | 'attention' | 'end' | 'failed';
+export type AiPreferences = Record<AiSwitch, boolean> & { actions?: Record<ActionKind, string> };
 interface Counts { active: number; pending: number; workers?: number }
 export interface AiSnapshot {
   revision: number;
@@ -14,7 +16,11 @@ export interface AiSnapshot {
 }
 const labels = { codex: 'Codex', claude: 'Claude Code' };
 const tools = ['codex', 'claude'] as const;
-const signals = { start: 'signalThink', typing: 'signalType', attention: 'signalWave', failed: 'signalOops' };
+function actionFor(preferences: AiPreferences, kind: Kind) {
+  if (!preferences.reactions || kind === 'join' || kind === 'leave' || kind === 'resume' || kind === 'cancel') return;
+  const choice = preferences.actions?.[kind];
+  return choice === 'none' ? undefined : choice;
+}
 
 // Each update is a complete snapshot. Subscribe before requesting the initial
 // state so a slow startup response cannot replace a newer permission prompt.
@@ -72,7 +78,8 @@ export class AiReminders {
     const workers = (codex.workers ?? 0) + (claude.workers ?? 0);
     // A separate consumer may opt into paired reactions. No session metadata
     // leaves the bridge, and no UI event ever grants permission.
-    this.canvas.dispatchEvent(new CustomEvent('pet-ai-group', {
+    const allowSingle = this.canvas.dispatchEvent(new CustomEvent('pet-ai-group', {
+      cancelable: true,
       detail: { enabled: preferences.team, active, workers, pending, kind: notice?.kind },
     }));
 
@@ -112,11 +119,13 @@ export class AiReminders {
         }, attention ? 5000 : 2800);
       }
       const now = performance.now();
-      if (preferences.reactions && this.canReact() && (attention || !protectedPrompt)
-        && (attention || kind === 'failed' || now - this.lastMotion >= 8000)
-        && Object.hasOwn(signals, kind)) {
+      const action = actionFor(preferences, kind);
+      // A group sign-off consumes the final end, including when it was skipped.
+      if (action && allowSingle && (kind !== 'end' || !active) && (attention || !protectedPrompt)
+        && ((kind !== 'start' && kind !== 'typing') || now - this.lastMotion >= 8000)
+        && this.canReact()) {
         this.lastMotion = now;
-        this.canvas.dispatchEvent(new CustomEvent('pet-reaction', { detail: signals[kind as keyof typeof signals] }));
+        this.canvas.dispatchEvent(new CustomEvent('pet-ai-action', { detail: action }));
       }
     }
     if (prev || active || this.bubble) this.render();
