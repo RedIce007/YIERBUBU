@@ -2,9 +2,9 @@ import { tauri } from './desktopApi';
 import { fillRoundRect, oval, scene } from './drawUtils';
 
 type Tool = 'codex' | 'claude';
-type Kind = 'start' | 'attention' | 'typing' | 'resume' | 'end' | 'failed' | 'cancel';
+type Kind = 'start' | 'join' | 'leave' | 'attention' | 'typing' | 'resume' | 'end' | 'failed' | 'cancel';
 export type AiPreferences = Record<Tool | 'reactions' | 'team', boolean>;
-interface Counts { active: number; pending: number }
+interface Counts { active: number; pending: number; workers?: number }
 export interface AiSnapshot {
   revision: number;
   preferences: AiPreferences;
@@ -69,10 +69,11 @@ export class AiReminders {
     const { preferences, notice, codex, claude } = next;
     const active = codex.active + claude.active;
     const pending = codex.pending + claude.pending;
+    const workers = (codex.workers ?? 0) + (claude.workers ?? 0);
     // A separate consumer may opt into paired reactions. No session metadata
     // leaves the bridge, and no UI event ever grants permission.
     this.canvas.dispatchEvent(new CustomEvent('pet-ai-group', {
-      detail: { enabled: preferences.team, active, pending, kind: notice?.kind },
+      detail: { enabled: preferences.team, active, workers, pending, kind: notice?.kind },
     }));
 
     if (!active || !notice || (this.lastEnded && next[this.lastEnded].active)) this.lastEnded = undefined;
@@ -80,6 +81,8 @@ export class AiReminders {
     if (this.bubble) {
       const owner = this.bubble.tool;
       if (!preferences[owner] || (!notice && !next[owner].active)
+        || (this.bubble.kind === 'join' && !workers)
+        || (this.bubble.kind === 'start' && active < 2)
         || next[owner].pending < (prev?.[owner].pending ?? 0)
         || (notice?.tool === owner && (!next[owner].active || notice.kind === 'start'))) {
         this.clearBubble();
@@ -97,6 +100,7 @@ export class AiReminders {
         if (kind === 'failed') text = label + ' 本轮失败';
         if (kind === 'end' && (!preferences.team || !active)) text = label + ' 本轮已结束';
         if (kind === 'start' && preferences.team && active > 1) text = active + ' 个会话运行中';
+        if (kind === 'join' && preferences.team && workers === 1) text = label + ' 开始协作';
       }
       if (text) {
         this.clearBubble();
@@ -128,10 +132,12 @@ export class AiReminders {
     if (this.bubble) lines.push(this.bubble.text);
     if (hovering) {
       for (const tool of tools) {
-        const { active, pending } = this.state[tool];
+        const { active, pending, workers } = this.state[tool];
         if (this.lastEnded === tool && this.bubble?.tool !== tool) lines.push(labels[tool] + ' 本轮已结束');
         if (!active || (this.bubble?.tool === tool && this.bubble.kind === 'attention')) continue;
-        lines.push(labels[tool] + (pending ? ' · ' + pending + ' 项待确认' : ' · ' + active + ' 个会话运行中'));
+        const summary = pending ? pending + ' 项待确认'
+          : workers ? active + ' 会话 · ' + workers + ' 子任务' : active + ' 个会话运行中';
+        lines.push(labels[tool] + ' · ' + summary);
       }
     }
     ctx.save();

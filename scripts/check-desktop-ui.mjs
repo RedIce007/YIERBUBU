@@ -362,6 +362,18 @@ function installPetMock(pack) {
       check(announcement.textContent === 'Codex 本轮已结束', 'Stop should not imply success');
       notify(7, 'codex', null, 0, 0);
       check(!announcement.textContent, 'Manual clear retained stale text');
+      const agent = (revision, workers, kind) => emit('pet-ai-status', {
+        revision, preferences: { ...preferences, team: true },
+        codex: { active: 1, pending: 0, workers }, claude: { active: 0, pending: 0 },
+        notice: { tool: 'codex', kind },
+      });
+      agent(9, 1, 'join');
+      canvas.dispatchEvent(new Event('pointerenter'));
+      check(texts.includes('Codex · 1 会话 · 1 子任务'), 'Subagent counted as a separate conversation');
+      agent(10, 0, 'leave');
+      check(!announcement.textContent, 'Subagent stop announced completion');
+      canvas.dispatchEvent(new Event('pointerleave'));
+      notify(10, 'codex', null, 0, 0);
       ctx.fillText = fillText;
       dancing();
       const musicGeneration = current().generation;
