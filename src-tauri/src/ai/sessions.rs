@@ -270,6 +270,7 @@ impl Sessions {
             return None;
         }
         s.last = s.last.max(e.at);
+        let mut notice_kind = e.kind;
         match e.kind {
             Kind::Join | Kind::Leave => {
                 if !prefs.team {
@@ -305,28 +306,29 @@ impl Sessions {
             Kind::Resume | Kind::Typing => {
                 let mut cleared = false;
                 if let Some(id) = e.request {
+                    if s.resolved.contains(&id) {
+                        return None;
+                    }
                     if let Some(index) = s.pending.iter().position(|pending| *pending == id) {
                         s.pending.swap_remove(index);
                         cleared = true;
                     }
-                    if !s.resolved.contains(&id) {
-                        if s.resolved.len() == MAX_REQUESTS {
-                            s.resolved.pop_front();
-                        }
-                        s.resolved.push_back(id);
+                    if s.resolved.len() == MAX_REQUESTS {
+                        s.resolved.pop_front();
                     }
+                    s.resolved.push_back(id);
                 }
-                if e.kind == Kind::Resume && !cleared {
-                    return None;
-                }
-                if e.kind == Kind::Typing {
-                    if !cleared
-                        && s.last_typing
-                            .is_some_and(|last| e.at.saturating_sub(last) < 10_000)
-                    {
-                        return None;
-                    }
+                // A burst of edits can resolve multiple permissions. Update the
+                // badge immediately without replaying the same menu action.
+                if e.kind == Kind::Typing
+                    && s.last_typing
+                        .is_none_or(|last| e.at.saturating_sub(last) >= 10_000)
+                {
                     s.last_typing = Some(e.at);
+                } else if cleared {
+                    notice_kind = Kind::Resume;
+                } else {
+                    return None;
                 }
             }
             Kind::End | Kind::Failed | Kind::Cancel => {
@@ -338,7 +340,7 @@ impl Sessions {
         self.revision += 1;
         Some(Notice {
             tool: e.tool,
-            kind: e.kind,
+            kind: notice_kind,
         })
     }
 }

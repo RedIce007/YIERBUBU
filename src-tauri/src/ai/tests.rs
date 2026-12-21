@@ -129,6 +129,41 @@ fn terminal_events_dont_repeat_or_abort_a_newer_turn() {
 }
 
 #[test]
+fn editing_retries_do_not_replay_an_action_after_the_cooldown() {
+    let mut s = Sessions::default();
+    let edit = |id, at| event(Tool::Codex, Kind::Typing, at, Some(id));
+    s.apply(event(Tool::Codex, Kind::Start, 1, None), prefs(), 1)
+        .unwrap();
+    s.apply(edit("a", 2), prefs(), 2).unwrap();
+    let revision = s.snapshot(prefs(), None).revision;
+    assert!(s.apply(edit("a", 12_000), prefs(), 12_000).is_none());
+    assert_eq!(s.snapshot(prefs(), None).revision, revision);
+    assert_eq!(
+        s.apply(edit("b", 12_001), prefs(), 12_001).unwrap().kind,
+        Kind::Typing
+    );
+}
+
+#[test]
+fn editing_during_cooldown_clears_the_permission_without_another_action() {
+    let mut s = Sessions::default();
+    let step = |kind, id, at| event(Tool::Claude, kind, at, Some(id));
+    s.apply(event(Tool::Claude, Kind::Start, 1, None), prefs(), 1)
+        .unwrap();
+    s.apply(step(Kind::Typing, "a", 2), prefs(), 2).unwrap();
+    s.apply(step(Kind::Attention, "b", 3), prefs(), 3).unwrap();
+    assert_eq!(s.snapshot(prefs(), None).claude.pending, 1);
+    let update = s.apply(step(Kind::Typing, "b", 4), prefs(), 4).unwrap();
+    assert_eq!(update.kind, Kind::Resume);
+    assert_eq!(s.snapshot(prefs(), None).claude.pending, 0);
+    assert!(s.apply(step(Kind::Attention, "b", 5), prefs(), 5).is_none());
+    let next = s
+        .apply(step(Kind::Typing, "c", 10_002), prefs(), 10_002)
+        .unwrap();
+    assert_eq!(next.kind, Kind::Typing);
+}
+
+#[test]
 fn subagents_do_not_finish_the_parent_or_create_phantom_sessions() {
     let mut s = Sessions::default();
     let child = |kind| event(Tool::Claude, kind, 2, Some("a"));

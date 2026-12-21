@@ -26,7 +26,7 @@ node scripts/ai-hook.mjs --config claude
 | --- | --- |
 | UserPromptSubmit | 开始一轮，按工具和匿名会话分别计数 |
 | PermissionRequest | 有可配对的 tool_use_id 才计入待处理。缺失时仅短暂提醒，相同会话 5 秒内合并 |
-| PostToolUse | 只清除对应的待处理项。编辑类工具可报告一次编辑活动，同会话 10 秒内合并 |
+| PostToolUse | 只清除对应的待处理项。编辑类工具在同一会话内 10 秒最多触发一次动作。合并期间仍及时减少待确认计数，近期已处理的请求 ID 不重复触发 |
 | PostToolUseFailure、PermissionDenied（Claude Code） | 结束对应的单次等待，单条命令失败不算整轮失败 |
 | Stop / StopFailure（后者限 Claude Code） | 分别报告本轮结束 / 本轮失败。Stop 不代表测试通过 |
 | Interrupt、SessionEnd | 静默清理，不播放失败提示 |
