@@ -1,4 +1,6 @@
 import { drawMusicEye, drawMusicNotes, type MusicPose } from './musicMotion';
+import type { AiMotion } from './aiMotion';
+import { drawAiArms, drawAiEyes, drawAiMouth } from './aiGestures';
 import { EARPODS_MODEL_ID, isBeihaiBearColor, type WornHeadphones } from './accessories';
 import { drawWornEarPods, type EarCenters } from './earPods';
 import { drawHeadphoneCups, drawHeadphoneBand } from './overEarHeadphones';
@@ -436,7 +438,7 @@ function headPose(
   bothExtended: number, neckLift: number, character: Character, facing: Facing, rub: HeadRubMotion,
   gather = 0, align = 0,
   deskIdle?: BearIdlePose | null, gazeOffset?: Point, typingTurn?: number,
-  music?: MusicPose,
+  music?: MusicPose, ai?: AiMotion,
 ) {
   const rightReach = right?.reach ?? 0;
   const rightTurn = rightReach * (right?.headTurn ?? 0);
@@ -483,6 +485,9 @@ function headPose(
   const turnedHead = typingTurn === undefined ? undefined
     : getTypingTurnPose(character, faceTurn, rub.amount, gather, align);
   const transform = new DOMMatrix();
+  if (ai) {
+    transform.translateSelf(120, 145 + ai.nod).rotateSelf(ai.tilt).translateSelf(-120, -145);
+  }
   if (align) {
     transform.translateSelf(120 + 1.5 * align, 84 - 2.6 * align)
       .scaleSelf(1 - 0.012 * align, 1 - 0.045 * align).translateSelf(-120, -84);
@@ -499,7 +504,7 @@ function headPose(
   if (facing === 'right') transform.translateSelf(headMirrorWidth, 0).scaleSelf(-1, 1);
 
   return {
-    transform, left, character, facing, rub, gather, align, deskIdle, gazeOffset, typingTurn, music,
+    transform, left, character, facing, rub, gather, align, deskIdle, gazeOffset, typingTurn, music, ai,
     leftTurn, rightTurn, dip, centered, lookingDown, phone, tea, boba, eatPose, sleep, whistle, nosePick,
     isBubu, turn, cheekDip, faceTurn, turnedHead,
   };
@@ -648,7 +653,9 @@ function drawHead(
       ctx.translate(-111, -109);
     }
     ctx.lineWidth = 2.9;
-    if (music && music.lid > .001) {
+    if (pose.ai) {
+      drawAiEyes(ctx, pose.ai);
+    } else if (music && music.lid > .001) {
       drawMusicEye(ctx, 84.5, 108.5 + faceTurn, music.lid);
       drawMusicEye(ctx, 137.5, 109.5 - faceTurn, music.lid);
     } else if (whistle) {
@@ -674,7 +681,9 @@ function drawHead(
       oval(ctx, 137.5, centered ? 109 : 109.5 - faceTurn, centered ? 7 : mix(7.1, 6.9, faceTurn), 7.2);
     }
     if (phone && phone.browAlpha > 0.01) drawPhoneBrows(ctx, phone.browAlpha);
-    if (whistle) {
+    if (pose.ai) {
+      drawAiMouth(ctx, pose.ai, smile);
+    } else if (whistle) {
       drawWhistleMouth(ctx, smile, whistle);
     } else if (nosePick) {
       drawNosePickMouth(ctx, smile, nosePick.expression);
@@ -1108,7 +1117,7 @@ export function drawBearScene(
   workstation: Workstation, character: Character, facing: Facing, rub: HeadRubMotion,
   sweat: SweatMotion | null, chair?: ChairMotion, workstationOpacity = 1, deskIdle?: BearIdlePose | null,
   characterOnly = false, gazeOffset?: Point, typingOffset?: Point, cleanFrame = false,
-  headphones: WornHeadphones = null, music?: MusicPose,
+  headphones: WornHeadphones = null, music?: MusicPose, ai?: AiMotion,
 ): HeadHitArea {
   const rhythm = music?.amount ?? 0;
   const { mouse } = workstation;
@@ -1179,7 +1188,7 @@ export function drawBearScene(
     ? new DOMMatrix().translate(132, 190).scale(chair.bodyScale).translate(-132, -190)
     : identityScale;
   const pose = headPose(left, right, bothExtended, neckLift + typingShiftY * 0.55, character, headFacing, rub,
-    chair?.swivel ?? 0, chair?.headAlign, deskIdle, gazeOffset, typingTurn, music);
+    chair?.swivel ?? 0, chair?.headAlign, deskIdle, gazeOffset, typingTurn, music, ai);
   const sceneTransform = isBeihaiBearColor(headphones) ? ctx.getTransform() : undefined;
   const tabletop = seatBlend > 0 ? ctx.getTransform().multiply(bearToScene) : null;
 
@@ -1394,6 +1403,13 @@ export function drawBearScene(
       ctx.restore();
     }
     drawZzz(ctx, sleep.zzzTime, sleep.zzzFade, bearToScene);
+  }
+  if (ai && ai.kind !== 'aiType') {
+    ctx.save();
+    clipAboveKeyboard(ctx);
+    applyBearStyle(ctx, bodyInScene, character);
+    drawAiArms(ctx, ai, head.transform, colors[character].fur, headphones !== null && !head.earPods);
+    ctx.restore();
   }
   if (music) drawMusicNotes(ctx, character, music);
   return head.hitArea;

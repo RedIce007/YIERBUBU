@@ -54,6 +54,7 @@ import {
   restReminderResponseMs, restReminderSceneOffset, restReminderTitleFrameMs,
 } from './restReminder';
 import { headphonePreference, type SavedAccessoryState } from './accessories';
+import { aiActions, isAiAction } from './aiMotion';
 import { actionRequiresHeadphonesOff, HeadphoneController } from './headphoneState';
 import { MusicMotion, musicPose } from './musicMotion';
 
@@ -174,6 +175,7 @@ type RestReminder =
   | { phase: 'stretching' };
 
 const shortIdleActions = {
+  ...aiActions,
   tea: { durationMs: teaDurationMs },
   boba: { durationMs: bobaDurationMs },
   noodle: { durationMs: noodleDurationMs },
@@ -205,6 +207,11 @@ type IdleExit =
   | { kind: 'desk'; at: number; from: DeskIdlePose; mode: InteractionMode };
 
 const idleDescriptions: Record<IdleKind, string> = {
+  aiThink: aiActions.aiThink.description,
+  aiType: aiActions.aiType.description,
+  aiRaise: aiActions.aiRaise.description,
+  aiCelebrate: aiActions.aiCelebrate.description,
+  aiFrustrated: aiActions.aiFrustrated.description,
   fishing: '正在摸鱼',
   phone: '正在偷偷玩手机',
   tea: '正在喝热茶',
@@ -304,6 +311,7 @@ async function startBearScene(
   const canvasProjections: CanvasKeyProjection[] = [];
   let inputEnabled = true;
   let lowPowerMode = false;
+  let activeIdle: { kind: IdleKind; startedAt: number; mode: InteractionMode } | null = null;
   const cadence = new MotionCadence();
   let paceMotion = false;
   let macWindow = false;
@@ -326,6 +334,7 @@ async function startBearScene(
   let wantsMusicFrame = false;
 
   function idleEnterDuration(kind: IdleKind, character: Character): number {
+    if (isAiAction(kind)) return 0;
     if (kind === 'headStack') {
       // 只在耳塞落下的几百毫秒内继续逐帧绘制，之后仍按原动作节拍刷新。
       return headphones.isWearingEarPods() ? earPodsContactMs(character) + earPodsFallMs : stackStartMs(character);
@@ -464,6 +473,7 @@ async function startBearScene(
       await petWindow?.listen<boolean>('pet-low-power', ({ payload }) => {
         powerEvent = true;
         lowPowerMode = payload;
+        if (lowPowerMode) stopAiAction();
         cadence.reset();
       }).catch(console.error);
       const settings = await core.invoke<PetSettings>('get_pet_settings');
@@ -606,7 +616,6 @@ async function startBearScene(
   let lastKeyPressAt = -Infinity;
   let sweat: { startedAt: number; lastPressAt: number } | null = null;
   let lastActivityAt = performance.now();
-  let activeIdle: { kind: IdleKind; startedAt: number; mode: InteractionMode } | null = null;
   let idleExit: IdleExit | null = null;
   let queuedInteraction: string | null = null;
   let queuedVectorMember: string | null = null;
@@ -1418,7 +1427,7 @@ async function startBearScene(
     }
   }
 
-  function isHeadphonePutOnBlocked(): boolean {
+  function isHeadphonePutOnBlocked(replaceAi = false): boolean {
     return (
       isHidden()
       || exitStartedAt !== null
@@ -1429,7 +1438,7 @@ async function startBearScene(
       || selectedCharacter !== character
       || restReminder !== null
       || pendingSleep
-      || activeIdle !== null
+      || (activeIdle !== null && !(replaceAi && isAiAction(activeIdle.kind)))
       || idleExit !== null
       || headRubGesture !== null
       || cheekPinchGesture !== null
@@ -1589,17 +1598,40 @@ async function startBearScene(
     return activeIdle?.mode ?? (idleExit?.kind === 'desk' ? idleExit.mode : 'normal');
   }
 
-  // Optional AI feedback uses the current member's menu, with normal idle
-  // interruption rules. Never queue it or take off an accessory on its behalf.
+  function stopAiAction(): void {
+    if (!activeIdle || !isAiAction(activeIdle.kind)) return;
+    const now = performance.now();
+    beginIdleExit(now);
+    idleExit = null;
+    scheduleIdleTick(now);
+    if (!isHidden()) render();
+    scheduleMotion();
+  }
+
+  if (petWindow) {
+    canvas.addEventListener('pet-ai-stop', stopAiAction);
+    reducedMotion.addEventListener('change', () => {
+      if (reducedMotion.matches) stopAiAction();
+    });
+  }
+
+  // Dedicated reactions and optional menu choices share the idle clock.
+  // Never queue an AI request or remove an accessory on its behalf.
   if (petWindow) canvas.addEventListener('pet-ai-action', event => {
     const kind: unknown = (event as CustomEvent).detail;
     if (typeof kind !== 'string' || !isShortIdle(kind)) return;
-    if (reducedMotion.matches || lowPowerMode || !inputEnabled || isHeadphonePutOnBlocked()
+    const dedicated = isAiAction(kind);
+    if (reducedMotion.matches || lowPowerMode || !inputEnabled || isHeadphonePutOnBlocked(dedicated)
       || isInteractionBlocked() || music.active || pendingKeyTap || headRub.amount
       || inputs.size || typingReady || mouseSwing || hasHeldMouseButton()
       || (headphones.isVisiblyWorn() && actionRequiresHeadphonesOff(kind))) return;
-    const binding = actionRegistry.findMenuAction(kind);
-    if (!binding || requiresCompletion(binding.action)) return;
+    if (dedicated) {
+      if (activeIdle && (activeIdle.kind === kind || kind === 'aiThink'
+        || (kind === 'aiType' && activeIdle.kind !== 'aiThink'))) return;
+    } else {
+      const binding = actionRegistry.findMenuAction(kind);
+      if (!binding || requiresCompletion(binding.action)) return;
+    }
 
     const now = performance.now();
     if (requestStartIdle(kind, now)) {
@@ -2705,6 +2737,7 @@ async function startBearScene(
     void petWindow.listen<boolean>('pet-visible', ({ payload }) => {
       if (windowVisible === payload) return;
       windowVisible = payload;
+      if (!windowVisible) stopAiAction();
       nativeReveal = false;
       syncVisibility();
     });

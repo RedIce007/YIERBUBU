@@ -295,6 +295,39 @@ function installPetMock(pack) {
       tick(6000);
       wearing('一二');
 
+      const aiReactions = member => {
+        const pose = (id, description) => {
+          requestAction(id);
+          tick(440);
+          check(label().includes(member) && label().includes(description), id + ' did not start for ' + member + ': ' + label());
+        };
+        pose('aiThink', '托腮');
+        pose('aiType', '敲键');
+        check(!document.querySelector('#press-status').textContent.includes('按下'), 'Simulated typing generated real input');
+        pose('aiRaise', '举爪');
+        requestAction('aiType');
+        check(label().includes('举爪'), 'Work replaced a pending prompt');
+        canvas.dispatchEvent(new CustomEvent('pet-ai-stop'));
+        wearing(member);
+        pose('aiCelebrate', '庆祝');
+        tick(1900);
+        wearing(member);
+        pose('aiFrustrated', '抱头');
+        emit('pet-low-power', true);
+        requestAction('aiThink');
+        wearing(member);
+        emit('pet-low-power', false);
+        pose('aiType', '敲键');
+        emit('pet-input', { kind: 'backgroundKey', code: 'KeyD', down: true });
+        tick(100);
+        check(!label().includes('敲键'), 'Real input did not interrupt simulated typing');
+        requestAction('aiRaise');
+        check(!label().includes('举爪'), 'AI interrupted real typing');
+        emit('pet-input', { kind: 'backgroundKey', code: 'KeyD', down: false });
+        tick(1300);
+        wearing(member);
+      };
+      aiReactions('一二');
       const current = () => monitors.at(-1);
       check(current()?.enabled, 'Wearing headphones should start the media monitor');
       const music = (playing, generation = current().generation) => emit('pet-music', [generation, playing]);
@@ -665,6 +698,7 @@ function installPetMock(pack) {
       tick(9000);
       wearing('布布');
 
+      aiReactions('布布');
       requestAction('boba');
       check(label().includes('布布') && label().includes('奶茶'), 'Stale member used after handoff');
       emit('pet-input', { kind: 'activity' });
