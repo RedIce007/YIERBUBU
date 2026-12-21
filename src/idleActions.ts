@@ -4,6 +4,7 @@ import {
   bell, clamp, clipAboveKeyboard, drawChubbyBearArm, easeInCubic, easeInOutCubic, easeOutBack, easeOutCubic,
   fillRoundRect, mix, oval, plateau, smoothStep,
 } from './drawUtils';
+import { isTeamAction, type TeamPose } from './aiTeam';
 import { headStackExitPoseAt, headStackPoseAt, type HeadStackPose } from './headStackMotion';
 import { stretchEnterMs, stretchExitPoseAt, stretchPoseAt, type StretchPose } from './stretchMotion';
 import { whistleEnterMs, whistleExitPoseAt, whistlePoseAt, type WhistlePose } from './whistle';
@@ -47,6 +48,9 @@ export const deskIdleEnterMs: Record<Exclude<DeskIdleKind, 'headStack'>, number>
   whistle: whistleEnterMs,
   makeup: 0, // 补妆按图集的帧时间推进。
   nosePick: 0, // 抠鼻子由短待机定时器采样。
+  teamCode: 0,
+  teamReview: 0,
+  teamHighFive: 0,
   sleep: sleepEnterMs,
 };
 
@@ -137,6 +141,7 @@ export type DeskIdlePose = BearIdlePose
   | { kind: 'headStack'; pose: HeadStackPose }
   | { kind: 'cheekRub'; pose: CheekRubPose }
   | { kind: 'stretch'; pose: StretchPose }
+  | TeamPose
   | { kind: 'makeup'; pose: MakeupPose };
 
 const ink = '#48241c';
@@ -642,6 +647,7 @@ export function deskIdlePoseAt(kind: DeskIdleKind, elapsedMs: number, character:
   if (kind === 'noodle') return { kind: 'noodle', pose: noodlePoseAt(elapsedMs) };
   if (kind === 'drumstick') return { kind: 'drumstick', pose: drumstickPoseAt(elapsedMs) };
   if (kind === 'cheekRub') return { kind: 'cheekRub', pose: cheekRubPoseAt(elapsedMs) };
+  if (isTeamAction(kind)) return { kind, teamMs: elapsedMs };
   if (kind === 'headStack') return { kind, pose: headStackPoseAt(character, elapsedMs) };
   if (kind === 'stretch') return { kind: 'stretch', pose: stretchPoseAt(character, elapsedMs) };
   if (kind === 'whistle') {
@@ -704,6 +710,7 @@ export function deskIdleExitPoseAt(from: DeskIdlePose, exitElapsedMs: number): D
     const pose = nosePickExitPoseAt(from.pose, exitElapsedMs);
     return pose ? { kind: 'nosePick', pose } : null;
   }
+  if ('teamMs' in from) return null;
   const pose = sleepExitPoseAt(exitElapsedMs, from.pose);
   return pose ? { kind: 'sleep', pose } : null;
 }
