@@ -280,7 +280,7 @@ function clipCollar(ctx: CanvasRenderingContext2D, shapes: Path2D[]): void {
   ctx.clip(chest);
 }
 
-function drawMusicCollar(ctx: CanvasRenderingContext2D, anchor: DOMMatrix, shapes: Path2D[]): void {
+function drawMovingCollar(ctx: CanvasRenderingContext2D, anchor: DOMMatrix, shapes: Path2D[]): void {
   ctx.save();
   clipCollar(ctx, shapes);
   ctx.fillStyle = ink;
@@ -1130,6 +1130,10 @@ export function drawBearScene(
   const sleep = deskIdle?.kind === 'sleep' ? deskIdle.pose : null;
   const nosePick = deskIdle?.kind === 'nosePick' ? deskIdle.pose : null;
   const idleBusy = phone ? phone.pawBlend : tea ? tea.armReach : boba ? boba.armReach : noodle ? noodle.armReach : drumstick ? drumstick.armReach : sleep ? sleep.pawFold : 0;
+  // Use the arms-free torso on jumps, where the normal seated paws would
+  // otherwise rise above the keyboard along with the two lifted arms.
+  const raisedArms = noodle?.armReach ?? (ai?.kind === 'aiCelebrate' ? ai.amount : 0);
+  const movingCollar = !!music || ai?.kind === 'aiCelebrate' || ai?.kind === 'aiRaise';
   const pawFree = 1 - idleBusy;
   const leftReach = smoothStep(leftMotion?.swing ?? 0) * pawFree;
   // 抠鼻的爪子收回来时，画面右侧的爪子才逐渐接过按键。
@@ -1236,15 +1240,15 @@ export function drawBearScene(
     ctx.globalAlpha *= 1 - seatBlend;
     if (torsoDx !== 0 || torsoDy !== 0) ctx.translate(torsoDx, torsoDy);
     // 布布听歌时只描脸颊，不需要收集躯干和爪子的下巴裁剪路径。
-    const needsClip = character === '布布' ? !music : !!music || rub.amount > 0 || noodle !== null;
+    const needsClip = character === '布布' ? !music : movingCollar || rub.amount > 0 || noodle !== null;
     const localBodies: Path2D[] | undefined = needsClip ? [] : undefined;
     if (sleep && sleep.pawFold > 0.005) {
       const torso = drawSleepTorsoAndLeftArm(ctx, sleep);
       localBodies?.push(torso);
-    } else if (noodle && noodle.armReach > 0.005) {
-      const torso = drawNoodleTorso(ctx, noodle.armReach);
+    } else if (raisedArms > 0.005) {
+      const torso = drawNoodleTorso(ctx, raisedArms);
       localBodies?.push(torso);
-      const idleLeftFade = 1 - smoothStep(noodle.armReach / 0.42);
+      const idleLeftFade = 1 - smoothStep(raisedArms / 0.42);
       if (idleLeftFade > 0.01) drawPaws(ctx, left, right, false, shoulderOverlap, localBodies, idleLeftFade);
     } else {
       const torso = paintSilhouette(ctx, plainDesk && left === restingPaw && !right && !shoulderOverlap
@@ -1281,8 +1285,8 @@ export function drawBearScene(
     ctx.restore();
   }
   const collarVis = sleep ? 1 - smoothStep((sleep.sleepPose - 0.55) / 0.30) : 1;
-  if (character === '一二' && music && bodyPaths) {
-    drawMusicCollar(ctx, pose.transform, bodyPaths);
+  if (character === '一二' && movingCollar && bodyPaths) {
+    drawMovingCollar(ctx, pose.transform, bodyPaths);
   } else if (character === '一二' && collarVis > 0.01) {
     ctx.save();
     if (bodyPaths) clipCollar(ctx, bodyPaths);

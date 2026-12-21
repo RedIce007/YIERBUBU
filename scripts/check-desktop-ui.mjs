@@ -296,9 +296,15 @@ function installPetMock(pack) {
       wearing('一二');
 
       const aiReactions = member => {
+        // Inspect the actual canvas as well as the accessibility label. A
+        // missing renderer or a clipped headphone band must fail this check.
+        const captured = new Set([canvas.toDataURL()]);
         const pose = (id, description) => {
           requestAction(id);
-          tick(440);
+          tick(515);
+          const top = ctx.getImageData(0, 0, canvas.width, 1).data;
+          check(!top.some((v, i) => i % 4 === 3 && v > 8), id + ' clipped the headband for ' + member);
+          captured.add(canvas.toDataURL());
           check(label().includes(member) && label().includes(description), id + ' did not start for ' + member + ': ' + label());
         };
         pose('aiThink', '托腮');
@@ -313,6 +319,7 @@ function installPetMock(pack) {
         tick(1900);
         wearing(member);
         pose('aiFrustrated', '抱头');
+        check(captured.size === 6, 'Missing or repeated AI pose for ' + member);
         emit('pet-low-power', true);
         requestAction('aiThink');
         wearing(member);
