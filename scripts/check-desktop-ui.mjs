@@ -292,11 +292,13 @@ function installPetMock(pack) {
       check(label().includes('喝热茶'), 'Compatible action did not start');
       const actions = { start: 'tea', typing: 'none', attention: 'cheekRub', end: 'stretch', failed: 'none' };
       const requests = [];
-      canvas.addEventListener('pet-ai-action', event => requests.push(event.detail));
+      const collectRequest = event => requests.push(event.detail);
+      canvas.addEventListener('pet-ai-action', collectRequest);
       emit('pet-ai-status', {
         revision: 1, preferences: { codex: true, claude: false, reactions: true, team: false, actions },
         codex: { active: 1, pending: 0 }, claude: { active: 0, pending: 0 }, notice: { tool: 'codex', kind: 'attention' },
       });
+      canvas.removeEventListener('pet-ai-action', collectRequest);
       check(label().includes('喝热茶') && !requests.length, 'Approval interrupted a manual action');
       tick(6000);
       wearing('一二');
@@ -326,6 +328,7 @@ function installPetMock(pack) {
       check(frames - before >= 28 && frames - before <= 31, 'Music must have its own 30fps cadence');
       check(matrices.some(([a,b]) => Math.abs(b) > .01 && a > .9), 'No music tilt');
       const announcement = document.querySelector('#ai-announcement');
+      canvas.addEventListener('pet-ai-action', collectRequest);
       const preferences = { codex: true, claude: true, reactions: true, team: false, actions };
       const notify = (revision, tool, kind, active, pending) => emit('pet-ai-status', {
         revision: revision + 1, preferences, notice: kind ? { tool, kind } : null,
@@ -446,6 +449,7 @@ function installPetMock(pack) {
       // Test the configured choice without relying on the optional action consumer.
       actions.attention = 'boba';
       notify(15, 'codex', 'attention', 1, 0);
+      canvas.removeEventListener('pet-ai-action', collectRequest);
       check(requests.at(-1) === 'boba' && requests.length === 4, 'Ignored custom action choice');
       emit('pet-input', { kind: 'activity' });
       tick(1200);
