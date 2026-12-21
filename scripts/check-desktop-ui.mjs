@@ -477,25 +477,25 @@ function installPetMock(pack) {
       wearing('一二');
 
       const group = (active, workers, kind, pending = 0, enabled = true) => {
-        canvas.dispatchEvent(new CustomEvent('pet-ai-group', {
-          detail: { active, workers, kind, pending, enabled },
+        return canvas.dispatchEvent(new CustomEvent('pet-ai-group', {
+          cancelable: true, detail: { active, workers, kind, pending, enabled },
         }));
       };
       const endPair = () => {
         group(2, 0, 'start');
         group(1, 0, 'end');
-        group(0, 0, 'end');
+        check(!group(0, 0, 'end'), 'Paired sign-off also allowed a single end action');
       };
       group(1, 0, 'start');
-      group(0, 0, 'end');
+      check(group(0, 0, 'end'), 'Single-session choice was suppressed');
       wearing('一二');
       group(2, 0, 'start');
       group(1, 0, 'cancel');
-      group(0, 0, 'end');
+      check(!group(0, 0, 'end'), 'Cancelled group fell back to an end action');
       wearing('一二');
       group(2, 0, 'start');
       group(1, 0, 'failed');
-      group(0, 0, 'end');
+      check(!group(0, 0, 'end'), 'Failed group fell back to an end action');
       wearing('一二');
       group(2, 0, 'start');
       group(1, 0, 'attention', 1);
@@ -504,7 +504,7 @@ function installPetMock(pack) {
       tick(5100);
       group(2, 0, 'start', 0, false);
       group(1, 0, 'end', 0, false);
-      group(0, 0, 'end', 0, false);
+      check(group(0, 0, 'end', 0, false), 'Disabled team option swallowed a single end action');
       wearing('一二');
       emit('pet-input', { kind: 'activity' });
       endPair();
@@ -523,7 +523,7 @@ function installPetMock(pack) {
       group(1, 1, 'join');
       group(1, 0, 'leave');
       wearing('一二');
-      group(0, 0, 'end');
+      check(!group(0, 0, 'end'), 'Worker group also requested a single end action');
       check(label().includes('叠叠乐'), 'Expected one paired sign-off after parent ended');
       tick(8200);
       wearing('一二');

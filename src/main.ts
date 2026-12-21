@@ -1628,8 +1628,9 @@ async function startBearScene(
   if (petWindow) watchTeam(canvas, now => {
     if (reducedMotion.matches || lowPowerMode || !inputEnabled || isHeadphonePutOnBlocked()
       || isInteractionBlocked() || music.active || pendingKeyTap || headRub.amount
-      || inputs.size || typingReady || mouseSwing || Object.values(mouseButtons).some(b => b.held)
-      || now - lastActivityAt < 2000 || now - lastTeamReaction < shortIdleCooldownMs) return;
+      || inputs.size || typingReady || mouseSwing || hasHeldMouseButton()
+      || now - lastActivityAt < 2000 || now - lastTeamReaction < shortIdleCooldownMs
+      || !actionRegistry.findMenuAction('headStack')) return;
     if (requestStartIdle('headStack', now)) {
       lastTeamReaction = now;
       scheduleIdleTick(now);
