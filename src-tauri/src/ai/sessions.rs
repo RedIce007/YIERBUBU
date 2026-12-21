@@ -15,6 +15,45 @@ pub struct Preferences {
     pub claude: bool,
     pub reactions: bool,
     pub team: bool,
+    pub actions: ActionBindings,
+}
+
+// These choices belong to local settings only. A hook can report a state,
+// never an action ID. Unknown choices degrade to a silent state.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum MenuAction {
+    Tea,
+    Boba,
+    Noodle,
+    Drumstick,
+    CheekRub,
+    Stretch,
+    Whistle,
+    #[serde(other)]
+    None,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ActionBindings {
+    pub start: MenuAction,
+    pub typing: MenuAction,
+    pub attention: MenuAction,
+    pub end: MenuAction,
+    pub failed: MenuAction,
+}
+
+impl Default for ActionBindings {
+    fn default() -> Self {
+        Self {
+            start: MenuAction::Tea,
+            typing: MenuAction::None,
+            attention: MenuAction::CheekRub,
+            end: MenuAction::Stretch,
+            failed: MenuAction::None,
+        }
+    }
 }
 
 impl Preferences {

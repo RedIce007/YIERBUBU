@@ -27,6 +27,36 @@ fn event(tool: Tool, kind: Kind, at: u64, request: Option<&str>) -> Event {
 }
 
 #[test]
+fn local_action_bindings_preserve_preferences_and_reject_unknown_actions() {
+    use sessions::MenuAction;
+
+    let old: Preferences = serde_json::from_str(r#"{"codex":true}"#).unwrap();
+    assert!(old.codex && !old.reactions);
+    assert_eq!(old.actions.attention, MenuAction::CheekRub);
+
+    let prefs: Preferences = serde_json::from_str(
+        r#"{"reactions":true,"actions":{"start":"none","typing":"boba","attention":"headStack","failed":"whistle"}}"#,
+    )
+    .unwrap();
+    assert_eq!(prefs.actions.start, MenuAction::None);
+    assert_eq!(prefs.actions.typing, MenuAction::Boba);
+    assert_eq!(prefs.actions.attention, MenuAction::None);
+    assert_eq!(prefs.actions.end, MenuAction::Stretch);
+    assert_eq!(prefs.actions.failed, MenuAction::Whistle);
+    let stored = serde_json::to_vec(&prefs).unwrap();
+    let restored: Preferences = serde_json::from_slice(&stored).unwrap();
+    assert_eq!(restored.actions, prefs.actions);
+    assert!(restored.reactions && !restored.codex && !restored.claude);
+
+    let mut payload = serde_json::json!({
+        "token":"unused", "tool":"codex", "session":"s", "kind":"start", "at":1
+    });
+    assert!(serde_json::from_value::<Event>(payload.clone()).is_ok());
+    payload["actions"] = serde_json::json!({"start":"tea"});
+    assert!(serde_json::from_value::<Event>(payload).is_err());
+}
+
+#[test]
 fn separate_tools_parallel_requests_and_duplicate_delivery() {
     let mut s = Sessions::default();
     for tool in [Tool::Claude, Tool::Codex] {
