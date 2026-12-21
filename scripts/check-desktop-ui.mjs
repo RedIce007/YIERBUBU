@@ -476,6 +476,73 @@ function installPetMock(pack) {
       tick(1200);
       wearing('一二');
 
+      const group = (active, workers, kind, pending = 0, enabled = true) => {
+        canvas.dispatchEvent(new CustomEvent('pet-ai-group', {
+          detail: { active, workers, kind, pending, enabled },
+        }));
+      };
+      const endPair = () => {
+        group(2, 0, 'start');
+        group(1, 0, 'end');
+        group(0, 0, 'end');
+      };
+      group(1, 0, 'start');
+      group(0, 0, 'end');
+      wearing('一二');
+      group(2, 0, 'start');
+      group(1, 0, 'cancel');
+      group(0, 0, 'end');
+      wearing('一二');
+      group(2, 0, 'start');
+      group(1, 0, 'failed');
+      group(0, 0, 'end');
+      wearing('一二');
+      group(2, 0, 'start');
+      group(1, 0, 'attention', 1);
+      group(0, 0, 'end');
+      wearing('一二');
+      tick(5100);
+      group(2, 0, 'start', 0, false);
+      group(1, 0, 'end', 0, false);
+      group(0, 0, 'end', 0, false);
+      wearing('一二');
+      emit('pet-input', { kind: 'activity' });
+      endPair();
+      tick(2200);
+      wearing('一二');
+      music(true);
+      tick(1100);
+      endPair();
+      dancing();
+      music(false);
+      tick(1100);
+      emit('pet-low-power', true);
+      endPair();
+      wearing('一二');
+      emit('pet-low-power', false);
+      group(1, 1, 'join');
+      group(1, 0, 'leave');
+      wearing('一二');
+      group(0, 0, 'end');
+      check(label().includes('叠叠乐'), 'Expected one paired sign-off after parent ended');
+      tick(8200);
+      wearing('一二');
+      endPair();
+      wearing('一二');
+      emit('pet-input', { kind: 'activity' });
+
+      // Finish a separate two-session group after the team cooldown. Activity
+      // keeps the desk awake; no timer is used by the team observer.
+      for (let i = 0; i < 3; i++) {
+        tick(61000);
+        emit('pet-input', { kind: 'activity' });
+      }
+      tick(2200);
+      endPair();
+      check(label().includes('叠叠乐'), 'Separate sessions did not produce one sign-off');
+      tick(8200);
+      wearing('一二');
+      emit('pet-input', { kind: 'activity' });
       // Only EarPods should draw white cord cores.
       let cables = 0;
       let cableScale = 0;

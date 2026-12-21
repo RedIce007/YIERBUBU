@@ -56,6 +56,7 @@ import {
 import { headphonePreference, type SavedAccessoryState } from './accessories';
 import { actionRequiresHeadphonesOff, HeadphoneController } from './headphoneState';
 import { MusicMotion, musicPose } from './musicMotion';
+import { watchTeam } from './aiTeam';
 
 // 按键进度从 0 到 1。重敲时只需抬到接触点上方，不必整只爪子收回。
 const contactProgress = 0.75;
@@ -1620,6 +1621,22 @@ async function startBearScene(
     render();
     scheduleMotion();
   }
+
+  // A team sign-off is optional. Never queue a locked animation behind a
+  // gesture, a manual action, an approval or a visible music performance.
+  let lastTeamReaction = -Infinity;
+  if (petWindow) watchTeam(canvas, now => {
+    if (reducedMotion.matches || lowPowerMode || !inputEnabled || isHeadphonePutOnBlocked()
+      || isInteractionBlocked() || music.active || pendingKeyTap || headRub.amount
+      || inputs.size || typingReady || mouseSwing || Object.values(mouseButtons).some(b => b.held)
+      || now - lastActivityAt < 2000 || now - lastTeamReaction < shortIdleCooldownMs) return;
+    if (requestStartIdle('headStack', now)) {
+      lastTeamReaction = now;
+      scheduleIdleTick(now);
+      render();
+      scheduleMotion();
+    }
+  });
 
   function recordActivity(): void {
     if (!inputEnabled) return;
