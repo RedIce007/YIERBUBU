@@ -333,6 +333,42 @@ function installPetMock(pack) {
         emit('pet-input', { kind: 'backgroundKey', code: 'KeyD', down: false });
         tick(1300);
         wearing(member);
+
+        // A native session reset may arrive instead of the matching key-up.
+        // Hiding explicitly cancels a pose and never queues another one.
+        requestAction('aiType');
+        tick(320);
+        emit('pet-visible', false);
+        requestAction('aiCelebrate');
+        emit('pet-visible', true);
+        tick(180);
+        wearing(member);
+        emit('pet-input', { kind: 'backgroundKey', code: 'KeyF', down: true });
+        tick(100);
+        emit('pet-input', { kind: 'reset' });
+        tick(1300);
+        pose('aiRaise', '举爪');
+        // Brief WebView occlusion preserves the pose. A long one must
+        // neither restart an expired pose nor replay a hidden request.
+        const occlude = ms => {
+          Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+          document.dispatchEvent(new Event('visibilitychange'));
+          try {
+            tick(ms);
+            requestAction('aiFrustrated');
+          } finally {
+            delete document.hidden;
+            document.dispatchEvent(new Event('visibilitychange'));
+          }
+        };
+        occlude(250);
+        check(label().includes('举爪'), 'A brief occlusion dropped the approval pose');
+        occlude(3000);
+        tick(300);
+        wearing(member);
+        pose('aiThink', '托腮');
+        canvas.dispatchEvent(new Event('pet-ai-stop'));
+        wearing(member);
       };
       aiReactions('一二');
       const current = () => monitors.at(-1);
