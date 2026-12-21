@@ -46,6 +46,13 @@ fn dedicated_reactions_round_trip_without_overwriting_saved_choices() {
     let legacy: Preferences =
         serde_json::from_value(serde_json::json!({"actions": saved})).unwrap();
     assert_eq!(serde_json::to_value(legacy.actions).unwrap(), saved);
+
+    // The built-in menu exposes both shared actions to the settings page.
+    let snacks: Preferences =
+        serde_json::from_str(r#"{"actions":{"start":"cola","passed":"cookie"}}"#).unwrap();
+    let actions = serde_json::to_value(snacks.actions).unwrap();
+    assert_eq!(actions["start"], "cola");
+    assert_eq!(actions["passed"], "cookie");
 }
 
 #[test]
