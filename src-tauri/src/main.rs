@@ -2,6 +2,7 @@
 
 use tauri::Manager;
 
+mod ai;
 mod character_packs;
 mod desktop;
 #[cfg(target_os = "linux")]
@@ -49,6 +50,7 @@ fn main() {
     }
 
     let builder = tauri::Builder::default()
+        .manage(ai::Monitor::default())
         .manage(updater::UpdaterManager::default())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             desktop::focus_existing(app);
@@ -80,6 +82,9 @@ fn main() {
             result
         })
         .invoke_handler(tauri::generate_handler![
+            ai::ai_status,
+            ai::set_ai_preferences,
+            ai::clear_ai_sessions,
             desktop::get_pet_settings,
             desktop::set_pet_preference,
             desktop::request_character_selection,
@@ -195,6 +200,7 @@ fn main() {
             }
         }
         if matches!(event, tauri::RunEvent::Exit) {
+            app.state::<ai::Monitor>().stop();
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             app.state::<music::MusicMonitor>().stop();
             #[cfg(windows)]

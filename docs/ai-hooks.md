@@ -1,0 +1,47 @@
+# 本地编程工具提醒
+
+本地命令 Hook 只报告状态。授权和回答问题仍在原编程工具中完成。支持事件的客户端、版本和运行环境可能不同，参见 [Codex Hooks](https://developers.openai.com/codex/hooks/) 和 [Claude Code Hooks](https://code.claude.com/docs/en/hooks)。远端执行的任务不会自动连接这台电脑。
+
+## 手动接入
+
+1. 使用包含 AI 联动设置的桌面版，在「设置 → 交互」选择要接收的工具。默认均关闭。没有此开关的版本仅有后端时，请先等界面支持或使用下文的隔离测试。
+2. 准备 Node.js 22 或更新版本，将 [ai-hook.mjs](../scripts/ai-hook.mjs) 保存在可信、固定的路径。脚本没有第三方依赖。可先检查源码再运行。
+3. 下面的命令只打印 JSON。请按工具选择一条运行，将输出中每个事件的处理组**追加**到已有的 `hooks` 数组中。不要覆盖原文件，不要重复注册。生成的命令包含 Node 和脚本的绝对路径，移动或升级后需重新检查。
+
+```sh
+node scripts/ai-hook.mjs --config codex
+node scripts/ai-hook.mjs --config claude
+```
+
+| 工具 | 用户级配置 | 生效检查 |
+| --- | --- | --- |
+| Codex | `$CODEX_HOME/hooks.json`，通常为 `~/.codex/hooks.json` | 在支持本地命令 Hook 的客户端用 `/hooks` 审核并信任新增命令 |
+| Claude Code | `~/.claude/settings.json` | 重新打开会话，在 `/hooks` 检查配置 |
+
+仅保留当前客户端支持的事件。若只想收到一次授权提醒，可仅保留 `PermissionRequest`。停用时先关闭桌宠中的对应开关，再按脚本路径移除自己添加的处理组。桌宠不会自动改写任何工具配置。
+
+## 信号与边界
+
+| 事件 | 行为 |
+| --- | --- |
+| UserPromptSubmit | 开始一轮，按工具和匿名会话分别计数 |
+| PermissionRequest | 有可配对的 tool_use_id 才计入待处理。缺失时仅短暂提醒，相同会话 5 秒内合并 |
+| PostToolUse | 只清除对应的待处理项。编辑类工具有短暂的敲键提示，同会话 10 秒内合并 |
+| PostToolUseFailure、PermissionDenied（Claude Code） | 结束对应的单次等待，单条命令失败不算整轮失败 |
+| Stop / StopFailure（后者限 Claude Code） | 分别报告本轮结束 / 本轮失败。Stop 不代表测试通过 |
+| Interrupt、SessionEnd | 静默清理，不播放失败提示 |
+
+- 两种工具的授权事件都可能缺少请求 ID。没有可靠的恢复事件时，不能推断审批结果。中断、丢包或强退后可手动清除，连续 30 分钟没有消息会静默移除。只保留至多 64 个会话，每个会话最多 32 项待确认。
+- 首版统计独立主会话。带有 `agent_id` 的子任务不计入，避免把子任务结束当作整个会话结束。
+- 脚本在本地读取 Hook 标准输入，超过 1 MiB 的输入直接忽略。只转发工具类别、临时匿名标识、事件类别和时间，不转发或记录路径、提示词、命令、工具结果、代码与原始事件。脚本不读取会话历史，不输出审批决定。
+- 仅开启时绑定随机的 `127.0.0.1` UDP 端口。`~/.yierbubu/ai-v1.json` 保存临时端口、随机令牌和启用的工具，正常退出或全部关闭时移除。请勿分享此文件。同一系统用户下能读取该文件的程序可以发送提示。消息只用于展示，不执行操作。UDP 为尽力送达，不用作审批依据。
+- 不轮询进程或扫描文件。桌宠未运行时脚本静默退出。想彻底停止 Node 进程启动开销需从工具移除对应的 Hook。
+
+## 隔离测试
+
+```sh
+cargo test --locked --manifest-path src-tauri/Cargo.toml ai::
+cargo test --locked --manifest-path src-tauri/Cargo.toml command_hook_round_trip -- --ignored
+```
+
+第二条会创建临时用户目录、启动真实的本机接收端，向两个工具的脚本入口送入模拟 JSON。它不修改真实配置，也不发起模型请求。

@@ -1,0 +1,275 @@
+use serde::{Deserialize, Serialize};
+use std::{collections::VecDeque, time::Duration};
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Tool {
+    Codex,
+    Claude,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Preferences {
+    pub codex: bool,
+    pub claude: bool,
+    pub reactions: bool,
+    pub team: bool,
+}
+
+impl Preferences {
+    pub fn enabled(&self, tool: Tool) -> bool {
+        match tool {
+            Tool::Codex => self.codex,
+            Tool::Claude => self.claude,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Start,
+    Attention,
+    Resume,
+    Typing,
+    End,
+    Failed,
+    Cancel,
+}
+
+// Only opaque per-launch identifiers cross the loopback socket. In particular,
+// the WebView never receives these identifiers, tool arguments or raw events.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Event {
+    pub token: String,
+    pub tool: Tool,
+    pub session: String,
+    pub turn: Option<String>,
+    pub request: Option<String>,
+    pub kind: Kind,
+    pub at: u64,
+}
+
+#[derive(Clone, Copy, Serialize, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub tool: Tool,
+    pub kind: Kind,
+}
+
+#[derive(Default, Serialize)]
+pub struct Counts {
+    pub active: usize,
+    pub pending: usize,
+}
+
+#[derive(Serialize)]
+pub struct Snapshot {
+    pub revision: u64,
+    pub preferences: Preferences,
+    pub codex: Counts,
+    pub claude: Counts,
+    pub notice: Option<Notice>,
+}
+
+struct Session {
+    tool: Tool,
+    id: String,
+    turn: Option<String>,
+    last: u64,
+    started: Option<u64>,
+    active: bool,
+    pending: Vec<String>,
+    resolved: VecDeque<String>,
+    last_alert: Option<u64>,
+    last_typing: Option<u64>,
+}
+
+// Expire silently if a tool dies. Keep a short-lived record of stopped sessions
+// so a duplicate Stop or late PostToolUse cannot resurrect a finished turn.
+const TTL: u64 = 30 * 60 * 1000;
+const MAX_SESSIONS: usize = 64;
+const MAX_REQUESTS: usize = 32;
+
+#[derive(Default)]
+pub struct Sessions {
+    entries: Vec<Session>,
+    revision: u64,
+}
+
+impl Sessions {
+    pub fn snapshot(&self, preferences: Preferences, notice: Option<Notice>) -> Snapshot {
+        let mut result = Snapshot {
+            revision: self.revision,
+            preferences,
+            codex: Counts::default(),
+            claude: Counts::default(),
+            notice,
+        };
+        for session in self.entries.iter().filter(|s| s.active) {
+            let counts = match session.tool {
+                Tool::Codex => &mut result.codex,
+                Tool::Claude => &mut result.claude,
+            };
+            counts.active += 1;
+            counts.pending += session.pending.len();
+        }
+        result
+    }
+
+    pub fn settings_changed(&mut self, prefs: Preferences) -> Snapshot {
+        self.revision += 1;
+        self.snapshot(prefs, None)
+    }
+
+    pub fn clear(&mut self, tool: Option<Tool>) {
+        self.entries.retain(|s| tool.is_some_and(|t| s.tool != t));
+        self.revision += 1;
+    }
+
+    pub fn next_timeout(&self, now: u64) -> Option<Duration> {
+        self.entries
+            .iter()
+            .map(|s| s.last)
+            .min()
+            .map(|last| Duration::from_millis((last + TTL).saturating_sub(now).max(1)))
+    }
+
+    pub fn expire(&mut self, now: u64) -> bool {
+        let mut changed = false;
+        self.entries.retain(|s| {
+            let stale = now.saturating_sub(s.last) >= TTL;
+            changed |= stale && s.active;
+            !stale
+        });
+        if changed {
+            self.revision += 1;
+        }
+        changed
+    }
+
+    pub fn apply(&mut self, e: Event, prefs: Preferences, now: u64) -> Option<Notice> {
+        let valid = |s: &str| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit());
+        if !prefs.enabled(e.tool)
+            || now.abs_diff(e.at) > 30_000
+            || !valid(&e.session)
+            || e.request.as_deref().is_some_and(|id| !valid(id))
+            || e.turn.as_deref().is_some_and(|id| !valid(id))
+        {
+            return None;
+        }
+        let i = match self
+            .entries
+            .iter()
+            .position(|s| s.tool == e.tool && s.id == e.session)
+        {
+            Some(i) => i,
+            None => {
+                if matches!(e.kind, Kind::Resume | Kind::Typing | Kind::Cancel) {
+                    return None;
+                }
+                if self.entries.len() >= MAX_SESSIONS {
+                    let index = self.entries.iter().position(|s| !s.active)?;
+                    self.entries.swap_remove(index);
+                }
+                self.entries.push(Session {
+                    tool: e.tool,
+                    id: e.session,
+                    turn: e.turn.clone(),
+                    last: e.at,
+                    started: None,
+                    active: true,
+                    pending: vec![],
+                    resolved: VecDeque::new(),
+                    last_alert: None,
+                    last_typing: None,
+                });
+                self.entries.len() - 1
+            }
+        };
+        let s = &mut self.entries[i];
+        // Parallel commands can deliver in reverse order. A newer request must
+        // not suppress a distinct pending request from the same turn.
+        if e.at < s.started.unwrap_or(0) || (e.kind == Kind::Start && e.at < s.last) {
+            return None;
+        }
+        if s.active && s.turn.is_none() && e.kind != Kind::Start {
+            s.turn = e.turn.clone();
+        }
+        let new_turn = e.turn.is_some() && e.turn != s.turn;
+        if e.kind == Kind::Start {
+            if !new_turn
+                && s.started
+                    .is_some_and(|last| e.turn.is_some() || (s.active && e.at - last < 1000))
+            {
+                return None;
+            }
+            s.started = Some(e.at);
+            s.turn = e.turn;
+            s.pending.clear();
+            s.resolved.clear();
+            s.last_typing = None;
+            s.last_alert = None;
+            s.active = true;
+        } else if new_turn || !s.active {
+            return None;
+        }
+        s.last = s.last.max(e.at);
+        match e.kind {
+            Kind::Attention => {
+                if let Some(id) = e.request {
+                    if s.pending.contains(&id) || s.resolved.contains(&id) {
+                        return None;
+                    }
+                    if s.pending.len() < MAX_REQUESTS {
+                        s.pending.push(id);
+                    }
+                } else if s
+                    .last_alert
+                    .is_some_and(|last| e.at.saturating_sub(last) < 5000)
+                {
+                    return None;
+                }
+                s.last_alert = Some(e.at);
+            }
+            Kind::Resume | Kind::Typing => {
+                let mut cleared = false;
+                if let Some(id) = e.request {
+                    if let Some(index) = s.pending.iter().position(|pending| *pending == id) {
+                        s.pending.swap_remove(index);
+                        cleared = true;
+                    }
+                    if !s.resolved.contains(&id) {
+                        if s.resolved.len() == MAX_REQUESTS {
+                            s.resolved.pop_front();
+                        }
+                        s.resolved.push_back(id);
+                    }
+                }
+                if e.kind == Kind::Resume && !cleared {
+                    return None;
+                }
+                if e.kind == Kind::Typing {
+                    if !cleared
+                        && s.last_typing
+                            .is_some_and(|last| e.at.saturating_sub(last) < 10_000)
+                    {
+                        return None;
+                    }
+                    s.last_typing = Some(e.at);
+                }
+            }
+            Kind::End | Kind::Failed | Kind::Cancel => {
+                s.active = false;
+                s.pending.clear();
+            }
+            Kind::Start => {}
+        }
+        self.revision += 1;
+        Some(Notice {
+            tool: e.tool,
+            kind: e.kind,
+        })
+    }
+}

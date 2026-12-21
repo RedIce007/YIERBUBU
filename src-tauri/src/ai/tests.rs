@@ -1,0 +1,208 @@
+use super::*;
+use sessions::Kind;
+use std::{
+    process::{Command, Stdio},
+    sync::mpsc,
+};
+
+fn prefs() -> Preferences {
+    Preferences {
+        codex: true,
+        claude: true,
+        ..Default::default()
+    }
+}
+
+fn event(tool: Tool, kind: Kind, at: u64, request: Option<&str>) -> Event {
+    Event {
+        token: String::new(),
+        tool,
+        session: "1".repeat(32),
+        turn: None,
+        request: request.map(|s| s.repeat(32)),
+        kind,
+        at,
+    }
+}
+
+#[test]
+fn separate_tools_parallel_requests_and_duplicate_delivery() {
+    let mut s = Sessions::default();
+    for tool in [Tool::Claude, Tool::Codex] {
+        s.apply(event(tool, Kind::Start, 1, None), prefs(), 1)
+            .unwrap();
+    }
+    for id in ["a", "b"] {
+        s.apply(event(Tool::Codex, Kind::Attention, 2, Some(id)), prefs(), 2)
+            .unwrap();
+        assert!(s
+            .apply(event(Tool::Codex, Kind::Attention, 3, Some(id)), prefs(), 3)
+            .is_none());
+    }
+    assert_eq!(s.snapshot(prefs(), None).codex.pending, 2);
+    s.apply(event(Tool::Claude, Kind::End, 4, None), prefs(), 4)
+        .unwrap();
+    s.apply(event(Tool::Codex, Kind::Resume, 5, Some("a")), prefs(), 5)
+        .unwrap();
+    assert!(s
+        .apply(
+            event(Tool::Codex, Kind::Attention, 6, Some("a")),
+            prefs(),
+            6
+        )
+        .is_none());
+    let snapshot = s.snapshot(prefs(), None);
+    assert_eq!(snapshot.codex.pending, 1);
+    assert_eq!(snapshot.claude.active, 0);
+    s.clear(Some(Tool::Claude));
+    assert_eq!(s.snapshot(prefs(), None).codex.pending, 1);
+    s.clear(None);
+    assert_eq!(s.snapshot(prefs(), None).codex.pending, 0);
+}
+
+#[test]
+fn unidentified_permission_prompts_are_transient_and_expire_silently() {
+    let mut s = Sessions::default();
+    let attention = |at| event(Tool::Claude, Kind::Attention, at, None);
+    assert!(s.apply(attention(5), Preferences::default(), 5).is_none());
+    assert!(s.apply(attention(5), prefs(), 5).is_some());
+    assert!(s.apply(attention(6), prefs(), 6).is_none());
+    assert_eq!(s.snapshot(prefs(), None).claude.pending, 0);
+    assert!(s.expire(1_800_006));
+    assert!(s.next_timeout(1_800_006).is_none());
+    assert_eq!(s.snapshot(prefs(), None).claude.active, 0);
+}
+
+#[test]
+fn terminal_events_dont_repeat_or_abort_a_newer_turn() {
+    let mut s = Sessions::default();
+    let turn = |id: &str, kind, at| Event {
+        turn: Some(id.repeat(32)),
+        ..event(Tool::Codex, kind, at, None)
+    };
+    s.apply(turn("a", Kind::Start, 1), prefs(), 1).unwrap();
+    assert!(s.apply(turn("a", Kind::Start, 2), prefs(), 2).is_none());
+    s.apply(turn("a", Kind::Cancel, 3), prefs(), 3).unwrap();
+    assert!(s.apply(turn("a", Kind::End, 4), prefs(), 4).is_none());
+    s.apply(turn("b", Kind::Start, 5), prefs(), 5).unwrap();
+    assert!(s.apply(turn("a", Kind::Failed, 6), prefs(), 6).is_none());
+    assert!(s.apply(turn("b", Kind::Typing, 4), prefs(), 6).is_none());
+    s.apply(turn("b", Kind::Typing, 7), prefs(), 7).unwrap();
+    assert!(s.apply(turn("b", Kind::Typing, 8), prefs(), 8).is_none());
+    assert_eq!(s.snapshot(prefs(), None).codex.active, 1);
+    s.apply(turn("b", Kind::End, 9), prefs(), 9).unwrap();
+    assert!(s.apply(turn("b", Kind::End, 10), prefs(), 10).is_none());
+    assert!(s
+        .apply(turn("b", Kind::Attention, 10), prefs(), 10)
+        .is_none());
+}
+
+#[test]
+fn malformed_or_stale_messages_never_reach_the_ui() {
+    let mut s = Sessions::default();
+    let mut e = event(Tool::Codex, Kind::Start, 1, None);
+    e.session = "raw-session".into();
+    assert!(s.apply(e, prefs(), 1).is_none());
+    assert!(s
+        .apply(event(Tool::Codex, Kind::Start, 1, None), prefs(), 30002)
+        .is_none());
+    let raw = serde_json::json!({"token":"", "tool":"claude", "session":"id", "kind":"start", "at":2, "prompt":"secret"});
+    assert!(serde_json::from_value::<Event>(raw).is_err());
+    assert_eq!(s.snapshot(prefs(), None).revision, 0);
+}
+
+#[test]
+#[ignore = "requires Node.js to run the optional command hook"]
+fn command_hook_round_trip() {
+    let home = std::env::temp_dir().join(format!("yb-hooks-{}-{}", std::process::id(), now()));
+    let path = home.join(".yierbubu/ai-v1.json");
+    let (tx, rx) = mpsc::channel();
+    let listener = Listener::start(path.clone(), prefs(), move |event, _| {
+        tx.send(event.unwrap()).unwrap();
+        None
+    })
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(path.metadata().unwrap().permissions().mode() & 0o077, 0);
+    }
+
+    let run = |tool: &str, input: &str| {
+        let mut child = Command::new("node")
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/ai-hook.mjs"))
+            .arg(tool)
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        assert!(output.stdout.is_empty() && output.stderr.is_empty());
+    };
+    for tool in ["codex", "claude"] {
+        let mut sessions = Sessions::default();
+        for (name, expected) in [
+            ("UserPromptSubmit", Kind::Start),
+            ("PermissionRequest", Kind::Attention),
+            ("PostToolUse", Kind::Typing),
+            ("Stop", Kind::End),
+        ] {
+            let input = serde_json::json!({
+                "session_id": "sensitive-session", "hook_event_name": name,
+                "tool_use_id": "raw-tool-id", "tool_name":"Edit", "cwd":"/private",
+                "prompt":"sensitive", "tool_input":{"command":"secret"}
+            });
+            run(tool, &input.to_string());
+            let e = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+            assert_eq!(e.kind, expected);
+            assert_ne!(e.session, "sensitive-session");
+            let notice = sessions.apply(e, prefs(), now()).unwrap();
+            let snapshot =
+                serde_json::to_string(&sessions.snapshot(prefs(), Some(notice))).unwrap();
+            for word in [
+                "sensitive",
+                "secret",
+                "private",
+                "raw-tool-id",
+                &listener.token,
+            ] {
+                assert!(!snapshot.contains(word));
+            }
+        }
+    }
+    listener
+        .publish(Preferences {
+            claude: true,
+            ..Default::default()
+        })
+        .unwrap();
+    run(
+        "codex",
+        r#"{"hook_event_name":"UserPromptSubmit","session_id":"off"}"#,
+    );
+    run("codex", "not JSON");
+    run(
+        "claude",
+        r#"{"hook_event_name":"Unknown","session_id":"123"}"#,
+    );
+    let invalid = br#"{"token":"wrong","tool":"codex","kind":"end","session":"bad","at":0}"#;
+    listener
+        .socket
+        .send_to(invalid, listener.socket.local_addr().unwrap())
+        .unwrap();
+    assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+    drop(listener);
+    assert!(!path.exists());
+    run("claude", "{}");
+    fs::remove_dir_all(home).unwrap();
+}
