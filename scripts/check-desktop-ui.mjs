@@ -809,6 +809,21 @@ function installPetMock(pack) {
         tick(2000);
         check(Math.abs(frames - start - (powerSaving ? 16 : 30)) <= 1, 'Incorrect sleep cadence');
       }
+      emit('pet-low-power', true);
+      requestAction('aiRaise');
+      check(label().includes('打瞌睡'), 'A suppressed approval woke the pet');
+      emit('pet-low-power', false);
+      requestAction('aiRaise');
+      tick(600);
+      check(label().includes('举爪'), 'A sleeping pet missed an approval');
+      tick(6000); // Finish the reminder and put the headphones back on.
+      wearing('一二');
+      Date.prototype.getHours = () => 12;
+      tick(126000);
+      check(/摸鱼|玩手机/.test(label()), 'Daytime idle did not start');
+      requestAction('aiFrustrated');
+      tick(450);
+      check(label().includes('抱头'), 'A passive idle blocked the failure reaction');
       emit('pet-input', { kind: 'activity' });
       tick(4000);
       wearing('一二');

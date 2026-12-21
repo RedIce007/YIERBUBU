@@ -1433,7 +1433,7 @@ async function startBearScene(
     }
   }
 
-  function isHeadphonePutOnBlocked(replaceAi = false): boolean {
+  function isHeadphonePutOnBlocked(replaceIdle = false): boolean {
     return (
       isHidden()
       || exitStartedAt !== null
@@ -1444,7 +1444,7 @@ async function startBearScene(
       || selectedCharacter !== character
       || restReminder !== null
       || pendingSleep
-      || (activeIdle !== null && !(replaceAi && isAiAction(activeIdle.kind)))
+      || (activeIdle !== null && !replaceIdle)
       || idleExit !== null
       || headRubGesture !== null
       || cheekPinchGesture !== null
@@ -1627,12 +1627,16 @@ async function startBearScene(
     const kind: unknown = (event as CustomEvent).detail;
     if (typeof kind !== 'string' || !isShortIdle(kind)) return;
     const dedicated = isAiAction(kind);
-    if (reducedMotion.matches || lowPowerMode || !inputEnabled || isHeadphonePutOnBlocked(dedicated)
+    // A passive long idle can outlast a whole turn. In actions-only mode a
+    // sleeping pet would otherwise hide even a permission request.
+    const wakeIdle = activeIdle?.mode === 'normal' && !isShortIdle(activeIdle.kind);
+    const replaceIdle = wakeIdle || (dedicated && !!activeIdle && isAiAction(activeIdle.kind));
+    if (reducedMotion.matches || lowPowerMode || !inputEnabled || isHeadphonePutOnBlocked(replaceIdle)
       || isInteractionBlocked() || music.active || pendingKeyTap || headRub.amount
       || inputs.size || typingReady || mouseSwing || hasHeldMouseButton()
       || (headphones.isVisiblyWorn() && actionRequiresHeadphonesOff(kind))) return;
     if (dedicated) {
-      if (activeIdle && (activeIdle.kind === kind || kind === 'aiThink'
+      if (!wakeIdle && activeIdle && (activeIdle.kind === kind || kind === 'aiThink'
         || (kind === 'aiType' && activeIdle.kind !== 'aiThink'))) return;
     } else {
       const binding = actionRegistry.findMenuAction(kind);
@@ -1641,6 +1645,7 @@ async function startBearScene(
 
     const now = performance.now();
     if (requestStartIdle(kind, now)) {
+      if (wakeIdle) lastActivityAt = now;
       scheduleIdleTick(now);
       render();
       scheduleMotion();
