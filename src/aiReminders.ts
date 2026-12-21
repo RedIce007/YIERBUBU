@@ -104,19 +104,27 @@ export class AiReminders {
     for (const tool of tools) {
       if (!next[tool].active || !preferences[tool]) delete this.activity[tool];
     }
+    // A second session of the same tool can start while the first still
+    // waits for permission. Only a replacement turn invalidates its prompt.
+    const replacement = notice?.kind === 'start' && prev && next[notice.tool].active <= prev[notice.tool].active
+      ? notice.tool : undefined;
     if (this.transient && (now >= this.transient.until || !next[this.transient.tool].active
-      || !preferences[this.transient.tool] || (notice?.tool === this.transient.tool && notice.kind === 'start'))) {
+      || !preferences[this.transient.tool] || replacement === this.transient.tool)) {
       this.transient = undefined;
     }
     if (!active || !notice || (this.lastEnded && next[this.lastEnded].active)) this.lastEnded = undefined;
     if (active && notice?.kind === 'end' && !next[notice.tool].active) this.lastEnded = notice.tool;
     if (this.bubble) {
       const owner = this.bubble.tool;
+      const prompt = this.bubble.kind === 'attention';
+      const keepPrompt = prompt && (next[owner].pending || this.transient?.tool === owner);
+      const previousPending = prev ? prev.codex.pending + prev.claude.pending : 0;
       if (!preferences[owner] || (!notice && !next[owner].active)
         || (this.bubble.kind === 'join' && !workers)
         || (this.bubble.kind === 'start' && active < 2)
         || next[owner].pending < (prev?.[owner].pending ?? 0)
-        || (notice?.tool === owner && (!next[owner].active || notice.kind === 'start'))) {
+        || (prompt && previousPending > 1 && pending < previousPending)
+        || (notice?.tool === owner && (!next[owner].active || (notice.kind === 'start' && !keepPrompt)))) {
         this.clearBubble();
       }
     }

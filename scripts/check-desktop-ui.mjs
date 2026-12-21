@@ -513,6 +513,34 @@ function installPetMock(pack) {
       notify(28, 'codex', 'end', 0, 0);
       check(announcement.textContent === 'Codex 本轮已结束', 'Disabling actions left text hidden');
       notify(29, 'codex', null, 0, 0);
+      preferences.team = true;
+      notify(30, 'codex', 'attention', 1, 0);
+      notify(31, 'codex', 'start', 2, 0);
+      check(announcement.textContent === 'Codex 等你确认', 'A parallel session displaced a transient prompt');
+      notify(32, 'codex', 'end', 1, 0);
+      check(announcement.textContent === 'Codex 等你确认', 'A parallel stop displaced a transient prompt');
+      tick(5100);
+      check(!announcement.textContent, 'Parallel activity extended a transient prompt');
+      notify(33, 'codex', 'attention', 1, 0);
+      notify(34, 'codex', 'start', 1, 0);
+      check(!announcement.textContent, 'A new turn retained its old transient prompt');
+      emit('pet-ai-status', {
+        revision: 36, preferences, notice: { tool: 'claude', kind: 'attention' },
+        codex: { active: 1, pending: 1 }, claude: { active: 1, pending: 1 },
+      });
+      check(announcement.textContent === '还有 2 项待确认', 'Missing two-tool approval summary');
+      notify(36, 'codex', 'resume', 1, 1);
+      check(!announcement.textContent && overlay.at(-1) === '1', 'Stale count after the other tool resumed');
+      emit('pet-ai-status', {
+        revision: 38, preferences, notice: { tool: 'claude', kind: 'attention' },
+        codex: { active: 1, pending: 0 }, claude: { active: 1, pending: 2 },
+      });
+      emit('pet-ai-status', {
+        revision: 39, preferences, notice: { tool: 'claude', kind: 'start' },
+        codex: { active: 1, pending: 0 }, claude: { active: 2, pending: 2 },
+      });
+      check(announcement.textContent === '还有 2 项待确认', 'A parallel session displaced a counted prompt');
+      notify(39, 'codex', null, 0, 0);
       canvas.removeEventListener('pet-ai-action', collectRequest);
       ctx.fillText = fillText;
       wearing('一二');
