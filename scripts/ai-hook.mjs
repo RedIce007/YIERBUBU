@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 
 const events = {
   UserPromptSubmit: 'start',
+  SubagentStart: 'join',
+  SubagentStop: 'leave',
   PermissionRequest: 'attention',
   PostToolUse: 'resume',
   Stop: 'end',
@@ -53,12 +55,14 @@ async function observe() {
   if (!bytes || bytes > 1024 * 1024) return;
   const input = JSON.parse(Buffer.concat(chunks).toString());
   const event = input.hook_event_name;
-  if (!Object.hasOwn(events, event) || input.agent_id) return;
+  if (!Object.hasOwn(events, event)) return;
+  const worker = event === 'SubagentStart' || event === 'SubagentStop';
+  if (worker ? !channel.team || !input.agent_id : Boolean(input.agent_id)) return;
   const opaque = value => typeof value === 'string' && value.length > 0 && value.length <= 512
     ? createHmac('sha256', token).update(value).digest('hex').slice(0, 32) : null;
   const session = opaque(input.session_id);
   if (!session) return;
-  const request = opaque(input.tool_use_id);
+  const request = opaque(worker ? input.agent_id : input.tool_use_id);
   const kind = event === 'PostToolUse' && ['apply_patch', 'Edit', 'MultiEdit', 'Write'].includes(input.tool_name)
     ? 'typing' : events[event];
   if (kind === 'resume' && !request) return;

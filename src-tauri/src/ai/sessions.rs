@@ -30,6 +30,8 @@ impl Preferences {
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Start,
+    Join,
+    Leave,
     Attention,
     Resume,
     Typing,
@@ -62,6 +64,7 @@ pub struct Notice {
 pub struct Counts {
     pub active: usize,
     pub pending: usize,
+    pub workers: usize,
 }
 
 #[derive(Serialize)]
@@ -81,6 +84,7 @@ struct Session {
     started: Option<u64>,
     active: bool,
     pending: Vec<String>,
+    workers: Vec<String>,
     resolved: VecDeque<String>,
     last_alert: Option<u64>,
     last_typing: Option<u64>,
@@ -114,11 +118,17 @@ impl Sessions {
             };
             counts.active += 1;
             counts.pending += session.pending.len();
+            counts.workers += session.workers.len();
         }
         result
     }
 
     pub fn settings_changed(&mut self, prefs: Preferences) -> Snapshot {
+        if !prefs.team {
+            for session in &mut self.entries {
+                session.workers.clear();
+            }
+        }
         self.revision += 1;
         self.snapshot(prefs, None)
     }
@@ -166,7 +176,10 @@ impl Sessions {
         {
             Some(i) => i,
             None => {
-                if matches!(e.kind, Kind::Resume | Kind::Typing | Kind::Cancel) {
+                if matches!(
+                    e.kind,
+                    Kind::Resume | Kind::Typing | Kind::Cancel | Kind::Join | Kind::Leave
+                ) {
                     return None;
                 }
                 if self.entries.len() >= MAX_SESSIONS {
@@ -181,6 +194,7 @@ impl Sessions {
                     started: None,
                     active: true,
                     pending: vec![],
+                    workers: vec![],
                     resolved: VecDeque::new(),
                     last_alert: None,
                     last_typing: None,
@@ -209,6 +223,7 @@ impl Sessions {
             s.turn = e.turn;
             s.pending.clear();
             s.resolved.clear();
+            s.workers.clear();
             s.last_typing = None;
             s.last_alert = None;
             s.active = true;
@@ -217,6 +232,21 @@ impl Sessions {
         }
         s.last = s.last.max(e.at);
         match e.kind {
+            Kind::Join | Kind::Leave => {
+                if !prefs.team {
+                    return None;
+                }
+                let id = e.request?;
+                if e.kind == Kind::Join {
+                    if s.workers.contains(&id) || s.workers.len() >= MAX_REQUESTS {
+                        return None;
+                    }
+                    s.workers.push(id);
+                } else {
+                    let index = s.workers.iter().position(|agent| *agent == id)?;
+                    s.workers.swap_remove(index);
+                }
+            }
             Kind::Attention => {
                 if let Some(id) = e.request {
                     if s.pending.contains(&id) || s.resolved.contains(&id) {

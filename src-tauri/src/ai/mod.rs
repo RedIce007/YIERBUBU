@@ -109,7 +109,7 @@ impl Listener {
     fn publish(&self, prefs: Preferences) -> io::Result<()> {
         let channel = serde_json::json!({
             "port": self.socket.local_addr()?.port(), "token": self.token,
-            "codex": prefs.codex, "claude": prefs.claude,
+            "codex": prefs.codex, "claude": prefs.claude, "team": prefs.team,
         });
         save(&self.path, channel.to_string().as_bytes())
     }

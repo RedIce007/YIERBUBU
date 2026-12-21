@@ -9,6 +9,7 @@ fn prefs() -> Preferences {
     Preferences {
         codex: true,
         claude: true,
+        team: true,
         ..Default::default()
     }
 }
@@ -98,6 +99,28 @@ fn terminal_events_dont_repeat_or_abort_a_newer_turn() {
 }
 
 #[test]
+fn subagents_do_not_finish_the_parent_or_create_phantom_sessions() {
+    let mut s = Sessions::default();
+    let child = |kind| event(Tool::Claude, kind, 2, Some("a"));
+    assert!(s.apply(child(Kind::Join), prefs(), 2).is_none());
+    s.apply(event(Tool::Claude, Kind::Start, 1, None), prefs(), 1)
+        .unwrap();
+    s.apply(child(Kind::Join), prefs(), 2).unwrap();
+    assert!(s.apply(child(Kind::Join), prefs(), 2).is_none());
+    assert_eq!(s.snapshot(prefs(), None).claude.workers, 1);
+    s.apply(child(Kind::Leave), prefs(), 2).unwrap();
+    assert_eq!(s.snapshot(prefs(), None).claude.active, 1);
+    assert_eq!(s.snapshot(prefs(), None).claude.workers, 0);
+    s.apply(child(Kind::Join), prefs(), 2).unwrap();
+    let off = Preferences {
+        team: false,
+        ..prefs()
+    };
+    assert_eq!(s.settings_changed(off).claude.workers, 0);
+    assert!(s.apply(child(Kind::Join), off, 2).is_none());
+}
+
+#[test]
 fn malformed_or_stale_messages_never_reach_the_ui() {
     let mut s = Sessions::default();
     let mut e = event(Tool::Codex, Kind::Start, 1, None);
@@ -153,6 +176,8 @@ fn command_hook_round_trip() {
         let mut sessions = Sessions::default();
         for (name, expected) in [
             ("UserPromptSubmit", Kind::Start),
+            ("SubagentStart", Kind::Join),
+            ("SubagentStop", Kind::Leave),
             ("PermissionRequest", Kind::Attention),
             ("PostToolUse", Kind::Typing),
             ("Stop", Kind::End),
@@ -160,6 +185,7 @@ fn command_hook_round_trip() {
             let input = serde_json::json!({
                 "session_id": "sensitive-session", "hook_event_name": name,
                 "tool_use_id": "raw-tool-id", "tool_name":"Edit", "cwd":"/private",
+                "agent_id": if name.starts_with("Subagent") { Some("sensitive-child") } else { None },
                 "prompt":"sensitive", "tool_input":{"command":"secret"}
             });
             run(tool, &input.to_string());
