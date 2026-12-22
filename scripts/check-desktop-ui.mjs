@@ -642,11 +642,11 @@ function installPetMock(pack, mac = false) {
         uncover();
         check(requests.length === expected + Number(mac), 'Replayed a seen prompt, routine activity or disabled reaction');
         // The pending count is 1 in both cases. It matters which request survived.
-        const approval = (kind, pending, pendingRevision) => {
+        const approval = (kind, pending, pendingRevision, active = 1) => {
           const seq = ++revision;
           emit('pet-ai-status', {
-            revision: seq, preferences, notice: { tool: 'codex', kind },
-            codex: { active: 1, pending, pendingRevision: pendingRevision ?? seq }, claude: { active: 0, pending: 0 },
+            revision: seq, preferences, notice: kind ? { tool: 'codex', kind } : null,
+            codex: { active, pending, pendingRevision: pendingRevision ?? seq }, claude: { active: 0, pending: 0 },
           });
           return seq;
         };
@@ -681,6 +681,20 @@ function installPetMock(pack, mac = false) {
         prompt(null, 0);
         uncover();
         check(requests.length === beforeExpiry + Number(mac), 'A cleared approval survived a silent update');
+        // One of two sessions of the same tool expires. The count is identical
+        // in both cases, but only a request first seen while hidden can replay.
+        const earlier = approval('attention', 1);
+        const seenBefore = requests.length;
+        occlude();
+        approval('attention', 2, undefined, 2);
+        approval(null, 1, earlier);
+        uncover();
+        check(requests.length === seenBefore, 'Silent expiry replayed the older approval');
+        occlude();
+        const newer = approval('attention', 2, undefined, 2);
+        approval(null, 1, newer);
+        uncover();
+        check(requests.length === seenBefore + Number(mac), 'Silent expiry lost the newer approval');
       } finally {
         delete document.hidden;
         Date.now = originalNow;
