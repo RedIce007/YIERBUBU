@@ -187,6 +187,134 @@ fn terminal_events_dont_repeat_or_abort_a_newer_turn() {
 }
 
 #[test]
+fn first_cancel_silently_blocks_late_codex_tool_calls() {
+    let mut s = Sessions::default();
+    let step = |kind, completed, at| Event {
+        turn: Some("a".repeat(32)),
+        completed,
+        ..event(Tool::Codex, kind, at, Some("b"))
+    };
+    assert!(s.apply(step(Kind::Cancel, None, 2), prefs(), 2).is_none());
+    for (kind, completed) in [
+        (Kind::Testing, None),
+        (Kind::Resume, Some(Kind::Testing)),
+        (Kind::Start, None),
+        (Kind::End, None),
+    ] {
+        assert_eq!(s.apply(step(kind, completed, 3), prefs(), 3), None);
+    }
+    let snap = s.snapshot(prefs(), None);
+    assert_eq!((snap.codex.active, snap.revision), (0, 0));
+}
+
+#[test]
+fn terminal_without_submission_closes_a_distinct_inactive_codex_turn() {
+    let step = |turn: &str, kind, at| Event {
+        turn: Some(turn.repeat(32)),
+        completed: (kind == Kind::Resume).then_some(Kind::Testing),
+        ..event(Tool::Codex, kind, at, Some("d"))
+    };
+    for previous in [Kind::End, Kind::Resume] {
+        for terminal in [Kind::End, Kind::Failed, Kind::Cancel] {
+            let mut s = Sessions::default();
+            s.apply(step("a", previous, 1), prefs(), 1).unwrap();
+            let notice = s.apply(step("b", terminal, 2), prefs(), 2);
+            let revision = s.snapshot(prefs(), None).revision;
+            for turn in ["b", "a"] {
+                for kind in [Kind::Resume, Kind::Testing, Kind::Attention, terminal] {
+                    assert_eq!(s.apply(step(turn, kind, 3), prefs(), 3), None);
+                }
+            }
+            assert_eq!(
+                notice.map(|n| n.kind),
+                (terminal != Kind::Cancel).then_some(terminal)
+            );
+            let snap = s.snapshot(prefs(), None);
+            assert_eq!((snap.codex.active, snap.revision), (0, revision));
+            s.apply(step("c", Kind::Attention, 4), prefs(), 4).unwrap();
+            assert!(s.apply(step("e", terminal, 5), prefs(), 5).is_none());
+            let snap = s.snapshot(prefs(), None);
+            assert_eq!((snap.codex.active, snap.codex.pending), (1, 1));
+        }
+    }
+}
+
+#[test]
+fn claude_approval_after_stop_requires_a_fresh_request_without_a_submission() {
+    let mut s = Sessions::default();
+    let step = |kind, at, request| event(Tool::Claude, kind, at, request);
+    let approval = |at, id| step(Kind::Attention, at, Some(id));
+    s.apply(step(Kind::Start, 1, None), prefs(), 1).unwrap();
+    s.apply(step(Kind::Command, 1, Some("2")), prefs(), 1)
+        .unwrap();
+    s.apply(approval(2, "a"), prefs(), 2).unwrap();
+    s.apply(step(Kind::Resume, 3, Some("a")), prefs(), 3)
+        .unwrap();
+    s.apply(approval(4, "b"), prefs(), 4).unwrap();
+    s.apply(step(Kind::End, 5, None), prefs(), 5).unwrap();
+    let closed = s.snapshot(prefs(), None);
+    assert_eq!((closed.claude.active, closed.claude.pending), (0, 0));
+    for e in [
+        approval(4, "c"),
+        approval(5, "d"),
+        approval(6, "a"),
+        approval(7, "b"),
+        approval(7, "2"),
+        step(Kind::Attention, 8, None),
+        step(Kind::Resume, 8, Some("1")),
+        approval(9, "1"),
+    ] {
+        assert_eq!(s.apply(e, prefs(), 9), None);
+    }
+    let notice = s.apply(approval(9, "e"), prefs(), 9);
+    assert_eq!(notice.map(|n| n.kind), Some(Kind::Attention));
+    let snap = s.snapshot(prefs(), notice);
+    assert_eq!((snap.claude.active, snap.claude.pending), (1, 1));
+    assert_eq!(snap.claude.pending_revision, closed.revision + 1);
+    assert!(!serde_json::to_string(&snap)
+        .unwrap()
+        .contains(&"e".repeat(32)));
+    for e in [
+        approval(5, "d"),
+        approval(10, "a"),
+        approval(10, "b"),
+        approval(10, "e"),
+    ] {
+        assert_eq!(s.apply(e, prefs(), 10), None);
+    }
+    // A parallel request can arrive out of order within the new turn.
+    s.apply(approval(8, "f"), prefs(), 10).unwrap();
+    assert_eq!(s.snapshot(prefs(), None).claude.pending, 2);
+    assert_eq!(
+        s.apply(step(Kind::Resume, 11, Some("e")), prefs(), 11)
+            .unwrap()
+            .kind,
+        Kind::Resume
+    );
+    assert_eq!(s.snapshot(prefs(), None).claude.pending, 1);
+}
+
+#[test]
+fn a_full_claude_pending_list_does_not_evict_recent_completions_at_stop() {
+    let mut s = Sessions::default();
+    let request = |id: u8, kind, at| Event {
+        request: Some(format!("{id:032x}")),
+        ..event(Tool::Claude, kind, at, None)
+    };
+    s.apply(request(0, Kind::Attention, 1), prefs(), 1).unwrap();
+    s.apply(request(0, Kind::Resume, 2), prefs(), 2).unwrap();
+    for id in 1..=32 {
+        s.apply(request(id, Kind::Attention, 3), prefs(), 3)
+            .unwrap();
+    }
+    s.apply(event(Tool::Claude, Kind::End, 4, None), prefs(), 4)
+        .unwrap();
+    for id in 0..=32 {
+        assert_eq!(s.apply(request(id, Kind::Attention, 5), prefs(), 5), None);
+    }
+}
+
+#[test]
 fn editing_retries_do_not_replay_an_action_after_the_cooldown() {
     let mut s = Sessions::default();
     let edit = |id, at| event(Tool::Codex, Kind::Typing, at, Some(id));

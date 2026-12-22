@@ -165,6 +165,23 @@ struct Session {
 }
 
 impl Session {
+    fn remember_resolved(&mut self, id: String) {
+        if self.resolved.contains(&id) {
+            return;
+        }
+        // A turn without an ID can retire a full set of pending and announced
+        // calls at Stop without displacing the most recent completions.
+        let limit = if self.tool == Tool::Claude && self.turn.is_none() {
+            3 * MAX_REQUESTS
+        } else {
+            MAX_REQUESTS
+        };
+        if self.resolved.len() >= limit {
+            self.resolved.pop_front();
+        }
+        self.resolved.push_back(id);
+    }
+
     fn announce_activity(&mut self, kind: Kind, at: u64) -> bool {
         let index = match kind {
             Kind::Typing => 0,
@@ -297,19 +314,15 @@ impl Sessions {
                 kind: e.kind,
             });
         }
-        let i = match self
+        let terminal = matches!(e.kind, Kind::End | Kind::Failed | Kind::Cancel);
+        let existing = self
             .entries
             .iter()
-            .position(|s| s.tool == e.tool && s.id == e.session)
-        {
+            .position(|s| s.tool == e.tool && s.id == e.session);
+        let i = match existing {
             Some(i) => i,
             None => {
-                if !tool_start
-                    && !matches!(
-                        e.kind,
-                        Kind::Start | Kind::Attention | Kind::End | Kind::Failed
-                    )
-                {
+                if !tool_start && !terminal && !matches!(e.kind, Kind::Start | Kind::Attention) {
                     return None;
                 }
                 if self.entries.len() >= MAX_SESSIONS {
@@ -335,6 +348,7 @@ impl Sessions {
             }
         };
         let s = &mut self.entries[i];
+        let was_active = existing.is_some() && s.phase == Phase::Active;
         // Parallel commands can deliver in reverse order. A newer request must
         // not suppress a distinct pending request from the same turn.
         if e.at < s.started.unwrap_or(0)
@@ -348,7 +362,18 @@ impl Sessions {
             s.turn = e.turn.clone();
         }
         let new_turn = e.turn.is_some() && e.turn != s.turn;
-        if e.kind == Kind::Start || (tool_start && s.phase != Phase::Active && new_turn) {
+        let unnumbered = e.tool == Tool::Claude && s.turn.is_none() && e.turn.is_none();
+        let recover = unnumbered
+            && s.phase == Phase::Closed
+            && e.kind == Kind::Attention
+            && e.at > s.last
+            && e.request
+                .as_ref()
+                .is_some_and(|id| !s.resolved.contains(id));
+        if e.kind == Kind::Start
+            || recover
+            || ((tool_start || terminal) && s.phase != Phase::Active && new_turn)
+        {
             let duplicate = match e.turn {
                 Some(_) => !new_turn,
                 None => {
@@ -364,18 +389,28 @@ impl Sessions {
                 }
                 s.previous_turns.push_back(previous);
             }
-            // Only a submission gives a lower time bound. Parallel tool calls
-            // and their approval requests can predate the first one we saw.
-            s.started = (e.kind == Kind::Start).then_some(e.at);
+            // A recovered Claude turn must start after Stop. Parallel approvals
+            // may still predate the first request that reached us.
+            s.started = if recover {
+                Some(s.last + 1)
+            } else {
+                (e.kind == Kind::Start).then_some(e.at)
+            };
             s.turn = e.turn;
             s.pending.clear();
-            s.resolved.clear();
+            if !unnumbered {
+                s.resolved.clear();
+            }
             s.workers.clear();
             s.announced.clear();
             s.last_activity = [None; 3];
             s.last_alert = None;
             s.phase = phase;
         } else if new_turn || s.phase == Phase::Closed {
+            // A completion can arrive before its approval while still closed.
+            if unnumbered && matches!(e.kind, Kind::Resume | Kind::Typing) {
+                s.remember_resolved(e.request?);
+            }
             return None;
         }
         s.last = s.last.max(e.at);
@@ -448,10 +483,7 @@ impl Sessions {
                         s.pending.remove(index);
                         cleared = true;
                     }
-                    if s.resolved.len() == MAX_REQUESTS {
-                        s.resolved.pop_front();
-                    }
-                    s.resolved.push_back(id);
+                    s.remember_resolved(id);
                 }
                 notice_kind = match e.completed.unwrap_or(e.kind) {
                     Kind::Editing => Kind::Typing,
@@ -471,7 +503,19 @@ impl Sessions {
             }
             Kind::End | Kind::Failed | Kind::Cancel => {
                 s.phase = Phase::Closed;
-                s.pending.clear();
+                if unnumbered {
+                    for id in std::mem::take(&mut s.announced) {
+                        s.remember_resolved(id);
+                    }
+                    for (id, _) in std::mem::take(&mut s.pending) {
+                        s.remember_resolved(id);
+                    }
+                } else {
+                    s.pending.clear();
+                }
+                if e.kind == Kind::Cancel && !was_active {
+                    return None;
+                }
             }
             Kind::Start => {}
             Kind::Passed | Kind::CheckFailed | Kind::RunFailed => {
