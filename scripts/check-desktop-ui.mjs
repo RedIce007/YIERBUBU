@@ -638,6 +638,33 @@ function installPetMock(pack, mac = false) {
         prompt(null, 1);
         uncover();
         check(requests.length === expected + Number(mac), 'Replayed a seen prompt, routine activity or disabled reaction');
+        // The pending count is 1 in both cases. It matters which request survived.
+        const approval = (kind, pending, pendingRevision) => {
+          const seq = ++revision;
+          emit('pet-ai-status', {
+            revision: seq, preferences, notice: { tool: 'codex', kind },
+            codex: { active: 1, pending, pendingRevision: pendingRevision ?? seq }, claude: { active: 0, pending: 0 },
+          });
+          return seq;
+        };
+        const old = approval('attention', 1);
+        const shown = requests.length;
+        occlude();
+        approval('attention', 2);
+        approval('resume', 1, old);
+        uncover();
+        check(requests.length === shown, 'Resolving the new request replayed a previously visible prompt');
+        occlude();
+        const recent = approval('attention', 2);
+        approval('resume', 1, recent);
+        uncover();
+        check(requests.length === shown + Number(mac), 'Resolving the previous request dropped a new prompt');
+        tick(5100);
+        occlude();
+        approval('attention', 1, recent); // No request ID, the older count did not grow.
+        approval('resume', 0, 0);
+        uncover();
+        check(requests.length === shown + 2 * Number(mac), 'Resolving an older request swallowed a transient prompt');
       } finally {
         delete document.hidden;
         Date.now = originalNow;

@@ -6,7 +6,7 @@ export type ActionKind = 'start' | 'typing' | 'command' | 'testing' | 'attention
 type Kind = ActionKind | 'join' | 'leave' | 'resume' | 'cancel' | 'runfailed' | 'checkfailed';
 export type AiSwitch = Tool | 'reactions' | 'team' | 'actionsOnly';
 export type AiPreferences = Record<AiSwitch, boolean> & { actions?: Record<ActionKind, string> };
-interface Counts { active: number; pending: number; workers?: number }
+interface Counts { active: number; pending: number; pendingRevision?: number; workers?: number }
 export interface AiSnapshot {
   revision: number;
   preferences: AiPreferences;
@@ -36,8 +36,8 @@ export class AiReminders {
   private hover = false;
   private lastEnded?: Tool;
   private readonly activity: Partial<Record<Tool, string>> = {};
-  private transient?: { tool: Tool; until: number };
-  private occlusion?: { started: number; prompts: Set<Tool> };
+  private transient?: { tool: Tool; until: number; revision: number };
+  private occlusion?: { started: number; first: Partial<Record<Tool, number>> };
 
   private get actionsOnly() {
     return Boolean(this.state?.preferences.reactions && this.state.preferences.actionsOnly);
@@ -80,7 +80,8 @@ export class AiReminders {
   }
 
   hide(temporary: boolean) {
-    this.occlusion = temporary ? this.occlusion ?? { started: Date.now(), prompts: new Set<Tool>() } : undefined;
+    if (temporary) this.occlusion ??= { started: Date.now(), first: {} };
+    else this.occlusion = undefined;
     this.hover = false;
     this.clearBubble();
   }
@@ -90,12 +91,18 @@ export class AiReminders {
     const gap = this.occlusion;
     this.occlusion = undefined;
     const state = this.state;
-    if (!gap?.prompts.size || !state) return;
+    if (!gap || !state) return;
     const elapsed = Date.now() - gap.started;
     // Match the short occlusion grace period for the keyboard layers.
     if (elapsed < 0 || elapsed >= 3000) return;
-    const tool = tools.find(t => gap.prompts.has(t) && state.preferences[t] && state[t].active
-      && (state[t].pending || this.transient?.tool === t));
+    // The count alone cannot distinguish which of two requests was resolved.
+    const tool = tools.find(t => {
+      const first = gap.first[t];
+      if (first === undefined || !state.preferences[t] || !state[t].active) return false;
+      const { pending, pendingRevision = state.revision } = state[t];
+      return (pending > 0 && pendingRevision >= first)
+        || (this.transient?.tool === t && this.transient.revision >= first);
+    });
     const action = actionFor(state.preferences, 'attention');
     if (tool && action && this.canReact()) this.react(tool, 'attention', action);
   }
@@ -112,7 +119,7 @@ export class AiReminders {
     this.state = next;
     if (this.actionsOnly && this.bubble) this.clearBubble();
     const { preferences, notice, codex, claude } = next;
-    if (!notice || !preferences.reactions) this.occlusion?.prompts.clear();
+    if (this.occlusion && (!notice || !preferences.reactions)) this.occlusion.first = {};
     const active = codex.active + claude.active;
     const pending = codex.pending + claude.pending;
     const workers = (codex.workers ?? 0) + (claude.workers ?? 0);
@@ -140,7 +147,7 @@ export class AiReminders {
     for (const tool of tools) {
       if (!next[tool].active || !preferences[tool]) {
         delete this.activity[tool];
-        this.occlusion?.prompts.delete(tool);
+        delete this.occlusion?.first[tool];
       }
     }
     // A second session of the same tool can start while the first still
@@ -172,7 +179,9 @@ export class AiReminders {
       const label = labels[tool];
       const attention = kind === 'attention';
       if (activityLabels[kind] && next[tool].active) this.activity[tool] = activityLabels[kind];
-      if (attention && !next[tool].pending) this.transient = { tool, until: now + 5000 };
+      if (attention && (!next[tool].pending || (next[tool].pendingRevision ?? next.revision) < next.revision)) {
+        this.transient = { tool, until: now + 5000, revision: next.revision };
+      }
       const protectedPrompt = pending > 0 || Boolean(this.transient) || this.bubble?.kind === 'attention';
       let text = '';
       if (attention) {
@@ -196,8 +205,8 @@ export class AiReminders {
       const action = actionFor(preferences, kind);
       // Only an incoming approval can survive a brief Space transition.
       // Work, results and previously displayed prompts are never replayed.
-      if (attention && action && allowSingle) this.occlusion?.prompts.add(tool);
-      if ((kind === 'resume' || kind === 'cancel') && !next[tool].pending) this.occlusion?.prompts.delete(tool);
+      if (this.occlusion && attention && action && allowSingle) this.occlusion.first[tool] ??= next.revision;
+      if (kind === 'cancel' && !next[tool].pending) delete this.occlusion?.first[tool];
       // A turn may start editing immediately. Limit repeated work without
       // suppressing that first transition or delaying an approval or result.
       const working = kind === 'typing' || kind === 'command' || kind === 'testing';
