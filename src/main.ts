@@ -1623,20 +1623,26 @@ async function startBearScene(
 
   // Dedicated reactions and optional menu choices share the idle clock.
   // Never queue an AI request or remove an accessory on its behalf.
-  if (petWindow) canvas.addEventListener('pet-ai-action', event => {
+  function playAiAction(event: Event): void {
     const kind: unknown = (event as CustomEvent).detail;
     if (typeof kind !== 'string' || !isShortIdle(kind)) return;
     const dedicated = isAiAction(kind);
     // A passive long idle can outlast a whole turn. In actions-only mode a
     // sleeping pet would otherwise hide even a permission request.
     const wakeIdle = activeIdle?.mode === 'normal' && !isShortIdle(activeIdle.kind);
-    const replaceIdle = wakeIdle || (dedicated && !!activeIdle && isAiAction(activeIdle.kind));
+    // Validate the requested result before replacing a paired pose. A menu
+    // action can be unavailable, for example while headphones are worn.
+    const current = activeIdle?.mode === 'normal' && isShortIdle(activeIdle.kind)
+      ? shortIdleActions[activeIdle.kind] : undefined;
+    const replaceTeam = event.type === 'pet-ai-result' && current !== undefined
+      && 'yieldToResult' in current && current.yieldToResult === true;
+    const replaceIdle = wakeIdle || replaceTeam || (dedicated && !!activeIdle && isAiAction(activeIdle.kind));
     if (reducedMotion.matches || lowPowerMode || !inputEnabled || isHeadphonePutOnBlocked(replaceIdle)
       || isInteractionBlocked() || music.active || pendingKeyTap || headRub.amount
       || inputs.size || typingReady || mouseSwing || hasHeldMouseButton()
       || (headphones.isVisiblyWorn() && actionRequiresHeadphonesOff(kind))) return;
     if (dedicated) {
-      if (!wakeIdle && activeIdle && (activeIdle.kind === kind || kind === 'aiThink'
+      if (!wakeIdle && !replaceTeam && activeIdle && (activeIdle.kind === kind || kind === 'aiThink'
         || (kind === 'aiType' && activeIdle.kind !== 'aiThink'))) return;
     } else {
       const binding = actionRegistry.findMenuAction(kind);
@@ -1650,7 +1656,12 @@ async function startBearScene(
       render();
       scheduleMotion();
     }
-  });
+  }
+
+  if (petWindow) {
+    canvas.addEventListener('pet-ai-action', playAiAction);
+    canvas.addEventListener('pet-ai-result', playAiAction);
+  }
 
   function triggerInteraction(kind: string): void {
     if (exitStartedAt !== null || pendingExit || isHidden() || characterSwitch

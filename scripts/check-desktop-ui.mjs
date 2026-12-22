@@ -299,8 +299,9 @@ function installPetMock(pack) {
         // Inspect the actual canvas as well as the accessibility label. A
         // missing renderer or a clipped headphone band must fail this check.
         const captured = new Set([canvas.toDataURL()]);
-        const pose = (id, description) => {
-          requestAction(id);
+        const pose = (id, description, result = false) => {
+          if (result) canvas.dispatchEvent(new CustomEvent('pet-ai-result', { detail: id }));
+          else requestAction(id);
           tick(515);
           const top = ctx.getImageData(0, 0, canvas.width, 1).data;
           check(!top.some((v, i) => i % 4 === 3 && v > 8), id + ' clipped the headband for ' + member);
@@ -315,7 +316,9 @@ function installPetMock(pack) {
         check(label().includes('举爪'), 'Work replaced a pending prompt');
         canvas.dispatchEvent(new CustomEvent('pet-ai-stop'));
         wearing(member);
-        pose('aiCelebrate', '庆祝');
+        pose('aiCelebrate', '庆祝', true);
+        canvas.dispatchEvent(new CustomEvent('pet-ai-result', { detail: 'stretch' }));
+        check(label().includes('庆祝'), 'An incompatible result interrupted the current action');
         tick(1900);
         wearing(member);
         pose('aiFrustrated', '抱头');
