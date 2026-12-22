@@ -422,3 +422,17 @@ for (let mask = 0; mask < 8; mask++) {
 }
 
 console.log('PASS B3 action registry, zero/partial/mixed triggers, simulated clock/RNG, animation independence, and builtin parity');
+
+const { isTeamAction, teamActions, TeamSequence, watchTeam } = await loadTsModule('src/aiTeam.ts');
+{
+  // The idle pose dispatcher also calls this guard for ordinary actions on older WebKit.
+  const hasOwn = Object.hasOwn;
+  try {
+    Object.hasOwn = undefined;
+    assert.equal(isTeamAction('headStack'), false);
+    assert.equal(isTeamAction('toString'), false);
+    assert.equal(isTeamAction('teamCode'), true);
+  } finally {
+    Object.hasOwn = hasOwn;
+  }
+}

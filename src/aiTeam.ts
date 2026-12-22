@@ -6,7 +6,7 @@ export const teamActions = {
 export type TeamAction = keyof typeof teamActions;
 export interface TeamPose { kind: TeamAction; teamMs: number }
 export function isTeamAction(kind: string): kind is TeamAction {
-  return Object.hasOwn(teamActions, kind);
+  return Object.prototype.hasOwnProperty.call(teamActions, kind);
 }
 
 /** Aggregate counts only. A worker leaving is never a parent turn ending. */
