@@ -2799,7 +2799,8 @@ async function startBearScene(
     if (isHidden()) {
       syncMusicMonitor();
       if (pendingExit || exitStartedAt !== null) return;
-      reminders.hide();
+      const transient = macWindow && windowVisible;
+      reminders.hide(transient);
       cancelMotion();
       if (activeVectorRuntime && !activeVectorRuntime.controller.isTimelineLocked) activeVectorRuntime.controller.reset();
       vectorIdle = undefined;
@@ -2829,12 +2830,12 @@ async function startBearScene(
       // WebKit may briefly occlude a window during a Space transition.
       // Drop scratch buffers immediately, but keep the released keyboard
       // warm through a short occlusion. Explicit hide always frees it.
-      const transient = macWindow && windowVisible;
       runtimeHost.releaseLayers(transient);
       if (transient) hiddenLayerTimer = window.setTimeout(() => runtimeHost.releaseLayers(false), 3000);
       return;
     }
     armRestTimer(restDueAt);
+    reminders.reveal();
     void activation.flushDeferredOnVisible().catch(console.error);
     // updateIdleScene paints an active idle animation itself.
     if (!activeIdle || exitStartedAt !== null) render();

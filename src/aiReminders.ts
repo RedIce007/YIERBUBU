@@ -37,6 +37,7 @@ export class AiReminders {
   private lastEnded?: Tool;
   private readonly activity: Partial<Record<Tool, string>> = {};
   private transient?: { tool: Tool; until: number };
+  private occlusion?: { started: number; prompts: Set<Tool> };
 
   private get actionsOnly() {
     return Boolean(this.state?.preferences.reactions && this.state.preferences.actionsOnly);
@@ -78,9 +79,30 @@ export class AiReminders {
     this.live.textContent = '';
   }
 
-  hide() {
+  hide(temporary: boolean) {
+    this.occlusion = temporary ? this.occlusion ?? { started: Date.now(), prompts: new Set<Tool>() } : undefined;
     this.hover = false;
     this.clearBubble();
+  }
+
+  reveal() {
+    // AppKit and WebKit may signal the same reveal. Consume it only once.
+    const gap = this.occlusion;
+    this.occlusion = undefined;
+    const state = this.state;
+    if (!gap?.prompts.size || !state) return;
+    const elapsed = Date.now() - gap.started;
+    // Match the short occlusion grace period for the keyboard layers.
+    if (elapsed < 0 || elapsed >= 3000) return;
+    const tool = tools.find(t => gap.prompts.has(t) && state.preferences[t] && state[t].active
+      && (state[t].pending || this.transient?.tool === t));
+    const action = actionFor(state.preferences, 'attention');
+    if (tool && action && this.canReact()) this.react(tool, 'attention', action);
+  }
+
+  private react(tool: Tool, kind: Kind, action: string) {
+    this.reaction = { tool, kind };
+    this.canvas.dispatchEvent(new CustomEvent('pet-ai-action', { detail: action }));
   }
 
   private receive(next: AiSnapshot) {
@@ -90,6 +112,7 @@ export class AiReminders {
     this.state = next;
     if (this.actionsOnly && this.bubble) this.clearBubble();
     const { preferences, notice, codex, claude } = next;
+    if (!notice || !preferences.reactions) this.occlusion?.prompts.clear();
     const active = codex.active + claude.active;
     const pending = codex.pending + claude.pending;
     const workers = (codex.workers ?? 0) + (claude.workers ?? 0);
@@ -115,7 +138,10 @@ export class AiReminders {
 
     const now = performance.now();
     for (const tool of tools) {
-      if (!next[tool].active || !preferences[tool]) delete this.activity[tool];
+      if (!next[tool].active || !preferences[tool]) {
+        delete this.activity[tool];
+        this.occlusion?.prompts.delete(tool);
+      }
     }
     // A second session of the same tool can start while the first still
     // waits for permission. Only a replacement turn invalidates its prompt.
@@ -168,6 +194,10 @@ export class AiReminders {
         }, attention ? 5000 : 2800);
       }
       const action = actionFor(preferences, kind);
+      // Only an incoming approval can survive a brief Space transition.
+      // Work, results and previously displayed prompts are never replayed.
+      if (attention && action && allowSingle) this.occlusion?.prompts.add(tool);
+      if ((kind === 'resume' || kind === 'cancel') && !next[tool].pending) this.occlusion?.prompts.delete(tool);
       // A turn may start editing immediately. Limit repeated work without
       // suppressing that first transition or delaying an approval or result.
       const working = kind === 'typing' || kind === 'command' || kind === 'testing';
@@ -180,8 +210,7 @@ export class AiReminders {
         // Release any paired pose only when the result can actually play.
         // Reports aren't session updates and must not reset the group.
         if (report) this.canvas.dispatchEvent(new Event('pet-ai-result'));
-        this.reaction = { tool, kind };
-        this.canvas.dispatchEvent(new CustomEvent('pet-ai-action', { detail: action }));
+        this.react(tool, kind, action);
       }
     }
     // An accepted action already starts its own render. When overlays

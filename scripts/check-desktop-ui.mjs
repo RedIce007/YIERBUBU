@@ -151,7 +151,7 @@ function assert(cond, msg) {
 
 // Exercise the production index entry point. Only the desktop IPC, clock and
 // pointer capture are simulated. Observe the actual canvas, never call the runtime.
-function installPetMock(pack) {
+function installPetMock(pack, mac = false) {
   const handlers = {};
   let ready;
   const startup = new Promise(resolve => { ready = resolve; });
@@ -178,7 +178,8 @@ function installPetMock(pack) {
       if (command === 'set_music_monitor') monitors.push(args);
       if (command === 'get_pet_settings') {
         await startup;
-        return { preferences: prefs, sceneTop: 50, musicAvailable: true, inputEnabled: true, characterSelection: selection(pack ? 'leaf' : 'yier'), selectionVersion: version };
+        return { preferences: prefs, sceneTop: 50, musicAvailable: true, lowPowerMode: mac ? false : undefined,
+          inputEnabled: true, characterSelection: selection(pack ? 'leaf' : 'yier'), selectionVersion: version };
       }
       if (command === 'load_character_pack') return pack;
       if (command === 'set_character_selection') {
@@ -573,6 +574,76 @@ function installPetMock(pack) {
       notify(49, 'codex', null, 0, 0);
       check(stops === 2, 'Disabling reactions left a pose running');
       canvas.removeEventListener('pet-ai-stop', countStops);
+      // A Space change can hide WebKit before the permission request arrives.
+      // In actions-only mode this gesture is the entire notification.
+      preferences.reactions = preferences.actionsOnly = true;
+      const originalNow = Date.now;
+      Date.now = () => now;
+      let revision = 50;
+      const prompt = (kind, pending) => notify(revision++, 'claude', kind, 0, pending);
+      const occlude = () => {
+        Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      };
+      const uncover = () => {
+        delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+      };
+      try {
+        const count = requests.length;
+        const expected = count + Number(mac);
+        occlude();
+        prompt('attention', 1);
+        tick(250);
+        check(requests.length === count, 'Played an approval while WebKit was hidden');
+        if (mac) emit('pet-exposed', true);
+        uncover();
+        check(requests.length === expected && (!mac || requests.at(-1) === 'aiRaise') && !announcement.textContent,
+          'Lost or repeated an approval across native exposure and WebKit reveal');
+        prompt('resume', 0);
+        occlude();
+        prompt('attention', 1);
+        prompt('resume', 0);
+        uncover();
+        occlude();
+        prompt('attention', 1);
+        tick(3100);
+        uncover();
+        prompt('resume', 0);
+        emit('pet-visible', false);
+        prompt('attention', 1);
+        emit('pet-visible', true);
+        prompt('resume', 0);
+        check(requests.length === expected, 'Replayed a resolved, expired or explicitly hidden approval');
+        // A second tool can ask and finish while the first is still waiting.
+        occlude();
+        notify(revision++, 'codex', 'attention', 1, 0);
+        notify(revision++, 'claude', 'attention', 1, 1);
+        notify(revision++, 'claude', 'resume', 1, 0);
+        tick(1600);
+        uncover();
+        check(requests.length === expected + Number(mac) && (!mac || requests.at(-1) === 'aiRaise'),
+          'Incorrect reaction after one of two tools resumed');
+        occlude();
+        uncover();
+        notify(revision++, 'codex', 'end', 0, 0);
+        occlude();
+        notify(revision++, 'codex', 'testing', 1, 0);
+        uncover();
+        occlude();
+        prompt('attention', 1);
+        preferences.reactions = false;
+        prompt(null, 1);
+        preferences.reactions = true;
+        prompt(null, 1);
+        uncover();
+        check(requests.length === expected + Number(mac), 'Replayed a seen prompt, routine activity or disabled reaction');
+      } finally {
+        delete document.hidden;
+        Date.now = originalNow;
+      }
+      preferences.reactions = preferences.actionsOnly = false;
+      notify(revision++, 'codex', null, 0, 0);
       canvas.removeEventListener('pet-ai-action', collectRequest);
       ctx.fillText = fillText;
       wearing('一二');
@@ -1667,11 +1738,13 @@ async function runTests(port, baseUrl) {
 
   await checkPetHost(port, baseUrl);
   results.push('desktop-main-vector-lifecycle');
-  await withPage(port, 600, 550, '(' + installPetMock.toString() + ')(null)', async ({ goto, evalJson }) => {
-    await goto(baseUrl + '/index.html');
-    await evalJson('return window.runPetChecks()');
-  });
-  results.push('desktop-main-headphone-lifecycle');
+  for (const mac of [false, true]) {
+    await withPage(port, 600, 550, '(' + installPetMock.toString() + ')(null,' + mac + ')', async ({ goto, evalJson }) => {
+      await goto(baseUrl + '/index.html');
+      await evalJson('return window.runPetChecks()');
+    });
+    results.push(mac ? 'desktop-main-macos-exposure' : 'desktop-main-headphone-lifecycle');
+  }
   return results;
 }
 
