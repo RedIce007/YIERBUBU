@@ -42,6 +42,15 @@ function headHitAreaToRegions(area: HeadHitArea | null | undefined): readonly Hi
     regions.push({ id: 'cheek', path: area.cheek, transform: area.transform });
   }
   regions.push({ id: 'head', path: area.path, transform: area.transform });
+  if (area.body) {
+    area.body.paths.forEach((path, index) => {
+      regions.push({
+        id: index < (area.body?.behindKeyboard ?? 0) ? 'bodyBehindKeyboard' : 'body',
+        path,
+        transform: area.body!.transform,
+      });
+    });
+  }
   return regions;
 }
 
@@ -97,8 +106,14 @@ export function createBuiltinPackRuntime(): PackRuntime {
 
     // 2. Exclusive cheek pinch gesture
     if (frame.cheekPinch && frame.cheekPinch.amount > 0) {
+      const pinch = frame.cheekPinch;
       return headHitAreaToRegions(
-        drawCheekPinchFrame(ctx, workstation, character, frame.cheekPinch, worn),
+        drawCheekPinchFrame(ctx, workstation, character, {
+          ...pinch,
+          returnElapsedMs: pinch.returnElapsedMs ?? 450,
+          returnX: pinch.returnX ?? 0,
+          returnY: pinch.returnY ?? 0,
+        }, worn),
       );
     }
 

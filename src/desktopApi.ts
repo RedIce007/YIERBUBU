@@ -4,11 +4,16 @@ import type { CharacterRef, PackSummary } from './characters/types';
 import type { VectorPackData } from './characters/vector/schema';
 import type { KeyboardLayout } from './keyboard';
 
+export type { Character };
+
 interface PetWindow {
   listen<T>(event: string, callback: (event: { payload: T }) => void): Promise<() => void>;
 }
 
 export type UpdateMode = 'manual' | 'auto';
+
+// 注视优先级：键盘优先时视线跟随正在敲的键；鼠标优先时视线跟随移动/点击的鼠标。
+export type GazePriority = 'keyboard' | 'mouse';
 
 export interface RestReminderPreferences {
   enabled: boolean;
@@ -28,12 +33,20 @@ export interface PetPreferences {
   opacity: number;
   alwaysOnTop: boolean;
   keyProjection: boolean;
+  // 按键投影升起高度百分比（相对默认值）。
+  projectionHeight: number;
   powerSaving?: boolean;
   headphones?: boolean;
   accessories?: Readonly<Record<string, SavedAccessoryState>>;
   devicesFacePet: boolean;
+  // 流汗/皱眉触发参数：每秒按键数阈值 与 连续时长（毫秒）。
+  sweatRatePerSec: number;
+  sweatDelayMs: number;
+  // 消退时是否抬臂擦汗。
+  sweatWipe: boolean;
   keyboardLayout: KeyboardLayout;
   updateMode: UpdateMode;
+  gazePriority: GazePriority;
   restReminder: RestReminderPreferences;
 }
 

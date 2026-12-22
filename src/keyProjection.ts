@@ -120,7 +120,7 @@ function lightCone(
 }
 
 export function drawCanvasKeyProjections(
-  ctx: CanvasRenderingContext2D, projections: CanvasKeyProjection[], now: number,
+  ctx: CanvasRenderingContext2D, projections: CanvasKeyProjection[], now: number, heightScale = 1,
 ): void {
   const duration = 890;
   while (projections.length && now >= projections[0].startedAt + duration) {
@@ -135,7 +135,7 @@ export function drawCanvasKeyProjections(
     const progress = age / duration;
     const opening = Math.min(progress / 0.54, 1);
     const width = scene.width * (0.078 + key.width * 0.00065) * mix(0.32, 1, opening);
-    const height = scene.width * 0.11 * mix(0.05, 1, opening);
+    const height = scene.width * 0.11 * heightScale * mix(0.05, 1, opening);
 
     ctx.save();
     ctx.translate(cap.center.x, cap.center.y);
@@ -160,7 +160,7 @@ export function drawCanvasKeyProjections(
     const scale = mix(1, key.code === 'Space' ? 1.35 : 1.8, movement);
     const width = cap.width * scale;
     const height = width * cap.canvas.height / cap.canvas.width;
-    const lift = scene.width * 0.1 * movement;
+    const lift = scene.width * 0.1 * heightScale * movement;
     ctx.save();
     ctx.globalAlpha = fade(progress, 0.17, 0.87);
     ctx.shadowColor = cap.light?.pressed ?? '#adbac8';

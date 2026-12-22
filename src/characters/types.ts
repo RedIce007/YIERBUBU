@@ -164,7 +164,7 @@ export interface DeviceTheme {
 }
 
 export type FrameFacing = 'left' | 'center' | 'right';
-export type FrameKeyboardLayout = '87' | '98' | '104' | '108';
+export type FrameKeyboardLayout = '61' | '87' | '98' | '104' | '108';
 
 export interface ScenePoint {
   readonly x: number;
@@ -190,6 +190,9 @@ export interface FrameSweatMotion {
 export interface FrameCheekPinchMotion extends ScenePoint {
   readonly amount: number;
   readonly returning: boolean;
+  readonly returnElapsedMs?: number;
+  readonly returnX?: number;
+  readonly returnY?: number;
 }
 
 export interface FrameFishingMotion {
