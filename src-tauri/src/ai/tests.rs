@@ -261,6 +261,89 @@ fn activities_are_distinct_bounded_and_do_not_create_phantom_sessions() {
 }
 
 #[test]
+fn codex_desktop_can_start_with_a_correlated_tool_call() {
+    let mut s = Sessions::default();
+    let step = |turn: &str, kind, at| Event {
+        turn: Some(turn.repeat(32)),
+        ..event(
+            Tool::Codex,
+            kind,
+            at,
+            (!matches!(kind, Kind::Start | Kind::End)).then_some("d"),
+        )
+    };
+    let active = |s: &Sessions| s.snapshot(prefs(), None).codex.active;
+    // A desktop turn may omit UserPromptSubmit. Never synthesize an extra Start.
+    for (id, kind, expected, at) in [
+        ("a", Kind::Testing, Kind::Testing, 1),
+        ("b", Kind::Command, Kind::Command, 10),
+        ("c", Kind::Editing, Kind::Typing, 20),
+    ] {
+        let notice = s.apply(step(id, kind, at), prefs(), at).unwrap();
+        assert_eq!((notice.kind, active(&s)), (expected, 1));
+        // An unrelated pre-tool event cannot replace a currently active turn.
+        assert!(s.apply(step("f", kind, at), prefs(), at).is_none());
+        assert!(s
+            .apply(step(id, Kind::Start, at + 1), prefs(), at + 1)
+            .is_none());
+        assert!(s.apply(step(id, kind, at + 2), prefs(), at + 2).is_none());
+        // A parallel request can have been created before the first observed tool.
+        s.apply(step(id, Kind::Attention, at - 1), prefs(), at + 3)
+            .unwrap();
+        s.apply(step(id, Kind::Resume, at + 4), prefs(), at + 4)
+            .unwrap();
+        assert_eq!(s.snapshot(prefs(), None).codex.pending, 0);
+        s.apply(step(id, Kind::End, at + 5), prefs(), at + 5)
+            .unwrap();
+        assert_eq!(active(&s), 0);
+        assert!(s.apply(step(id, kind, at + 6), prefs(), at + 6).is_none());
+    }
+    // A retry from a previous, already-closed turn must stay closed.
+    assert!(s.apply(step("a", Kind::Testing, 27), prefs(), 27).is_none());
+    assert_eq!(active(&s), 0);
+}
+
+#[test]
+fn late_submissions_do_not_erase_pending_approvals_or_restart_a_finished_turn() {
+    let mut s = Sessions::default();
+    let step = |kind, at| Event {
+        turn: Some("a".repeat(32)),
+        ..event(
+            Tool::Codex,
+            kind,
+            at,
+            (kind == Kind::Attention).then_some("b"),
+        )
+    };
+    s.apply(step(Kind::Attention, 1), prefs(), 1).unwrap();
+    assert!(s.apply(step(Kind::Start, 2), prefs(), 2).is_none());
+    assert_eq!(s.snapshot(prefs(), None).codex.pending, 1);
+    s.apply(step(Kind::End, 3), prefs(), 3).unwrap();
+    assert!(s.apply(step(Kind::Start, 4), prefs(), 4).is_none());
+    assert_eq!(s.snapshot(prefs(), None).codex.active, 0);
+}
+
+#[test]
+fn anonymous_or_post_tool_events_cannot_reopen_a_turn() {
+    let mut s = Sessions::default();
+    for (tool, kind, request) in [
+        (Tool::Codex, Kind::Editing, None),
+        (Tool::Codex, Kind::Command, None),
+        (Tool::Codex, Kind::Testing, None),
+        (Tool::Claude, Kind::Testing, Some("a")),
+        (Tool::Codex, Kind::Typing, Some("a")),
+        (Tool::Codex, Kind::Resume, Some("a")),
+    ] {
+        let e = Event {
+            turn: Some("a".repeat(32)),
+            ..event(tool, kind, 1, request)
+        };
+        assert!(s.apply(e, prefs(), 1).is_none());
+    }
+    assert_eq!(s.snapshot(prefs(), None).revision, 0);
+}
+
+#[test]
 fn verified_results_do_not_finish_active_turns_or_resolve_approvals() {
     let mut s = Sessions::default();
     s.apply(
@@ -350,9 +433,10 @@ fn command_hook_round_trip() {
         assert_eq!(path.metadata().unwrap().permissions().mode() & 0o077, 0);
     }
 
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/ai-hook.mjs");
     let invoke = |args: &[&str], input: &str| {
         let mut child = Command::new("node")
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/ai-hook.mjs"))
+            .arg(&script)
             .args(args)
             .env("HOME", &home)
             .env("USERPROFILE", &home)
@@ -373,6 +457,23 @@ fn command_hook_round_trip() {
     };
     let run = |tool: &str, input: &str| invoke(&[tool], input);
     for tool in ["codex", "claude"] {
+        let config = Command::new("node")
+            .arg(&script)
+            .args(["--config", tool])
+            .output()
+            .unwrap();
+        assert!(config.status.success() && config.stderr.is_empty());
+        let config: serde_json::Value = serde_json::from_slice(&config.stdout).unwrap();
+        let groups = config["hooks"].as_object().unwrap();
+        assert!(groups.contains_key("PreToolUse") && groups.contains_key("UserPromptSubmit"));
+        for group in groups.values() {
+            let hook = &group[0]["hooks"][0];
+            assert_eq!(
+                hook["statusMessage"].as_str(),
+                (tool == "codex").then_some("YIERBUBU · 同步桌宠状态")
+            );
+        }
+
         let mut sessions = Sessions::default();
         for (name, expected) in [
             ("UserPromptSubmit", Kind::Start),
@@ -406,6 +507,43 @@ fn command_hook_round_trip() {
             }
         }
     }
+    // Only an explicit Codex null is deferred. Older payloads without the
+    // field, ordinary submissions, and Claude continue to announce starts.
+    for (tool, transcript) in [("codex", Some("private-path")), ("claude", None)] {
+        let input = serde_json::json!({
+            "session_id":"private","hook_event_name":"UserPromptSubmit",
+            "turn_id":"one","transcript_path":transcript
+        });
+        run(tool, &input.to_string());
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(3)).unwrap().kind,
+            Kind::Start
+        );
+    }
+    run(
+        "codex",
+        r#"{"session_id":"private","turn_id":"one","hook_event_name":"UserPromptSubmit","transcript_path":null}"#,
+    );
+    run(
+        "codex",
+        r#"{"session_id":"private","turn_id":"one","tool_use_id":"tool","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"node --test demo.mjs"},"transcript_path":null}"#,
+    );
+    let first = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(first.kind, Kind::Testing);
+    let mut desktop = Sessions::default();
+    assert_eq!(
+        desktop.apply(first, prefs(), now()).unwrap().kind,
+        Kind::Testing
+    );
+    assert_eq!(desktop.snapshot(prefs(), None).codex.active, 1);
+    run(
+        "codex",
+        r#"{"session_id":"private","turn_id":"one","hook_event_name":"Stop","transcript_path":null}"#,
+    );
+    let end = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(desktop.apply(end, prefs(), now()).unwrap().kind, Kind::End);
+    assert_eq!(desktop.snapshot(prefs(), None).codex.active, 0);
+
     for (tool, command, expected) in [
         ("Bash", "npm run test:ci", Kind::Testing),
         ("Bash", "node --test smoke.test.js", Kind::Testing),

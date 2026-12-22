@@ -142,6 +142,7 @@ struct Session {
     tool: Tool,
     id: String,
     turn: Option<String>,
+    previous_turns: VecDeque<String>,
     last: u64,
     started: Option<u64>,
     active: bool,
@@ -174,6 +175,7 @@ impl Session {
 const TTL: u64 = 30 * 60 * 1000;
 const MAX_SESSIONS: usize = 64;
 const MAX_REQUESTS: usize = 32;
+const MAX_PREVIOUS_TURNS: usize = 32;
 
 #[derive(Default)]
 pub struct Sessions {
@@ -269,6 +271,12 @@ impl Sessions {
                 kind: e.kind,
             });
         }
+        // A local Codex desktop turn can start at PreToolUse. Require both
+        // correlations so a stray post, anonymous activity or retry cannot start it.
+        let tool_start = e.tool == Tool::Codex
+            && e.turn.is_some()
+            && e.request.is_some()
+            && matches!(e.kind, Kind::Editing | Kind::Command | Kind::Testing);
         let i = match self
             .entries
             .iter()
@@ -276,17 +284,12 @@ impl Sessions {
         {
             Some(i) => i,
             None => {
-                if matches!(
-                    e.kind,
-                    Kind::Resume
-                        | Kind::Typing
-                        | Kind::Editing
-                        | Kind::Command
-                        | Kind::Testing
-                        | Kind::Cancel
-                        | Kind::Join
-                        | Kind::Leave
-                ) {
+                if !tool_start
+                    && !matches!(
+                        e.kind,
+                        Kind::Start | Kind::Attention | Kind::End | Kind::Failed
+                    )
+                {
                     return None;
                 }
                 if self.entries.len() >= MAX_SESSIONS {
@@ -296,7 +299,8 @@ impl Sessions {
                 self.entries.push(Session {
                     tool: e.tool,
                     id: e.session,
-                    turn: e.turn.clone(),
+                    turn: None,
+                    previous_turns: VecDeque::new(),
                     last: e.at,
                     started: None,
                     active: true,
@@ -313,21 +317,34 @@ impl Sessions {
         let s = &mut self.entries[i];
         // Parallel commands can deliver in reverse order. A newer request must
         // not suppress a distinct pending request from the same turn.
-        if e.at < s.started.unwrap_or(0) || (e.kind == Kind::Start && e.at < s.last) {
+        if e.at < s.started.unwrap_or(0)
+            || e.turn
+                .as_ref()
+                .is_some_and(|turn| s.previous_turns.contains(turn))
+        {
             return None;
         }
         if s.active && s.turn.is_none() && e.kind != Kind::Start {
             s.turn = e.turn.clone();
         }
         let new_turn = e.turn.is_some() && e.turn != s.turn;
-        if e.kind == Kind::Start {
-            if !new_turn
-                && s.started
-                    .is_some_and(|last| e.turn.is_some() || (s.active && e.at - last < 1000))
-            {
+        if e.kind == Kind::Start || (tool_start && !s.active && new_turn) {
+            let duplicate = match e.turn {
+                Some(_) => !new_turn,
+                None => s.active && s.started.is_some_and(|last| e.at - last < 1000),
+            };
+            if e.at < s.last || duplicate {
                 return None;
             }
-            s.started = Some(e.at);
+            if let Some(previous) = s.turn.take() {
+                if s.previous_turns.len() == MAX_PREVIOUS_TURNS {
+                    s.previous_turns.pop_front();
+                }
+                s.previous_turns.push_back(previous);
+            }
+            // Only a submission gives a lower time bound. Parallel tool calls
+            // and their approval requests can predate the first one we saw.
+            s.started = (e.kind == Kind::Start).then_some(e.at);
             s.turn = e.turn;
             s.pending.clear();
             s.resolved.clear();

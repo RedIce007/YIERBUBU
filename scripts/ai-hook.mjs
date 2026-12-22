@@ -65,7 +65,9 @@ function activity(input) {
 
 function snippet() {
   const command = [quote(process.execPath), quote(fileURLToPath(import.meta.url)), tool].join(' ');
-  const group = [{ hooks: [{ type: 'command', command, timeout: 2 }] }];
+  const handler = { type: 'command', command, timeout: 2 };
+  if (tool === 'codex') handler.statusMessage = 'YIERBUBU · 同步桌宠状态';
+  const group = [{ hooks: [handler] }];
   const hooks = Object.fromEntries(Object.keys(events).map(name => [name, group]));
   hooks.PreToolUse = [{ ...group[0], matcher: '^(' + [...editTools, ...shellTools].join('|') + ')$' }];
   return { hooks };
@@ -166,6 +168,9 @@ async function observe() {
   const input = JSON.parse(Buffer.concat(chunks).toString());
   const event = input.hook_event_name;
   if (!Object.hasOwn(events, event)) return;
+  // A Codex submission explicitly without a transcript can be transient.
+  // Wait for a correlated tool call before counting it as an active turn.
+  if (tool === 'codex' && event === 'UserPromptSubmit' && input.transcript_path === null) return;
   const worker = event === 'SubagentStart' || event === 'SubagentStop';
   if (worker ? !channel.team || !input.agent_id : Boolean(input.agent_id)) return;
   const session = opaque(input.session_id);
