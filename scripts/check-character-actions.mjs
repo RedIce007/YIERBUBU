@@ -28,6 +28,19 @@ const { BUILTIN_YIER_ACTIONS, BUILTIN_BUBU_ACTIONS, BUILTIN_HANDOFFS, BUILTIN_TI
 const { BUILTIN_PACK_ID, BUILTIN_MEMBER_YIER, BUILTIN_MEMBER_BUBU } = builtinCatalogMod;
 const { WARM_DEVICE_THEME, COOL_DEVICE_THEME } = deviceThemeMod;
 
+// Keep the thinking pose distinct from dozing and looking down at the keys.
+const { aiActions, aiMotion } = await loadTsModule('src/aiMotion.ts');
+for (const character of ['一二', '布布']) {
+  const at = (kind, elapsedMs) => aiMotion({ kind, elapsedMs }, character);
+  const thinking = [600, 900, 1200, 1500, 1800].map(ms => at('aiThink', ms));
+  assert(thinking.every(pose => pose.gazeY < 0 && pose.blink < .5));
+  assert(thinking[0].gazeX * thinking.at(-1).gazeX < 0);
+  assert(at('aiType', 900).gazeY > 0);
+  for (const [kind, { durationMs }] of Object.entries(aiActions)) {
+    for (const t of [0, durationMs]) assert.equal(at(kind, t).amount, 0);
+  }
+}
+
 // Keep all 15 frames of 640 (including blink variations) and all six of 641.
 const stack = await loadTsModule('src/headStackMotion.ts');
 for (const [character, step, count, repeats] of [['一二', 80, 6, 6], ['布布', 90, 15, 2]]) {

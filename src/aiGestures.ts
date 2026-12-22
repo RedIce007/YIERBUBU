@@ -63,15 +63,15 @@ export function drawAiEyes(ctx: CanvasRenderingContext2D, pose: AiMotion): void 
         ctx.stroke();
       }
     } else {
-      const focus = kind === 'aiType' ? .20 * amount : 0;
+      const focus = kind === 'aiType' ? .08 * amount : 0;
       oval(ctx, x, y, 7 + (calling ? .7 * change : 0), 7.2 * (1 - focus) * (1 - .84 * blink));
-      if (focus > 0) {
+      if (kind === 'aiThink' && side === (pose.bubu ? 1 : -1) && change > 0) {
         ctx.save();
         ctx.lineWidth = 2.6;
         ctx.globalAlpha *= change;
         ctx.beginPath();
-        ctx.moveTo(x + side * 6 * amount, y - 14);
-        ctx.lineTo(x - side * 4 * amount, y - 10);
+        ctx.moveTo(x - 6, y - 14);
+        ctx.quadraticCurveTo(x, y - 20, x + 6, y - 14);
         ctx.stroke();
         ctx.restore();
       }
@@ -140,8 +140,8 @@ export function drawAiArms(
     if (kind === 'aiThink' || kind === 'aiFrustrated') {
       const thinking = kind === 'aiThink';
       const target = head.transformPoint({
-        x: thinking ? 122 + side * (bubu ? 34 : 48) : 122 + side * (overEar ? 56 : 62),
-        y: thinking ? (bubu ? 143 : 132) : (overEar ? 98 : 88) + side * 2 * beat,
+        x: thinking ? 120 + side * (bubu ? 27 : 37) : 122 + side * (overEar ? 56 : 62),
+        y: thinking ? (bubu ? 137 - side * 5 : 128) : (overEar ? 98 : 88) + side * 2 * beat,
       });
       x = target.x;
       y = target.y;

@@ -35,17 +35,18 @@ export function aiMotion({ kind, elapsedMs: t }: AiDeskPose, character: Characte
   };
   switch (kind) {
     case 'aiThink': {
-      const look = smoothStep((t - 830) / 300);
-      pose.blink = bell(t, 815, 900, 987);
+      // Look up first, then let the head follow the change of gaze.
+      const look = smoothStep((t - 1000) / 235);
+      const follow = smoothStep((t - 1110) / 405);
       pose.lean = (bubu ? 3 : -7) * amount;
-      pose.nod = amount * (5 + 2 * Math.sin(t / 290));
-      pose.tilt = amount * (bubu ? 6 - 5 * look : -10 + 5 * look);
-      pose.gazeX = amount * (bubu ? 8 - 12 * look : 1 + 13 * look);
-      pose.gazeY = -7 * amount;
+      pose.nod = amount * (overEar ? 1 : -3);
+      pose.tilt = amount * (bubu ? 8 - 11 * follow : -11 + 9 * follow);
+      pose.gazeX = amount * (bubu ? 21 - 24 * look : -3 + 24 * look);
+      pose.gazeY = -amount * (14 + 3 * bell(t, 880, 1120, 1470));
       break;
     }
     case 'aiType':
-      pose.nod = amount * (2 + 1.3 * Math.cos((t - 370) * Math.PI / 84));
+      pose.nod = amount * (2 + .7 * Math.cos((t - 370) * Math.PI / 142));
       pose.tilt = amount * 1.5 * Math.sin(t / 155);
       pose.blink = bell(t, 1130, 1190, 1270);
       pose.gazeX = amount * (8 + 4 * Math.sin(t / 145));
