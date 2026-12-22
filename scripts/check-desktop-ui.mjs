@@ -492,6 +492,7 @@ function installPetMock(pack, mac = false) {
       canvas.dispatchEvent(new Event('pointerenter'));
       let resultReactions = 0;
       const onResult = () => resultReactions++;
+      canvas.addEventListener('pet-ai-result', collectRequest);
       canvas.addEventListener('pet-ai-result', onResult);
       const beforeSilentRequest = requests.length;
       notify(21, 'claude', 'attention', 1, 3);
@@ -506,13 +507,15 @@ function installPetMock(pack, mac = false) {
       check(overlay.includes('3') && overlay.some(s => s.includes('3 项待确认')), 'Lost pending approvals on mode toggle');
       canvas.dispatchEvent(new Event('pointerleave'));
       notify(24, 'claude', 'resume', 1, 0);
+      const beforeReports = requests.length;
       notify(25, 'codex', 'passed', 0, 0);
       check(announcement.textContent === 'Codex 验收通过' && requests.at(-1) === 'stretch', 'Explicit success missing');
       notify(26, 'codex', 'checkfailed', 0, 0);
       check(announcement.textContent === 'Codex 验收未通过' && requests.at(-1) === 'cheekRub', 'Check failure missing');
       notify(27, 'codex', 'runfailed', 0, 0);
       check(announcement.textContent === 'Codex 本轮失败', 'Codex CLI error was not distinguished from check failure');
-      check(resultReactions === 3, 'A result reaction failed to release the paired pose');
+      check(resultReactions === 3 && requests.slice(beforeReports).join() === 'stretch,cheekRub,cheekRub',
+        'Each report must deliver one result action with no separate stop or duplicate');
       canvas.removeEventListener('pet-ai-result', onResult);
       preferences.actionsOnly = true;
       preferences.reactions = false;
@@ -684,6 +687,7 @@ function installPetMock(pack, mac = false) {
       }
       preferences.reactions = preferences.actionsOnly = false;
       notify(revision++, 'codex', null, 0, 0);
+      canvas.removeEventListener('pet-ai-result', collectRequest);
       canvas.removeEventListener('pet-ai-action', collectRequest);
       ctx.fillText = fillText;
       wearing('一二');
