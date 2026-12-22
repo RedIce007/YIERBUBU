@@ -1,4 +1,6 @@
 //! Opt-in local observer. It has no channel for replying to permission prompts.
+#[cfg(test)]
+mod listener_tests;
 mod sessions;
 #[cfg(test)]
 mod tests;
@@ -7,7 +9,7 @@ use self::sessions::{Event, Preferences, Sessions, Snapshot, Tool};
 use std::{
     fs,
     io::{self, Write},
-    net::{Ipv4Addr, UdpSocket},
+    net::{Ipv4Addr, SocketAddr, UdpSocket},
     path::{Path, PathBuf},
     sync::Mutex,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -21,10 +23,15 @@ fn now() -> u64 {
         .as_millis() as u64
 }
 
-fn save(path: &Path, data: &[u8]) -> io::Result<()> {
+enum FileKind {
+    Preferences,
+    Endpoint,
+}
+
+fn save(path: &Path, data: &[u8], kind: FileKind) -> io::Result<()> {
     let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     fs::create_dir_all(dir)?;
-    if dir.symlink_metadata()?.file_type().is_symlink() {
+    if matches!(kind, FileKind::Endpoint) && dir.symlink_metadata()?.file_type().is_symlink() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
@@ -46,6 +53,17 @@ fn save(path: &Path, data: &[u8]) -> io::Result<()> {
     result
 }
 
+fn is_shutdown(len: usize, from: SocketAddr, local: SocketAddr) -> bool {
+    len == 0 && from == local
+}
+
+fn retry_receive(err: &io::Error) -> bool {
+    // Winsock reports a truncated datagram as a receive error.
+    const WSAEMSGSIZE: i32 = 10040;
+    err.kind() == io::ErrorKind::Interrupted
+        || (cfg!(windows) && err.raw_os_error() == Some(WSAEMSGSIZE))
+}
+
 struct Listener {
     socket: UdpSocket,
     token: String,
@@ -62,7 +80,7 @@ impl Listener {
         let mut bytes = [0u8; 16];
         getrandom::fill(&mut bytes).map_err(|_| io::ErrorKind::Other)?;
         let token = format!("{:032x}", u128::from_le_bytes(bytes));
-        let port = socket.local_addr()?.port();
+        let local = socket.local_addr()?;
         let reader = socket.try_clone()?;
         let key = token.clone();
         std::thread::Builder::new()
@@ -72,7 +90,7 @@ impl Listener {
                 let mut buf = [0u8; 1025];
                 loop {
                     let event = match reader.recv_from(&mut buf) {
-                        Ok((0, from)) if from.ip().is_loopback() && from.port() == port => break,
+                        Ok((len, from)) if is_shutdown(len, from, local) => break,
                         Ok((len, from)) if from.ip().is_loopback() && len < buf.len() => {
                             let Ok(event) = serde_json::from_slice::<Event>(&buf[..len]) else {
                                 continue;
@@ -91,7 +109,7 @@ impl Listener {
                         {
                             None
                         }
-                        Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(err) if retry_receive(&err) => continue,
                         Err(_) => break,
                     };
                     let _ = reader.set_read_timeout(handle(event, &key));
@@ -111,7 +129,11 @@ impl Listener {
             "port": self.socket.local_addr()?.port(), "token": self.token,
             "codex": prefs.codex, "claude": prefs.claude, "team": prefs.team,
         });
-        save(&self.path, channel.to_string().as_bytes())
+        save(
+            &self.path,
+            channel.to_string().as_bytes(),
+            FileKind::Endpoint,
+        )
     }
 }
 
@@ -226,7 +248,7 @@ pub fn set_ai_preferences(
     if preferences.codex || preferences.claude {
         listen(&window, preferences, &mut data)?;
     }
-    if save(&path, &bytes).is_err() {
+    if save(&path, &bytes, FileKind::Preferences).is_err() {
         if !was_listening {
             data.listener = None;
         } else if let Some(listener) = &data.listener {
