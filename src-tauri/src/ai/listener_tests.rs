@@ -19,6 +19,48 @@ fn retry_interrupted_reads_and_winsock_oversize_datagrams() {
     );
 }
 
+#[test]
+fn listener_receives_the_next_event_after_an_oversized_datagram() {
+    use std::sync::mpsc;
+
+    let dir = std::env::temp_dir().join(format!("yb-recv-{}-{}", std::process::id(), now()));
+    let path = dir.join("ai-v1.json");
+    let (tx, rx) = mpsc::channel();
+    let listener = Listener::start(
+        path.clone(),
+        Preferences {
+            codex: true,
+            ..Default::default()
+        },
+        move |event, _| {
+            if let Some(event) = event {
+                tx.send(event.kind).unwrap();
+            }
+            None
+        },
+    )
+    .unwrap();
+    let local = listener.socket.local_addr().unwrap();
+    let packet = serde_json::json!({
+        "token": listener.token, "session": "a".repeat(32),
+        "tool": "codex", "kind": "start", "at": now(),
+    });
+    // This socket belongs to the test. The initial read can be truncated
+    // or report WSAEMSGSIZE, depending on the platform.
+    listener.socket.send_to(&[0; 2048], local).unwrap();
+    listener
+        .socket
+        .send_to(packet.to_string().as_bytes(), local)
+        .unwrap();
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+        sessions::Kind::Start
+    );
+    drop(listener);
+    assert!(!path.exists());
+    fs::remove_dir(dir).unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn linked_config_directory_allows_preferences_but_not_the_endpoint() {
