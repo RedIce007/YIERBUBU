@@ -436,3 +436,30 @@ const { isTeamAction, teamActions, TeamSequence, watchTeam } = await loadTsModul
     Object.hasOwn = hasOwn;
   }
 }
+
+function groupUpdate(active, kind, overrides) {
+  return { enabled: true, active, workers: 0, pending: 0, kind, ...overrides };
+}
+
+for (const kind of ['command', 'typing', 'testing']) {
+  const group = new TeamSequence();
+  assert.equal(group.advance(groupUpdate(1, 'start'), 0), undefined);
+  assert.equal(group.advance(groupUpdate(2, kind), 100), kind === 'testing' ? 'teamReview' : 'teamCode', kind);
+  assert.equal(group.advance(groupUpdate(2, kind), 200000), undefined);
+  const startup = new TeamSequence();
+  assert.equal(startup.advance(groupUpdate(2), 0), undefined);
+  assert.equal(startup.advance(groupUpdate(2, kind), 100), kind === 'testing' ? 'teamReview' : undefined);
+}
+
+for (const kind of ['failed', 'cancel', undefined, 'command']) {
+  // Expiry may be delivered alone or together with an unrelated command.
+  const group = new TeamSequence();
+  const step = (active, kind) => group.advance(groupUpdate(active, kind), 0);
+  assert.equal(step(2, 'start'), 'teamCode');
+  step(1, kind);
+  step(1);
+  assert.equal(step(2, 'testing'), undefined);
+  step(1, 'end');
+  assert.equal(step(0, 'end'), 'skip');
+  assert.equal(step(2, 'start'), 'teamCode');
+}

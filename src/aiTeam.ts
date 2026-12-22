@@ -25,18 +25,25 @@ export class TeamSequence {
   private quietUntil = 0;
   private active = 0;
 
+  interrupts({ active, kind }: GroupUpdate) {
+    // An end accounts for one departure. A further drop means silent expiry,
+    // which can arrive in the same snapshot as an unrelated activity.
+    return kind === 'failed' || kind === 'cancel' || active < this.active - (kind === 'end' ? 1 : 0);
+  }
+
   advance(update: GroupUpdate, now: number): TeamAction | 'skip' | undefined {
     const { enabled, active, workers, pending, kind } = update;
     const previous = this.active;
+    const interrupted = this.interrupts(update);
     this.active = active;
-    if (!enabled || !kind) {
-      // A snapshot from startup, preference changes or silent expiry cannot
-      // start a new performance.
+    if (!enabled || (!kind && !active)) {
       this.paired = this.reviewed = this.interrupted = false;
       return;
     }
+    if (interrupted) this.interrupted = true;
+    // Settings snapshots preserve the current group but never start a pose.
+    if (!kind) return;
     if (pending || kind === 'attention') this.quietUntil = now + 5000;
-    if (kind === 'failed' || kind === 'cancel' || active < previous - 1) this.interrupted = true;
     const quiet = this.interrupted || now < this.quietUntil;
     if (active > 0) {
       if (active < 2 && !workers) return;
@@ -46,7 +53,8 @@ export class TeamSequence {
         this.reviewed = true;
         if (!quiet) return 'teamReview';
       }
-      if (first && !quiet && (kind === 'start' || kind === 'join')) return 'teamCode';
+      const implicitStart = previous < 2 && active >= 2 && (kind === 'command' || kind === 'typing');
+      if (first && !quiet && (kind === 'start' || kind === 'join' || implicitStart)) return 'teamCode';
       return;
     }
     const groupedEnd = this.paired && kind === 'end';
