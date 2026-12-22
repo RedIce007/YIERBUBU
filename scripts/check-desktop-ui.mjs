@@ -281,6 +281,7 @@ function installPetMock(pack) {
         wearing(member);
       };
       const requestAction = detail => canvas.dispatchEvent(new CustomEvent('pet-ai-action', { detail }));
+      const requestResult = detail => canvas.dispatchEvent(new CustomEvent('pet-ai-result', { detail }));
       // A compatible action can start while putting on headphones. Its timer must survive.
       tick(3100);
       check(label().includes('戴上耳机'), 'Startup did not begin putting on headphones');
@@ -290,6 +291,8 @@ function installPetMock(pack) {
       tick(1900);
       requestAction('boba');
       check(label().includes('喝热茶'), 'AI action interrupted a menu action');
+      requestResult('aiCelebrate');
+      check(label().includes('喝热茶'), 'Result interrupted a manual action');
       tick(100);
       check(label().includes('喝热茶'), 'Compatible action did not start');
       tick(6000);
@@ -300,7 +303,7 @@ function installPetMock(pack) {
         // missing renderer or a clipped headphone band must fail this check.
         const captured = new Set([canvas.toDataURL()]);
         const pose = (id, description, result = false) => {
-          if (result) canvas.dispatchEvent(new CustomEvent('pet-ai-result', { detail: id }));
+          if (result) requestResult(id);
           else requestAction(id);
           tick(515);
           const top = ctx.getImageData(0, 0, canvas.width, 1).data;
@@ -317,7 +320,7 @@ function installPetMock(pack) {
         canvas.dispatchEvent(new CustomEvent('pet-ai-stop'));
         wearing(member);
         pose('aiCelebrate', '庆祝', true);
-        canvas.dispatchEvent(new CustomEvent('pet-ai-result', { detail: 'stretch' }));
+        requestResult('stretch');
         check(label().includes('庆祝'), 'An incompatible result interrupted the current action');
         tick(1900);
         wearing(member);
@@ -858,11 +861,18 @@ function installPetMock(pack) {
       tick(6000); // Finish the reminder and put the headphones back on.
       wearing('一二');
       Date.prototype.getHours = () => 12;
-      tick(126000);
-      check(/摸鱼|玩手机/.test(label()), 'Daytime idle did not start');
-      requestAction('aiFrustrated');
-      tick(450);
-      check(label().includes('抱头'), 'A passive idle blocked the failure reaction');
+      // Exercise the production idle dispatcher without the newer WebKit API.
+      const hasOwn = Object.hasOwn;
+      try {
+        Object.hasOwn = undefined;
+        tick(126000);
+        check(/摸鱼|玩手机/.test(label()), 'Daytime idle did not start');
+        requestResult('aiFrustrated');
+        tick(450);
+        check(label().includes('抱头'), 'A passive idle blocked the failure reaction');
+      } finally {
+        Object.hasOwn = hasOwn;
+      }
       emit('pet-input', { kind: 'activity' });
       tick(4000);
       wearing('一二');
