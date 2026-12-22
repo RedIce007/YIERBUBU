@@ -124,6 +124,31 @@ fn separate_tools_parallel_requests_and_duplicate_delivery() {
 }
 
 #[test]
+fn newest_pending_revision_tracks_the_surviving_request_without_exposing_ids() {
+    let mut s = Sessions::default();
+    let update = |s: &mut Sessions, session: &str, kind, id| {
+        let mut e = event(Tool::Codex, kind, 1, Some(id));
+        e.session = session.repeat(32);
+        let notice = s.apply(e, prefs(), 1).unwrap();
+        let snapshot = s.snapshot(prefs(), Some(notice));
+        let json = serde_json::to_value(&snapshot).unwrap();
+        assert!(!json.to_string().contains(&id.repeat(32)));
+        assert!(!json.to_string().contains(&session.repeat(32)));
+        (snapshot.revision, json["codex"]["pendingRevision"].as_u64())
+    };
+    // Identical timestamps, two sessions and out-of-order resolutions.
+    let (first, _) = update(&mut s, "1", Kind::Attention, "a");
+    let (second, _) = update(&mut s, "2", Kind::Attention, "b");
+    let (third, latest) = update(&mut s, "1", Kind::Attention, "c");
+    assert_eq!(latest, Some(third));
+    assert_eq!(update(&mut s, "1", Kind::Resume, "c").1, Some(second));
+    assert_eq!(update(&mut s, "2", Kind::Resume, "b").1, Some(first));
+    let (last, _) = update(&mut s, "1", Kind::Attention, "d");
+    assert_eq!(update(&mut s, "1", Kind::Resume, "a").1, Some(last));
+    assert_eq!(update(&mut s, "1", Kind::Resume, "d").1, Some(0));
+}
+
+#[test]
 fn unidentified_permission_prompts_are_transient_and_expire_silently() {
     let mut s = Sessions::default();
     let attention = |at| event(Tool::Claude, Kind::Attention, at, None);

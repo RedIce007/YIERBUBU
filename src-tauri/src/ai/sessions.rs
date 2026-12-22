@@ -123,6 +123,9 @@ pub struct Notice {
 pub struct Counts {
     pub active: usize,
     pub pending: usize,
+    /// Revision when the newest still-pending approval arrived. No request ID leaves Rust.
+    #[serde(rename = "pendingRevision")]
+    pub pending_revision: u64,
     pub workers: usize,
 }
 
@@ -142,7 +145,7 @@ struct Session {
     last: u64,
     started: Option<u64>,
     active: bool,
-    pending: Vec<String>,
+    pending: Vec<(String, u64)>,
     workers: Vec<String>,
     resolved: VecDeque<String>,
     last_alert: Option<u64>,
@@ -195,6 +198,9 @@ impl Sessions {
             };
             counts.active += 1;
             counts.pending += session.pending.len();
+            if let Some((_, revision)) = session.pending.last() {
+                counts.pending_revision = counts.pending_revision.max(*revision);
+            }
             counts.workers += session.workers.len();
         }
         result
@@ -353,11 +359,11 @@ impl Sessions {
             }
             Kind::Attention => {
                 if let Some(id) = e.request {
-                    if s.pending.contains(&id) || s.resolved.contains(&id) {
+                    if s.pending.iter().any(|(key, _)| key == &id) || s.resolved.contains(&id) {
                         return None;
                     }
                     if s.pending.len() < MAX_REQUESTS {
-                        s.pending.push(id);
+                        s.pending.push((id, self.revision + 1));
                     }
                 } else if s
                     .last_alert
@@ -392,8 +398,9 @@ impl Sessions {
                     if s.resolved.contains(&id) {
                         return None;
                     }
-                    if let Some(index) = s.pending.iter().position(|pending| *pending == id) {
-                        s.pending.swap_remove(index);
+                    if let Some(index) = s.pending.iter().position(|(key, _)| key == &id) {
+                        // Keep arrival order so the last entry is always the newest pending one.
+                        s.pending.remove(index);
                         cleared = true;
                     }
                     if s.resolved.len() == MAX_REQUESTS {
