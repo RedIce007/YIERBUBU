@@ -17,6 +17,7 @@ fn prefs() -> Preferences {
 fn event(tool: Tool, kind: Kind, at: u64, request: Option<&str>) -> Event {
     Event {
         token: String::new(),
+        completed: None,
         tool,
         session: "1".repeat(32),
         turn: None,
@@ -344,6 +345,97 @@ fn anonymous_or_post_tool_events_cannot_reopen_a_turn() {
 }
 
 #[test]
+fn codex_post_only_is_transient_deduplicated_and_yields_to_live_work() {
+    let step = |kind, completed, request, at| Event {
+        turn: Some("a".repeat(32)),
+        completed,
+        ..event(Tool::Codex, kind, at, Some(request))
+    };
+    for (work, expected) in [
+        (Kind::Testing, Kind::Testing),
+        (Kind::Command, Kind::Command),
+        (Kind::Editing, Kind::Typing),
+    ] {
+        let mut s = Sessions::default();
+        let post = |id, at| step(Kind::Resume, Some(work), id, at);
+        assert_eq!(s.apply(post("b", 1), prefs(), 1).unwrap().kind, expected);
+        assert!(s.apply(post("b", 2), prefs(), 2).is_none());
+        assert!(s.apply(step(work, None, "b", 3), prefs(), 3).is_none());
+        assert_eq!(s.snapshot(prefs(), None).codex.active, 0);
+        // A separate pre-tool call promotes this turn without replaying the pose.
+        let notice = s.apply(step(work, None, "c", 4), prefs(), 4).unwrap();
+        assert_eq!(notice.kind, Kind::Resume);
+        assert_eq!(s.snapshot(prefs(), None).codex.active, 1);
+        assert!(s.apply(post("c", 5), prefs(), 5).is_none());
+        s.apply(step(Kind::Attention, None, "d", 6), prefs(), 6)
+            .unwrap();
+        assert_eq!(s.snapshot(prefs(), None).codex.pending, 1);
+        // Even beyond cooldown, a matched approval must be cleared quietly.
+        assert_eq!(
+            s.apply(post("d", 15000), prefs(), 15000).unwrap().kind,
+            Kind::Resume
+        );
+        assert_eq!(s.snapshot(prefs(), None).codex.pending, 0);
+        s.apply(step(Kind::End, None, "e", 15001), prefs(), 15001)
+            .unwrap();
+        assert!(s.apply(post("f", 15002), prefs(), 15002).is_none());
+        assert_eq!(s.snapshot(prefs(), None).codex.active, 0);
+    }
+}
+
+#[test]
+fn post_activity_is_restricted_to_identified_codex_tool_completions() {
+    let mut s = Sessions::default();
+    for (tool, kind, activity, turn, request) in [
+        (
+            Tool::Claude,
+            Kind::Resume,
+            Kind::Command,
+            Some("a"),
+            Some("b"),
+        ),
+        (Tool::Codex, Kind::Resume, Kind::Testing, None, Some("b")),
+        (Tool::Codex, Kind::Resume, Kind::Editing, Some("a"), None),
+        (
+            Tool::Codex,
+            Kind::Start,
+            Kind::Testing,
+            Some("a"),
+            Some("b"),
+        ),
+        (
+            Tool::Codex,
+            Kind::Resume,
+            Kind::Passed,
+            Some("a"),
+            Some("b"),
+        ),
+    ] {
+        let e = Event {
+            completed: Some(activity),
+            turn: turn.map(|id| id.repeat(32)),
+            ..event(tool, kind, 1, request)
+        };
+        assert!(s.apply(e, prefs(), 1).is_none());
+    }
+    assert_eq!(s.snapshot(prefs(), None).revision, 0);
+}
+
+#[test]
+fn an_identified_approval_can_lead_a_new_desktop_turn() {
+    let mut s = Sessions::default();
+    let step = |turn: &str, kind, at| Event {
+        turn: Some(turn.repeat(32)),
+        ..event(Tool::Codex, kind, at, Some("b"))
+    };
+    s.apply(step("a", Kind::End, 1), prefs(), 1).unwrap();
+    s.apply(step("c", Kind::Attention, 2), prefs(), 2).unwrap();
+    assert_eq!(s.snapshot(prefs(), None).codex.pending, 1);
+    assert!(s.apply(step("a", Kind::Attention, 3), prefs(), 3).is_none());
+    assert_eq!(s.snapshot(prefs(), None).codex.pending, 1);
+}
+
+#[test]
 fn verified_results_do_not_finish_active_turns_or_resolve_approvals() {
     let mut s = Sessions::default();
     s.apply(
@@ -563,6 +655,29 @@ fn command_hook_round_trip() {
         let received = rx.recv_timeout(Duration::from_secs(3)).unwrap();
         assert_eq!(received.kind, expected);
         assert_eq!(received.request.unwrap().len(), 32);
+    }
+    // A local desktop command can arrive only as a PostToolUse. The
+    // fallback must not invent an active turn or imply a passing test.
+    for (tool_name, expected) in [
+        ("Bash", Kind::Testing),
+        ("apply_patch", Kind::Typing),
+        ("Read", Kind::Resume),
+    ] {
+        let input = serde_json::json!({
+            "session_id":"post-only", "turn_id":"one", "tool_use_id":"one",
+            "hook_event_name":"PostToolUse", "tool_name":tool_name,
+            "tool_input":{"command":"node --test demo.mjs"}
+        });
+        run("codex", &input.to_string());
+        let e = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        let mut s = Sessions::default();
+        let result = s.apply(e, prefs(), now());
+        if expected == Kind::Resume {
+            assert!(result.is_none());
+        } else {
+            assert_eq!(result.unwrap().kind, expected);
+        }
+        assert_eq!(s.snapshot(prefs(), None).codex.active, 0);
     }
     let header =
         "{\"type\":\"thread.started\",\"thread_id\":\"temporary\"}\n{\"type\":\"turn.started\"}\n";

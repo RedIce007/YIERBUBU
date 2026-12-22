@@ -138,8 +138,8 @@ async function observe() {
   if (!Number.isInteger(port) || port < 1 || port > 65535 || !/^[0-9a-f]{32}$/.test(token)) return;
   const opaque = value => typeof value === 'string' && value.length > 0 && value.length <= 512
     ? createHmac('sha256', token).update(value).digest('hex').slice(0, 32) : null;
-  const send = (kind, session, request = null, turn = null) => {
-    const packet = JSON.stringify({ token, tool, session, request, turn, kind, at });
+  const send = (kind, session, request = null, turn = null, completed) => {
+    const packet = JSON.stringify({ token, tool, session, request, turn, kind, at, completed });
     const socket = createSocket('udp4');
     socket.on('error', () => socket.close());
     socket.send(packet, port, '127.0.0.1', () => socket.close());
@@ -178,9 +178,14 @@ async function observe() {
   const request = opaque(worker ? input.agent_id : input.tool_use_id);
   let kind = events[event];
   if (event === 'PreToolUse') kind = activity(input);
-  if (event === 'PostToolUse' && editTools.includes(input.tool_name)) kind = 'typing';
+  const turn = opaque(input.turn_id);
+  // A dropped PreToolUse must not turn a completed test into a success signal.
+  // Attach only the activity class, never the command or its output.
+  const completed = event === 'PostToolUse' && tool === 'codex' && turn && request
+    ? activity(input) : undefined;
+  if (event === 'PostToolUse' && !completed && editTools.includes(input.tool_name)) kind = 'typing';
   if (!kind || (kind === 'resume' && !request)) return;
-  send(kind, session, request, opaque(input.turn_id));
+  send(kind, session, request, turn, completed);
 }
 
 if (tool === 'claude' || tool === 'codex') {

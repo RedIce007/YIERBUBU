@@ -109,6 +109,7 @@ pub struct Event {
     pub session: String,
     pub turn: Option<String>,
     pub request: Option<String>,
+    pub completed: Option<Kind>,
     pub kind: Kind,
     pub at: u64,
 }
@@ -138,6 +139,15 @@ pub struct Snapshot {
     pub notice: Option<Notice>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Active,
+    // A matched post without a start can show one action. Keep deduplication
+    // state but do not count a running turn or start a group performance.
+    PostOnly,
+    Closed,
+}
+
 struct Session {
     tool: Tool,
     id: String,
@@ -145,7 +155,7 @@ struct Session {
     previous_turns: VecDeque<String>,
     last: u64,
     started: Option<u64>,
-    active: bool,
+    phase: Phase,
     pending: Vec<(String, u64)>,
     workers: Vec<String>,
     resolved: VecDeque<String>,
@@ -193,7 +203,7 @@ impl Sessions {
             claude: Counts::default(),
             notice,
         };
-        for session in self.entries.iter().filter(|s| s.active) {
+        for session in self.entries.iter().filter(|s| s.phase == Phase::Active) {
             let counts = match session.tool {
                 Tool::Codex => &mut result.codex,
                 Tool::Claude => &mut result.claude,
@@ -235,7 +245,7 @@ impl Sessions {
         let mut changed = false;
         self.entries.retain(|s| {
             let stale = now.saturating_sub(s.last) >= TTL;
-            changed |= stale && s.active;
+            changed |= stale && s.phase == Phase::Active;
             !stale
         });
         if changed {
@@ -254,6 +264,22 @@ impl Sessions {
         {
             return None;
         }
+        // A desktop turn may omit its submission or even the pre-tool event.
+        // Only a known activity correlated to both the turn and call qualifies.
+        let identified = e.tool == Tool::Codex && e.turn.is_some() && e.request.is_some();
+        let activity = matches!(
+            e.completed.unwrap_or(e.kind),
+            Kind::Editing | Kind::Command | Kind::Testing
+        );
+        let tool_start = identified && (activity || e.kind == Kind::Attention);
+        if e.completed.is_some() && (!identified || !activity || e.kind != Kind::Resume) {
+            return None;
+        }
+        let phase = if e.completed.is_some() {
+            Phase::PostOnly
+        } else {
+            Phase::Active
+        };
         // Out-of-band results never resolve approvals, end active sessions
         // or create new ones. The CLI may already have sent SessionEnd.
         if matches!(e.kind, Kind::Passed | Kind::CheckFailed | Kind::RunFailed) {
@@ -271,12 +297,6 @@ impl Sessions {
                 kind: e.kind,
             });
         }
-        // A local Codex desktop turn can start at PreToolUse. Require both
-        // correlations so a stray post, anonymous activity or retry cannot start it.
-        let tool_start = e.tool == Tool::Codex
-            && e.turn.is_some()
-            && e.request.is_some()
-            && matches!(e.kind, Kind::Editing | Kind::Command | Kind::Testing);
         let i = match self
             .entries
             .iter()
@@ -293,7 +313,7 @@ impl Sessions {
                     return None;
                 }
                 if self.entries.len() >= MAX_SESSIONS {
-                    let index = self.entries.iter().position(|s| !s.active)?;
+                    let index = self.entries.iter().position(|s| s.phase != Phase::Active)?;
                     self.entries.swap_remove(index);
                 }
                 self.entries.push(Session {
@@ -303,7 +323,7 @@ impl Sessions {
                     previous_turns: VecDeque::new(),
                     last: e.at,
                     started: None,
-                    active: true,
+                    phase,
                     pending: vec![],
                     workers: vec![],
                     resolved: VecDeque::new(),
@@ -324,14 +344,16 @@ impl Sessions {
         {
             return None;
         }
-        if s.active && s.turn.is_none() && e.kind != Kind::Start {
+        if s.phase != Phase::Closed && s.turn.is_none() && e.kind != Kind::Start {
             s.turn = e.turn.clone();
         }
         let new_turn = e.turn.is_some() && e.turn != s.turn;
-        if e.kind == Kind::Start || (tool_start && !s.active && new_turn) {
+        if e.kind == Kind::Start || (tool_start && s.phase != Phase::Active && new_turn) {
             let duplicate = match e.turn {
                 Some(_) => !new_turn,
-                None => s.active && s.started.is_some_and(|last| e.at - last < 1000),
+                None => {
+                    s.phase == Phase::Active && s.started.is_some_and(|last| e.at - last < 1000)
+                }
             };
             if e.at < s.last || duplicate {
                 return None;
@@ -352,15 +374,15 @@ impl Sessions {
             s.announced.clear();
             s.last_activity = [None; 3];
             s.last_alert = None;
-            s.active = true;
-        } else if new_turn || !s.active {
+            s.phase = phase;
+        } else if new_turn || s.phase == Phase::Closed {
             return None;
         }
         s.last = s.last.max(e.at);
         let mut notice_kind = e.kind;
         match e.kind {
             Kind::Join | Kind::Leave => {
-                if !prefs.team {
+                if !prefs.team || s.phase != Phase::Active {
                     return None;
                 }
                 let id = e.request?;
@@ -389,6 +411,7 @@ impl Sessions {
                     return None;
                 }
                 s.last_alert = Some(e.at);
+                s.phase = Phase::Active;
             }
             Kind::Editing | Kind::Command | Kind::Testing => {
                 if let Some(id) = e.request {
@@ -404,8 +427,13 @@ impl Sessions {
                     notice_kind = Kind::Typing;
                 }
                 if !s.announce_activity(notice_kind, e.at) {
-                    return None;
+                    if s.phase == Phase::Active {
+                        return None;
+                    }
+                    // A different call started during the action cooldown.
+                    notice_kind = Kind::Resume;
                 }
+                s.phase = Phase::Active;
             }
             Kind::Resume | Kind::Typing => {
                 let mut cleared = false;
@@ -425,9 +453,16 @@ impl Sessions {
                     }
                     s.resolved.push_back(id);
                 }
-                // A burst of edits can resolve multiple permissions. Update the
-                // badge immediately without replaying the same menu action.
-                if e.kind != Kind::Typing || announced || !s.announce_activity(Kind::Typing, e.at) {
+                notice_kind = match e.completed.unwrap_or(e.kind) {
+                    Kind::Editing => Kind::Typing,
+                    kind => kind,
+                };
+                // Never replay an announced call. A resolved approval still
+                // needs a snapshot even when the action is suppressed.
+                if announced
+                    || (cleared && e.completed.is_some())
+                    || !s.announce_activity(notice_kind, e.at)
+                {
                     if !cleared {
                         return None;
                     }
@@ -435,7 +470,7 @@ impl Sessions {
                 }
             }
             Kind::End | Kind::Failed | Kind::Cancel => {
-                s.active = false;
+                s.phase = Phase::Closed;
                 s.pending.clear();
             }
             Kind::Start => {}
