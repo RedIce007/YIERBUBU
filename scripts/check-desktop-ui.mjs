@@ -665,6 +665,19 @@ function installPetMock(pack, mac = false) {
         approval('resume', 0, 0);
         uncover();
         check(requests.length === shown + 2 * Number(mac), 'Resolving an older request swallowed a transient prompt');
+        // A different session expires silently while the new Claude prompt is still pending.
+        const beforeExpiry = requests.length;
+        occlude();
+        notify(revision++, 'claude', 'attention', 1, 1);
+        prompt(null, 1);
+        uncover();
+        check(requests.length === beforeExpiry + Number(mac), 'Silent expiry discarded an unrelated approval');
+        prompt('resume', 0);
+        occlude();
+        prompt('attention', 1);
+        prompt(null, 0);
+        uncover();
+        check(requests.length === beforeExpiry + Number(mac), 'A cleared approval survived a silent update');
       } finally {
         delete document.hidden;
         Date.now = originalNow;

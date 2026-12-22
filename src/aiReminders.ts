@@ -119,7 +119,7 @@ export class AiReminders {
     this.state = next;
     if (this.actionsOnly && this.bubble) this.clearBubble();
     const { preferences, notice, codex, claude } = next;
-    if (this.occlusion && (!notice || !preferences.reactions)) this.occlusion.first = {};
+    if (this.occlusion && !preferences.reactions) this.occlusion.first = {};
     const active = codex.active + claude.active;
     const pending = codex.pending + claude.pending;
     const workers = (codex.workers ?? 0) + (claude.workers ?? 0);
