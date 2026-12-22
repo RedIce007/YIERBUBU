@@ -1429,7 +1429,7 @@ async function startBearScene(
     }
   }
 
-  function isHeadphonePutOnBlocked(): boolean {
+  function isHeadphonePutOnBlocked(replaceIdle = false): boolean {
     return (
       isHidden()
       || exitStartedAt !== null
@@ -1440,7 +1440,7 @@ async function startBearScene(
       || selectedCharacter !== character
       || restReminder !== null
       || pendingSleep
-      || activeIdle !== null
+      || (activeIdle !== null && !replaceIdle)
       || idleExit !== null
       || headRubGesture !== null
       || cheekPinchGesture !== null
@@ -1655,19 +1655,16 @@ async function startBearScene(
         || isInteractionBlocked() || music.active || pendingKeyTap || headRub.amount
         || inputs.size || typingReady || mouseSwing || hasHeldMouseButton()
         || now - lastActivityAt < 2000 || now - (lastTeamReaction[action] ?? -Infinity) < shortIdleCooldownMs
-        || !actionRegistry.findMenuAction('headStack')) return;
-      if (activeIdle && ['aiThink', 'aiType'].includes(activeIdle.kind)) {
-        canvas.dispatchEvent(new Event('pet-ai-stop'));
-      }
-      if (activeIdle?.kind === 'teamHighFive') return;
-      stopTeamAction();
-      if (isHeadphonePutOnBlocked()) return;
-      if (requestStartIdle(action, now)) {
-        lastTeamReaction[action] = now;
-        scheduleIdleTick(now);
-        render();
-        scheduleMotion();
-      }
+        || !actionRegistry.findMenuAction('headStack')) return false;
+      if (activeIdle?.kind === 'teamHighFive') return false;
+      const replaceIdle = activeIdle?.mode === 'normal' && (!isShortIdle(activeIdle.kind)
+        || isTeamAction(activeIdle.kind) || ['aiThink', 'aiType'].includes(activeIdle.kind));
+      if (isHeadphonePutOnBlocked(replaceIdle) || !requestStartIdle(action, now)) return false;
+      lastTeamReaction[action] = now;
+      scheduleIdleTick(now);
+      render();
+      scheduleMotion();
+      return true;
     }, stopTeamAction);
     reducedMotion.addEventListener('change', () => {
       if (reducedMotion.matches) stopTeamAction();

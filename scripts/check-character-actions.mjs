@@ -463,3 +463,42 @@ for (const kind of ['failed', 'cancel', undefined, 'command']) {
   assert.equal(step(0, 'end'), 'skip');
   assert.equal(step(2, 'start'), 'teamCode');
 }
+
+{
+  // An unrelated preference update cannot cut a pose short or offer it twice.
+  const canvas = new EventTarget();
+  let pose;
+  watchTeam(canvas, action => { pose = action; return true; }, () => { pose = undefined; });
+  const send = (...args) => canvas.dispatchEvent(Object.assign(new Event('pet-ai-group', { cancelable: true }),
+    { detail: groupUpdate(...args) }));
+  assert.equal(send(2, 'start'), false);
+  canvas.dispatchEvent(new Event('pet-ai-result'));
+  assert.equal(pose, 'teamCode', 'An unaccepted result must leave the current pose alone');
+  for (const action of Object.values(teamActions)) assert.equal(action.yieldToResult, true);
+  send(2);
+  assert.equal(pose, 'teamCode');
+  assert.equal(send(2, 'testing'), false);
+  send(2);
+  assert.equal(pose, 'teamReview');
+  assert.equal(send(2, 'testing'), true);
+  send(1, 'end');
+  send(1);
+  assert.equal(send(0, 'end'), false);
+  send(0);
+  assert.equal(pose, 'teamHighFive');
+  send(2, 'start');
+  send(1); // One session expired silently.
+  assert.equal(pose, undefined);
+  send(1);
+  assert.equal(send(0, 'end'), false);
+  assert.equal(pose, undefined);
+  assert.equal(send(2, 'start'), false);
+  send(0); // All sessions expired. The next group starts independently.
+  assert.equal(pose, undefined);
+  assert.equal(send(2, 'start'), false);
+  send(2, undefined, { enabled: false });
+  assert.equal(pose, undefined);
+  send(1, 'end');
+  assert.equal(send(0, 'end'), true);
+}
+console.log('PASS team phases, snapshot updates, interruptions and WebKit action lookup');

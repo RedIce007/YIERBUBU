@@ -1,7 +1,7 @@
 export const teamActions = {
-  teamCode: { durationMs: 2920 },
-  teamReview: { durationMs: 2640 },
-  teamHighFive: { durationMs: 2260 },
+  teamCode: { durationMs: 2920, yieldToResult: true },
+  teamReview: { durationMs: 2640, yieldToResult: true },
+  teamHighFive: { durationMs: 2260, yieldToResult: true },
 } as const;
 export type TeamAction = keyof typeof teamActions;
 export interface TeamPose { kind: TeamAction; teamMs: number }
@@ -63,22 +63,21 @@ export class TeamSequence {
   }
 }
 
-export function watchTeam(canvas: HTMLCanvasElement, play: (action: TeamAction, now: number) => void, stop: () => void) {
+export function watchTeam(canvas: HTMLCanvasElement, play: (action: TeamAction, now: number) => boolean, stop: () => void) {
   const group = new TeamSequence();
-  // A verification result owns its own reaction, but doesn't end the
-  // sessions currently working together.
-  canvas.addEventListener('pet-ai-result', stop);
   canvas.addEventListener('pet-ai-group', event => {
     const update = (event as CustomEvent<GroupUpdate>).detail;
     if (!update) return;
     const now = performance.now();
+    const interrupted = group.interrupts(update);
     const action = group.advance(update, now);
-    if (!update.enabled || !update.kind || update.pending || update.kind === 'attention'
-      || update.kind === 'cancel' || update.kind === 'failed' || update.active === 0) stop();
-    // Consume each selected phase even when the scene is busy. Never enqueue
-    // it or play both a group and a single reaction for the same event.
-    if (!action) return;
-    event.preventDefault();
-    if (action !== 'skip') play(action, now);
+    // Keep the current pose until the next one takes over. Rendering a blank
+    // frame here could start a deferred headphone transition between poses.
+    if (action) {
+      event.preventDefault();
+      if (action !== 'skip' && play(action, now)) return;
+    }
+    if (!update.enabled || interrupted || update.pending || update.kind === 'attention'
+      || (update.kind && !update.active)) stop();
   });
 }

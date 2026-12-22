@@ -528,8 +528,10 @@ function installPetMock(pack) {
       tick(1050);
       check(label().includes('探头检查') && coding !== canvas.toDataURL(), 'No paired review on canvas');
       const review = canvas.toDataURL();
-      canvas.dispatchEvent(new Event('pet-ai-result'));
-      wearing('一二');
+      canvas.dispatchEvent(new CustomEvent('pet-ai-result', { detail: 'stretch' }));
+      check(label().includes('探头检查'), 'Rejected result cancelled an active pair');
+      group(1, 1, undefined);
+      check(label().includes('探头检查'), 'Settings snapshot interrupted the current review');
       group(1, 0, 'leave');
       check(!label().includes('击掌'), 'Worker completion ended the parent');
       check(!group(0, 0, 'end'), 'Worker group also requested a single end action');
@@ -821,7 +823,26 @@ function installPetMock(pack) {
       tick(7000);
       wearing('一二');
 
+      // Exercise the whole sequence with headphones deferred until the pet wakes.
       Date.prototype.getHours = () => 1;
+      emit('pet-input', { kind: 'activity' });
+      tick(126000);
+      check(label().includes('打瞌睡'), 'Team test did not reach passive sleep');
+      group(1, 0, 'start');
+      group(2, 0, 'command');
+      tick(600);
+      check(label().includes('一起敲键'), 'Overlapping tasks failed to wake a passive long idle: ' + label());
+      group(2, 0, 'testing');
+      tick(650);
+      check(label().includes('探头检查'), 'Waking from idle suppressed the next review');
+      group(1, 0, 'end');
+      group(0, 0, 'end');
+      tick(650);
+      check(label().includes('击掌'), 'Waking from idle suppressed the final high five');
+      emit('pet-input', { kind: 'activity' });
+      tick(4000);
+      wearing('一二');
+
       emit('pet-input', { kind: 'activity' });
       tick(126000);
       check(label().includes('打瞌睡'), 'Late-night sleep never started');
