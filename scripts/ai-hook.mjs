@@ -172,18 +172,22 @@ async function observe() {
   // Wait for a correlated tool call before counting it as an active turn.
   if (tool === 'codex' && event === 'UserPromptSubmit' && input.transcript_path === null) return;
   const worker = event === 'SubagentStart' || event === 'SubagentStop';
-  if (worker ? !channel.team || !input.agent_id : Boolean(input.agent_id)) return;
+  if (worker && (!channel.team || !input.agent_id)) return;
+  // Claude subagents can need approval even when worker counts are off.
+  // Only forward the request and its cleanup, never activity or turn endings.
+  const fromSubagent = !worker && Boolean(input.agent_id);
+  let kind = events[event];
+  if (fromSubagent && (tool !== 'claude' || !['attention', 'resume'].includes(kind))) return;
   const session = opaque(input.session_id);
   if (!session) return;
   const request = opaque(worker ? input.agent_id : input.tool_use_id);
-  let kind = events[event];
   if (event === 'PreToolUse') kind = activity(input);
   const turn = opaque(input.turn_id);
   // A dropped PreToolUse must not turn a completed test into a success signal.
   // Attach only the activity class, never the command or its output.
   const completed = event === 'PostToolUse' && tool === 'codex' && turn && request
     ? activity(input) : undefined;
-  if (event === 'PostToolUse' && !completed && editTools.includes(input.tool_name)) kind = 'typing';
+  if (event === 'PostToolUse' && !fromSubagent && !completed && editTools.includes(input.tool_name)) kind = 'typing';
   if (!kind || (kind === 'resume' && !request)) return;
   send(kind, session, request, turn, completed);
 }

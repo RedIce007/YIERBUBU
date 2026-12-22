@@ -855,6 +855,46 @@ fn command_hook_round_trip() {
         assert_eq!(result.kind, expected);
         assert_ne!(result.session, "ci-job");
     }
+    let child = |tool: &str, event: &str, id: Option<&str>| {
+        let input = serde_json::json!({
+            "hook_event_name": event, "session_id": "parent-session", "agent_id": "child-agent",
+            "tool_name": "Edit", "tool_use_id": id,
+        });
+        run(tool, &input.to_string());
+    };
+    for team in [true, false] {
+        let settings = Preferences { team, ..prefs() };
+        listener.publish(settings).unwrap();
+        let mut sessions = Sessions::default();
+        child("claude", "PermissionRequest", None);
+        let prompt = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!((prompt.kind, &prompt.request), (Kind::Attention, &None));
+        sessions.apply(prompt, settings, now()).unwrap();
+        assert_eq!(sessions.snapshot(settings, None).claude.pending, 0);
+        for end in ["PostToolUse", "PostToolUseFailure", "PermissionDenied"] {
+            child("claude", "PermissionRequest", Some(end));
+            let prompt = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+            assert_eq!(prompt.kind, Kind::Attention);
+            let request = prompt.request.clone().unwrap();
+            assert_ne!(request, end);
+            sessions.apply(prompt, settings, now()).unwrap();
+            assert_eq!(sessions.snapshot(settings, None).claude.pending, 1);
+            child("claude", end, Some(end));
+            let done = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+            assert_eq!(done.kind, Kind::Resume);
+            assert_eq!(done.request.as_ref(), Some(&request));
+            sessions.apply(done, settings, now()).unwrap();
+            assert_eq!(sessions.snapshot(settings, None).claude.pending, 0);
+        }
+        child("claude", "PostToolUse", None);
+        child("claude", "PreToolUse", Some("ignored"));
+        child("claude", "Stop", None);
+        child("codex", "PermissionRequest", Some("ignored"));
+        if !team {
+            child("claude", "SubagentStart", None);
+        }
+        assert!(rx.recv_timeout(Duration::from_millis(150)).is_err());
+    }
     listener
         .publish(Preferences {
             claude: true,
