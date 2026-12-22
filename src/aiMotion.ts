@@ -18,7 +18,7 @@ export interface AiDeskPose {
 }
 
 export function isAiAction(kind: string): kind is AiAction {
-  return Object.hasOwn(aiActions, kind);
+  return Object.prototype.hasOwnProperty.call(aiActions, kind);
 }
 
 // Positions are in the same 240-unit bear coordinates as the normal seated

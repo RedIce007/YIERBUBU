@@ -29,7 +29,17 @@ const { BUILTIN_PACK_ID, BUILTIN_MEMBER_YIER, BUILTIN_MEMBER_BUBU } = builtinCat
 const { WARM_DEVICE_THEME, COOL_DEVICE_THEME } = deviceThemeMod;
 
 // Keep the thinking pose distinct from dozing and looking down at the keys.
-const { aiActions, aiMotion } = await loadTsModule('src/aiMotion.ts');
+const { aiActions, aiMotion, isAiAction } = await loadTsModule('src/aiMotion.ts');
+const hasOwn = Object.hasOwn;
+try {
+  Object.hasOwn = undefined;
+  assert.equal(isAiAction('sleep'), false);
+  assert.equal(isAiAction('stretch'), false);
+  assert.equal(isAiAction('toString'), false);
+  assert.equal(isAiAction('aiThink'), true);
+} finally {
+  Object.hasOwn = hasOwn;
+}
 for (const character of ['一二', '布布']) {
   const at = (kind, elapsedMs) => aiMotion({ kind, elapsedMs }, character);
   const thinking = [600, 900, 1200, 1500, 1800].map(ms => at('aiThink', ms));
