@@ -1,13 +1,6 @@
-export const teamActions = {
-  teamCode: { durationMs: 2920, yieldToResult: true },
-  teamReview: { durationMs: 2640, yieldToResult: true },
-  teamHighFive: { durationMs: 2260, yieldToResult: true },
-} as const;
-export type TeamAction = keyof typeof teamActions;
-export interface TeamPose { kind: TeamAction; teamMs: number }
-export function isTeamAction(kind: string): kind is TeamAction {
-  return Object.prototype.hasOwnProperty.call(teamActions, kind);
-}
+import { BUILTIN_TIMINGS } from './characters/builtin/actions';
+
+export type TeamAction = 'teamCode' | 'teamReview' | 'teamHighFive';
 
 /** Aggregate counts only. A worker leaving is never a parent turn ending. */
 interface GroupUpdate {
@@ -63,21 +56,30 @@ export class TeamSequence {
   }
 }
 
-export function watchTeam(canvas: HTMLCanvasElement, play: (action: TeamAction, now: number) => boolean, stop: () => void) {
+export function watchTeam(canvas: HTMLCanvasElement) {
   const group = new TeamSequence();
+  const lastPlayed: Partial<Record<TeamAction, number>> = {};
   canvas.addEventListener('pet-ai-group', event => {
     const update = (event as CustomEvent<GroupUpdate>).detail;
     if (!update) return;
     const now = performance.now();
     const interrupted = group.interrupts(update);
     const action = group.advance(update, now);
-    // Keep the current pose until the next one takes over. Rendering a blank
-    // frame here could start a deferred headphone transition between poses.
-    if (action) {
+    if (action === 'skip') {
+      // A cancelled or interrupted group must not play a normal sign-off.
       event.preventDefault();
-      if (action !== 'skip' && play(action, now)) return;
+    } else if (action && now - (lastPlayed[action] ?? -Infinity) >= BUILTIN_TIMINGS.shortIdleCooldownMs) {
+      // A player claims the phase only after it actually starts. A missing
+      // animation must leave the user's single action and reminders intact.
+      const request = new CustomEvent('pet-ai-team-action', { detail: action, cancelable: true });
+      if (!canvas.dispatchEvent(request)) {
+        lastPlayed[action] = now;
+        event.preventDefault();
+        return;
+      }
     }
-    if (!update.enabled || interrupted || update.pending || update.kind === 'attention'
-      || (update.kind && !update.active)) stop();
+    // Release an earlier phase before the caller tries its single fallback.
+    if (action || !update.enabled || interrupted || update.pending || update.kind === 'attention'
+      || (update.kind && !update.active)) canvas.dispatchEvent(new Event('pet-ai-team-stop'));
   });
 }

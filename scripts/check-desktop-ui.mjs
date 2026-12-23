@@ -476,98 +476,28 @@ function installPetMock(pack) {
       tick(1200);
       wearing('一二');
 
-      const group = (active, workers, kind, pending = 0, enabled = true) => {
-        return canvas.dispatchEvent(new CustomEvent('pet-ai-group', {
+      const group = (active, workers, kind, pending = 0, enabled = true) =>
+        canvas.dispatchEvent(new CustomEvent('pet-ai-group', {
           cancelable: true, detail: { active, workers, kind, pending, enabled },
         }));
-      };
-      const endPair = () => {
-        group(2, 0, 'start');
-        group(1, 0, 'end');
-        check(!group(0, 0, 'end'), 'Paired sign-off also allowed a single end action');
-      };
+      const phases = [];
+      const capturePhase = event => phases.push(event.detail);
+      canvas.addEventListener('pet-ai-team-action', capturePhase);
       group(1, 0, 'start');
-      check(group(0, 0, 'end'), 'Single-session choice was suppressed');
+      check(group(1, 1, 'join'), 'An unavailable pair consumed the solo action');
+      check(group(1, 1, 'testing'), 'An unavailable review consumed the test action');
+      group(1, 0, 'leave');
+      check(group(0, 0, 'end'), 'An unavailable sign-off consumed the end action');
+      check(phases.join() === 'teamCode,teamReview,teamHighFive', 'Lost phases: ' + phases);
       wearing('一二');
       group(2, 0, 'start');
       group(1, 0, 'cancel');
       check(!group(0, 0, 'end'), 'Cancelled group fell back to an end action');
-      wearing('一二');
-      group(2, 0, 'start');
-      group(1, 0, 'failed');
-      check(!group(0, 0, 'end'), 'Failed group fell back to an end action');
-      wearing('一二');
-      group(2, 0, 'start');
-      group(1, 0, 'attention', 1);
-      group(0, 0, 'end');
-      wearing('一二');
-      tick(5100);
       group(2, 0, 'start', 0, false);
-      group(1, 0, 'end', 0, false);
-      check(group(0, 0, 'end', 0, false), 'Disabled team option swallowed a single end action');
+      check(group(0, 0, 'end', 0, false), 'Disabled team option consumed a single end action');
+      canvas.removeEventListener('pet-ai-team-action', capturePhase);
       wearing('一二');
-      emit('pet-input', { kind: 'activity' });
-      endPair();
-      tick(2200);
-      wearing('一二');
-      music(true);
-      tick(1100);
-      endPair();
-      dancing();
-      music(false);
-      tick(1100);
-      emit('pet-low-power', true);
-      endPair();
-      wearing('一二');
-      emit('pet-low-power', false);
-      check(!group(1, 1, 'join'), 'Worker join did not consume the solo action');
-      tick(1050);
-      check(label().includes('一起敲键'), 'Worker did not join in');
-      const coding = canvas.toDataURL();
-      check(!group(1, 1, 'testing'), 'Test run did not trigger a paired review');
-      tick(1050);
-      check(label().includes('探头检查') && coding !== canvas.toDataURL(), 'No paired review on canvas');
-      const review = canvas.toDataURL();
-      canvas.dispatchEvent(new CustomEvent('pet-ai-result', { detail: 'stretch' }));
-      check(label().includes('探头检查'), 'Rejected result cancelled an active pair');
-      group(1, 1, undefined);
-      check(label().includes('探头检查'), 'Settings snapshot interrupted the current review');
-      group(1, 0, 'leave');
-      check(!label().includes('击掌'), 'Worker completion ended the parent');
-      check(!group(0, 0, 'end'), 'Worker group also requested a single end action');
-      tick(1050);
-      check(label().includes('击掌') && review !== canvas.toDataURL(), 'Expected one high five after parent ended');
-      tick(8200);
-      wearing('一二');
-      endPair();
-      wearing('一二');
-      emit('pet-input', { kind: 'activity' });
 
-      // Finish a separate two-session group after the team cooldown. Activity
-      // keeps the desk awake; no timer is used by the team observer.
-      for (let i = 0; i < 3; i++) {
-        tick(61000);
-        emit('pet-input', { kind: 'activity' });
-      }
-      tick(2200);
-      group(2, 0, 'start');
-      tick(650);
-      check(label().includes('一起敲键'), 'Separate sessions did not pair');
-      group(2, 0, 'testing');
-      tick(885);
-      check(label().includes('探头检查'), 'Testing was suppressed by the coding cooldown');
-      emit('pet-input', { kind: 'activity' });
-      tick(2200);
-      wearing('一二');
-      group(1, 0, 'end');
-      check(!group(0, 0, 'end') && label().includes('击掌'), 'Separate sessions did not produce one sign-off');
-      tick(300);
-      group(1, 0, 'attention', 1);
-      wearing('一二');
-      group(0, 0, 'cancel');
-      tick(5000);
-      wearing('一二');
-      emit('pet-input', { kind: 'activity' });
       // Only EarPods should draw white cord cores.
       let cables = 0;
       let cableScale = 0;
@@ -823,26 +753,7 @@ function installPetMock(pack) {
       tick(7000);
       wearing('一二');
 
-      // Exercise the whole sequence with headphones deferred until the pet wakes.
       Date.prototype.getHours = () => 1;
-      emit('pet-input', { kind: 'activity' });
-      tick(126000);
-      check(label().includes('打瞌睡'), 'Team test did not reach passive sleep');
-      group(1, 0, 'start');
-      group(2, 0, 'command');
-      tick(600);
-      check(label().includes('一起敲键'), 'Overlapping tasks failed to wake a passive long idle: ' + label());
-      group(2, 0, 'testing');
-      tick(650);
-      check(label().includes('探头检查'), 'Waking from idle suppressed the next review');
-      group(1, 0, 'end');
-      group(0, 0, 'end');
-      tick(650);
-      check(label().includes('击掌'), 'Waking from idle suppressed the final high five');
-      emit('pet-input', { kind: 'activity' });
-      tick(4000);
-      wearing('一二');
-
       emit('pet-input', { kind: 'activity' });
       tick(126000);
       check(label().includes('打瞌睡'), 'Late-night sleep never started');

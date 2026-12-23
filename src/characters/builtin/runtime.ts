@@ -11,7 +11,6 @@ import { drawEntrance, entranceMs } from '../../entrance';
 import { drawExit, exitHoldUntil, exitMs } from '../../exit';
 import { drawOverEarTransitionFrame, drawEarPodsTransitionFrame } from '../../headphones';
 import { drawHeadStackFrame } from '../../headStack';
-import { drawTeamFrame } from '../../teamScene';
 import { drawFishingFrame, fishingEntryFrame, fishingFrameMs } from '../../fishing';
 import { fishingChairMotion, fishingEnterMs, fishingHandoff } from '../../fishingChairMotion';
 import type { DeskIdlePose } from '../../idleActions';
@@ -108,9 +107,6 @@ export function createBuiltinPackRuntime(): PackRuntime {
     if (deskIdle?.kind === 'headStack') {
       drawHeadStackFrame(ctx, workstation, character, deskIdle.pose, worn);
       return [];
-    }
-    if (deskIdle && 'teamMs' in deskIdle) {
-      return headHitAreaToRegions(drawTeamFrame(ctx, workstation, character, deskIdle, worn));
     }
     if (deskIdle?.kind === 'makeup') {
       return headHitAreaToRegions(drawMakeupFrame(ctx, workstation, deskIdle.pose));

@@ -58,7 +58,7 @@ import {
 import { headphonePreference, type SavedAccessoryState } from './accessories';
 import { actionRequiresHeadphonesOff, HeadphoneController } from './headphoneState';
 import { MusicMotion, musicPose } from './musicMotion';
-import { isTeamAction, teamActions, watchTeam, type TeamAction } from './aiTeam';
+import { watchTeam } from './aiTeam';
 
 // 按键进度从 0 到 1。重敲时只需抬到接触点上方，不必整只爪子收回。
 const contactProgress = 0.75;
@@ -184,7 +184,6 @@ const shortIdleActions = {
   drumstick: { durationMs: drumstickDurationMs },
   cookie: { durationMs: cookieDurationMs },
   cheekRub: { durationMs: cheekRubDurationMs },
-  ...teamActions,
   headStack: { durationMs: headStackDurationMs },
   stretch: { durationMs: stretchDurationMs },
   whistle: { durationMs: whistleDurationMs },
@@ -221,9 +220,6 @@ const idleDescriptions: Record<IdleKind, string> = {
   cookie: '正在吃饼干',
   cheekRub: '正在揉脸',
   stretch: '正在伸懒腰',
-  teamCode: '正在和伙伴一起敲键',
-  teamReview: '正在和伙伴探头检查',
-  teamHighFive: '正在和伙伴击掌',
   headStack: '正在和伙伴玩叠叠乐',
   whistle: '正在吹口哨',
   makeup: '正在补妆',
@@ -1429,7 +1425,7 @@ async function startBearScene(
     }
   }
 
-  function isHeadphonePutOnBlocked(replaceIdle = false): boolean {
+  function isHeadphonePutOnBlocked(): boolean {
     return (
       isHidden()
       || exitStartedAt !== null
@@ -1440,7 +1436,7 @@ async function startBearScene(
       || selectedCharacter !== character
       || restReminder !== null
       || pendingSleep
-      || (activeIdle !== null && !replaceIdle)
+      || activeIdle !== null
       || idleExit !== null
       || headRubGesture !== null
       || cheekPinchGesture !== null
@@ -1547,10 +1543,6 @@ async function startBearScene(
     idleTimer = undefined;
     idleTimerAt = Infinity;
     if (isHidden() || entranceStartedAt !== null || exitStartedAt !== null || pendingExit) return;
-    if (lowPowerMode && activeIdle && isTeamAction(activeIdle.kind)) {
-      stopTeamAction();
-      return;
-    }
 
     const now = performance.now();
     if (activeVectorRuntime) {
@@ -1636,40 +1628,7 @@ async function startBearScene(
     scheduleMotion();
   }
 
-  // A task can advance while a short AI reaction is still running. Only
-  // the current automatic pose may yield, never a player's menu action.
-  function stopTeamAction(): void {
-    if (!activeIdle || !isTeamAction(activeIdle.kind)) return;
-    const now = performance.now();
-    beginIdleExit(now);
-    idleExit = null;
-    scheduleIdleTick(now);
-    if (!isHidden()) render();
-    scheduleMotion();
-  }
-
-  const lastTeamReaction: Partial<Record<TeamAction, number>> = {};
-  if (petWindow) {
-    watchTeam(canvas, (action, now) => {
-      if (reducedMotion.matches || lowPowerMode || !inputEnabled || isHidden() || activeVectorRuntime
-        || isInteractionBlocked() || music.active || pendingKeyTap || headRub.amount
-        || inputs.size || typingReady || mouseSwing || hasHeldMouseButton()
-        || now - lastActivityAt < 2000 || now - (lastTeamReaction[action] ?? -Infinity) < shortIdleCooldownMs
-        || !actionRegistry.findMenuAction('headStack')) return false;
-      if (activeIdle?.kind === 'teamHighFive') return false;
-      const replaceIdle = activeIdle?.mode === 'normal' && (!isShortIdle(activeIdle.kind)
-        || isTeamAction(activeIdle.kind) || ['aiThink', 'aiType'].includes(activeIdle.kind));
-      if (isHeadphonePutOnBlocked(replaceIdle) || !requestStartIdle(action, now)) return false;
-      lastTeamReaction[action] = now;
-      scheduleIdleTick(now);
-      render();
-      scheduleMotion();
-      return true;
-    }, stopTeamAction);
-    reducedMotion.addEventListener('change', () => {
-      if (reducedMotion.matches) stopTeamAction();
-    });
-  }
+  if (petWindow) watchTeam(canvas);
 
   function recordActivity(): void {
     if (!inputEnabled) return;
@@ -2830,7 +2789,6 @@ async function startBearScene(
   }
   let hiddenLayerTimer: number | undefined;
   function syncVisibility(): void {
-    if (!windowVisible) stopTeamAction();
     window.clearTimeout(hiddenLayerTimer);
     hiddenLayerTimer = undefined;
     if (isHidden()) {
