@@ -1,6 +1,4 @@
 import { drawMusicEye, drawMusicNotes, type MusicPose } from './musicMotion';
-import type { AiMotion } from './aiMotion';
-import { drawAiArms, drawAiEyes, drawAiMouth } from './aiGestures';
 import { EARPODS_MODEL_ID, isBeihaiBearColor, type WornHeadphones } from './accessories';
 import { drawWornEarPods, type EarCenters } from './earPods';
 import { drawHeadphoneCups, drawHeadphoneBand } from './overEarHeadphones';
@@ -298,7 +296,7 @@ function clipCollar(ctx: CanvasRenderingContext2D, shapes: Path2D[]): void {
   ctx.clip(chest);
 }
 
-function drawMovingCollar(ctx: CanvasRenderingContext2D, anchor: DOMMatrix, shapes: Path2D[]): void {
+function drawMusicCollar(ctx: CanvasRenderingContext2D, anchor: DOMMatrix, shapes: Path2D[]): void {
   ctx.save();
   clipCollar(ctx, shapes);
   ctx.fillStyle = ink;
@@ -456,7 +454,7 @@ function headPose(
   bothExtended: number, neckLift: number, character: Character, facing: Facing, rub: HeadRubMotion,
   gather = 0, align = 0,
   deskIdle?: BearIdlePose | null, gazeOffset?: Point, typingTurn?: number,
-  music?: MusicPose, ai?: AiMotion,
+  music?: MusicPose,
 ) {
   const rightReach = right?.reach ?? 0;
   const rightTurn = rightReach * (right?.headTurn ?? 0);
@@ -504,9 +502,6 @@ function headPose(
   const turnedHead = typingTurn === undefined ? undefined
     : getTypingTurnPose(character, faceTurn, rub.amount, gather, align);
   const transform = new DOMMatrix();
-  if (ai) {
-    transform.translateSelf(120, 145 + ai.nod).rotateSelf(ai.tilt).translateSelf(-120, -145);
-  }
   if (align) {
     transform.translateSelf(120 + 1.5 * align, 84 - 2.6 * align)
       .scaleSelf(1 - 0.012 * align, 1 - 0.045 * align).translateSelf(-120, -84);
@@ -523,7 +518,7 @@ function headPose(
   if (facing === 'right') transform.translateSelf(headMirrorWidth, 0).scaleSelf(-1, 1);
 
   return {
-    transform, left, character, facing, rub, gather, align, deskIdle, gazeOffset, typingTurn, music, ai,
+    transform, left, character, facing, rub, gather, align, deskIdle, gazeOffset, typingTurn, music,
     leftTurn, rightTurn, dip, centered, lookingDown, phone, tea, boba, cola, eatPose, sleep, whistle, nosePick,
     isBubu, turn, cheekDip, faceTurn, turnedHead,
   };
@@ -673,9 +668,7 @@ function drawHead(
       ctx.translate(-111, -109);
     }
     ctx.lineWidth = 2.9;
-    if (pose.ai) {
-      drawAiEyes(ctx, pose.ai);
-    } else if (music && music.lid > .001) {
+    if (music && music.lid > .001) {
       drawMusicEye(ctx, 84.5, 108.5 + faceTurn, music.lid);
       drawMusicEye(ctx, 137.5, 109.5 - faceTurn, music.lid);
     } else if (whistle) {
@@ -705,9 +698,7 @@ function drawHead(
     }
     if (phone && phone.browAlpha > 0.01) drawPhoneBrows(ctx, phone.browAlpha);
     if (cola && cola.browAlpha > 0.01) drawColaBrows(ctx, cola.browAlpha, cola.suck);
-    if (pose.ai) {
-      drawAiMouth(ctx, pose.ai, smile);
-    } else if (whistle) {
+    if (whistle) {
       drawWhistleMouth(ctx, smile, whistle);
     } else if (nosePick) {
       drawNosePickMouth(ctx, smile, nosePick.expression);
@@ -1141,7 +1132,7 @@ export function drawBearScene(
   workstation: Workstation, character: Character, facing: Facing, rub: HeadRubMotion,
   sweat: SweatMotion | null, chair?: ChairMotion, workstationOpacity = 1, deskIdle?: BearIdlePose | null,
   characterOnly = false, gazeOffset?: Point, typingOffset?: Point, cleanFrame = false,
-  headphones: WornHeadphones = null, music?: MusicPose, ai?: AiMotion,
+  headphones: WornHeadphones = null, music?: MusicPose,
 ): HeadHitArea {
   const rhythm = music?.amount ?? 0;
   const { mouse } = workstation;
@@ -1156,10 +1147,6 @@ export function drawBearScene(
   const sleep = deskIdle?.kind === 'sleep' ? deskIdle.pose : null;
   const nosePick = deskIdle?.kind === 'nosePick' ? deskIdle.pose : null;
   const idleBusy = phone ? phone.pawBlend : tea ? tea.armReach : boba ? boba.armReach : cola ? cola.armReach : noodle ? noodle.armReach : drumstick ? drumstick.armReach : cookie ? cookie.armReach : sleep ? sleep.pawFold : 0;
-  // Use the arms-free torso on jumps, where the normal seated paws would
-  // otherwise rise above the keyboard along with the two lifted arms.
-  const raisedArms = noodle?.armReach ?? (ai?.kind === 'aiCelebrate' ? ai.amount : 0);
-  const movingCollar = !!music || ai?.kind === 'aiCelebrate' || ai?.kind === 'aiRaise';
   const pawFree = 1 - idleBusy;
   const leftReach = smoothStep(leftMotion?.swing ?? 0) * pawFree;
   // 抠鼻的爪子收回来时，画面右侧的爪子才逐渐接过按键。
@@ -1218,7 +1205,7 @@ export function drawBearScene(
     ? new DOMMatrix().translate(132, 190).scale(chair.bodyScale).translate(-132, -190)
     : identityScale;
   const pose = headPose(left, right, bothExtended, neckLift + typingShiftY * 0.55, character, headFacing, rub,
-    chair?.swivel ?? 0, chair?.headAlign, deskIdle, gazeOffset, typingTurn, music, ai);
+    chair?.swivel ?? 0, chair?.headAlign, deskIdle, gazeOffset, typingTurn, music);
   const sceneTransform = isBeihaiBearColor(headphones) ? ctx.getTransform() : undefined;
   const tabletop = seatBlend > 0 ? ctx.getTransform().multiply(bearToScene) : null;
 
@@ -1266,15 +1253,15 @@ export function drawBearScene(
     ctx.globalAlpha *= 1 - seatBlend;
     if (torsoDx !== 0 || torsoDy !== 0) ctx.translate(torsoDx, torsoDy);
     // 布布听歌时只描脸颊，不需要收集躯干和爪子的下巴裁剪路径。
-    const needsClip = character === '布布' ? !music : movingCollar || rub.amount > 0 || noodle !== null;
+    const needsClip = character === '布布' ? !music : !!music || rub.amount > 0 || noodle !== null;
     const localBodies: Path2D[] | undefined = needsClip ? [] : undefined;
     if (sleep && sleep.pawFold > 0.005) {
       const torso = drawSleepTorsoAndLeftArm(ctx, sleep);
       localBodies?.push(torso);
-    } else if (raisedArms > 0.005) {
-      const torso = drawNoodleTorso(ctx, raisedArms);
+    } else if (noodle && noodle.armReach > 0.005) {
+      const torso = drawNoodleTorso(ctx, noodle.armReach);
       localBodies?.push(torso);
-      const idleLeftFade = 1 - smoothStep(raisedArms / 0.42);
+      const idleLeftFade = 1 - smoothStep(noodle.armReach / 0.42);
       if (idleLeftFade > 0.01) drawPaws(ctx, left, right, false, shoulderOverlap, localBodies, idleLeftFade);
     } else {
       const torso = paintSilhouette(ctx, plainDesk && left === restingPaw && !right && !shoulderOverlap
@@ -1311,8 +1298,8 @@ export function drawBearScene(
     ctx.restore();
   }
   const collarVis = sleep ? 1 - smoothStep((sleep.sleepPose - 0.55) / 0.30) : 1;
-  if (character === '一二' && movingCollar && bodyPaths) {
-    drawMovingCollar(ctx, pose.transform, bodyPaths);
+  if (character === '一二' && music && bodyPaths) {
+    drawMusicCollar(ctx, pose.transform, bodyPaths);
   } else if (character === '一二' && collarVis > 0.01) {
     ctx.save();
     if (bodyPaths) clipCollar(ctx, bodyPaths);
@@ -1437,13 +1424,6 @@ export function drawBearScene(
       ctx.restore();
     }
     drawZzz(ctx, sleep.zzzTime, sleep.zzzFade, bearToScene);
-  }
-  if (ai && ai.kind !== 'aiType') {
-    ctx.save();
-    clipAboveKeyboard(ctx);
-    applyBearStyle(ctx, bodyInScene, character);
-    drawAiArms(ctx, ai, head.transform, colors[character].fur, headphones !== null && !head.earPods);
-    ctx.restore();
   }
   if (music) drawMusicNotes(ctx, character, music);
   return head.hitArea;

@@ -2,8 +2,7 @@ import {
   drawBearScene, drawSceneChair, releaseInteractionLayers,
   type Character, type HeadHitArea, type PawMotion, type Workstation,
 } from '../../bearScene';
-import { aiMotion } from '../../aiMotion';
-import { typingGesture } from '../../aiGestures';
+import { aiAnimations } from '../../aiMotion';
 import { drawCheekPinchFrame } from '../../cheekPinch';
 import { drawCheekRubFrame } from '../../cheekRub';
 import { drawCharacterSwitch, switchHoldUntil } from '../../characterSwitch';
@@ -107,14 +106,9 @@ export function createBuiltinPackRuntime(): PackRuntime {
     // 3. Dedicated desk idle renderers
     let deskIdle = (frame.deskIdle ?? null) as DeskIdlePose | null;
     if (deskIdle && 'elapsedMs' in deskIdle) {
-      const motion = aiMotion(deskIdle, character, worn);
-      if (motion.amount) {
-        const keys = motion.kind === 'aiType' ? typingGesture(motion, workstation) : undefined;
-        return headHitAreaToRegions(drawBearScene(
-          ctx, keys?.left ?? null, keys?.right ?? null, keys?.workstation ?? workstation, character,
-          frame.facing, frame.headRub, null, undefined, 1, null, false, { x: motion.gazeX, y: motion.gazeY },
-          { x: keys?.shift ?? motion.lean, y: motion.lift }, frame.cleanFrame ?? true, worn, undefined, motion,
-        ));
+      const animation = aiAnimations[deskIdle.kind];
+      if (animation) {
+        return headHitAreaToRegions(animation.draw(ctx, deskIdle, character, workstation, worn, frame));
       }
       deskIdle = null;
     }
