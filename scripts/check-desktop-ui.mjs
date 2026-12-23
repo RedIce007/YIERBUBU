@@ -699,8 +699,24 @@ function installPetMock(pack, mac = false) {
         delete document.hidden;
         Date.now = originalNow;
       }
-      preferences.reactions = preferences.actionsOnly = false;
+      // Without a paired renderer, overlapping work still reaches the single
+      // action selected for the original event. End is not a success report.
       notify(revision++, 'codex', null, 0, 0);
+      preferences.team = true;
+      preferences.actionsOnly = false;
+      actions.end = 'tea';
+      tick(8100);
+      const beforeGroup = requests.length;
+      notify(revision++, 'codex', 'start', 2, 0);
+      notify(revision++, 'codex', 'testing', 2, 0);
+      notify(revision++, 'codex', 'end', 1, 0);
+      notify(revision++, 'codex', 'end', 0, 0);
+      check(requests.slice(beforeGroup).join() === 'aiThink,aiType,tea'
+        && announcement.textContent === 'Codex 本轮已结束', 'Missing single fallback after a group event');
+      preferences.reactions = preferences.team = false;
+      notify(revision++, 'codex', null, 0, 0);
+      emit('pet-input', { kind: 'activity' });
+      tick(1500);
       canvas.removeEventListener('pet-ai-result', collectRequest);
       canvas.removeEventListener('pet-ai-action', collectRequest);
       ctx.fillText = fillText;
@@ -1455,6 +1471,7 @@ async function runTests(port, baseUrl) {
       await Promise.resolve();
       const only = panel.querySelector('[data-ai="actionsOnly"]');
       const valid = !bindings.hidden && !only.disabled && document.documentElement.scrollWidth <= document.documentElement.clientWidth
+        && choices.every(s => [...s.options].filter(o => o.value.startsWith('ai')).every(o => o.text.startsWith('自动 · ')))
         && choices.map(s => s.value).join() === 'aiThink,aiType,aiType,aiType,aiRaise,none,aiCelebrate,aiFrustrated'
         && choices.every(s => [...s.options].map(o => o.value).join() === 'none,aiThink,aiType,aiRaise,aiCelebrate,aiFrustrated,tea,boba,cola,noodle,drumstick,cookie,cheekRub,stretch,whistle');
       only.click();

@@ -2,9 +2,10 @@ import { tauri } from './desktopApi';
 import type { ActionKind, AiPreferences, AiSnapshot, AiSwitch } from './aiReminders';
 import { BUILTIN_BUBU_ACTIONS, BUILTIN_YIER_ACTIONS } from './characters/builtin/actions';
 
+// Saved values identify the intent, even when a character uses a fallback.
 const reactions = [
-  ['aiThink', '托腮思考'], ['aiType', '专注敲键'], ['aiRaise', '举爪提醒'],
-  ['aiCelebrate', '开心庆祝'], ['aiFrustrated', '抱头懊恼'],
+  ['aiThink', '思考'], ['aiType', '工作'], ['aiRaise', '提醒'],
+  ['aiCelebrate', '庆祝'], ['aiFrustrated', '失落'],
 ] as const;
 
 export async function loadAiSettings() {
@@ -24,7 +25,7 @@ export async function loadAiSettings() {
       && other.triggers.some(trigger => trigger.type === 'menu')));
   for (const choice of choices) {
     choice.add(new Option('不播放', 'none'));
-    for (const [id, label] of reactions) choice.add(new Option(label, id));
+    for (const [id, label] of reactions) choice.add(new Option('自动 · ' + label, id));
     for (const action of menu) choice.add(new Option(action.label ?? action.id, action.id));
   }
   const api = tauri.core;
