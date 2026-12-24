@@ -581,6 +581,8 @@ void currentWindow?.listen<CharacterSelectionSnapshot>('pet-character-selection'
   void refresh().catch(console.error);
 }).catch(console.error);
 void currentWindow?.listen<boolean>('pet-menu-layout', ({ payload }) => {
+  // macOS 复用窗口时可能没有新的 focus 事件。
+  closing = false;
   applyExpand(payload);
 }).catch(console.error);
 
