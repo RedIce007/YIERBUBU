@@ -953,7 +953,6 @@ async function startBearScene(
   }
 
   function startIdle(kind: IdleKind, now: number, manual = false, aiRequest?: ShortIdleKind): void {
-  function startIdle(kind: IdleKind, now: number, manual = false, aiRequest?: ShortIdleKind): void {
     if (kind !== 'sleep') sounds.speak('tatala');
     const locked = !restReminder && isShortIdle(kind) && requiresCompletion(actionRegistry.getAction(kind));
     // 不可打断的随机动作会屏蔽松键事件，先清空此前按住的键和鼠标。
