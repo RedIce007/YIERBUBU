@@ -687,6 +687,19 @@ function installPetMock(pack, mac = false) {
       const originalNow = Date.now;
       Date.now = () => now;
       let revision = 50;
+      // 并行工作必须保持反馈，清空会话后不能继续触发动作。
+      const workingSnapshot = active => emit('pet-ai-status', {
+        revision: ++revision, preferences: { ...preferences, actionsOnly: false },
+        codex: { active, pending: 0, working: active ? 1 : 0 },
+        claude: { active: 0, pending: 0 }, notice: null,
+      });
+      const beforeRepeat = requests.length;
+      workingSnapshot(2);
+      tick(2800);
+      check(requests.length === beforeRepeat + 1 && requests.at(-1) === 'aiType', 'Missing repeated Codex work');
+      workingSnapshot(0);
+      tick(5500);
+      check(requests.length === beforeRepeat + 1, 'Work continued after the last session closed');
       const prompt = (kind, pending) => notify(revision++, 'claude', kind, 0, pending);
       const occlude = () => {
         Object.defineProperty(document, 'hidden', { value: true, configurable: true });
