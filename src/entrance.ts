@@ -1,566 +1,547 @@
 import {
-  bearToScene, bubuHead, bubuHeadStrokeClip, bubuHeadWhileRubbing, collar, colors, drawSceneChair, ink, outlineWidth,
-  smile, drawWorkstation, type Character, type Workstation,
+  bearToScene, bubuHeadSegments, sideHeadSegments, collar, colors, drawBearScene, drawSceneChair, drawWorkstation, ink, outlineWidth,
+  type Character, type PawMotion, type Workstation,
 } from './bearScene';
 import {
-  appendRoundRect, bell, clamp, clipAboveKeyboard, easeInCubic, easeOutBack, easeOutCubic, mix, oval, smoothStep,
+  appendRoundRect, bell, clamp, clipAboveKeyboard, mix, oval, plateau, scene, smoothStep,
 } from './drawUtils';
+import {
+  SHOW_ENTRANCE_FRAMES, type EarSpec, type EyeSpec, type MouthSpec, type Pt, type ShowHeadData,
+} from './entranceShowData';
+import {
+  drawEmergerMirroredWork, segmentsToHeadPaths, drawNearBubuEar, showNearEar, drawTongueMouth,
+  HOST_GROUP_END_SCALE, HOST_GROUP_END_TX, HOST_GROUP_END_TY, WORK_CAMERA_SETTLE_MS, seatSpacing, drawRestingLaptop,
+} from './entranceWork';
+import { drawEntranceThink } from './entranceThink';
+import { drawHighFive } from './entranceHighFive';
+import { entranceMs, guestExitPoseAt, guestExitStartMs, highFiveStartMs, reviewMs, typingBeatMs } from './entranceMotion';
+import { drawExitingBear, exitHoldUntil } from './exit';
+import { keyForCode, keyPoint, type KeyPlacement } from './keyboard';
 
-// 还原 681.gif（一二）与 682.gif（布布）的 24 帧「粗现」节奏（0–2300ms），
-// 再在 2300–3000ms 平滑过渡到正常 3/4 坐姿待机。
-export const entranceMs = 3_000;
+// 阶段一（0–3870ms）：逐帧还原 yier-show.gif / bubu-show.gif 头部轮廓、转头、耳朵、五官及钻出动态（无爱心与文字）。
+// 左侧键鼠与角色一起拉远，640ms 后开始打字。右侧角色坐转椅滑到工位并打开笔记本，920ms 后进入 work 循环。
+const firstFrameMs = 360;
+const stepFrameMs = 90;
+const showPhaseMs = firstFrameMs + (SHOW_ENTRANCE_FRAMES.length - 1) * stepFrameMs; // 3870ms
+const settlePhaseMs = 640; // 拉远后双爪到达键盘
+export { entranceMs };
 
-// 椅子摇晃时的场景枢轴（对应熊坐标系下的椅座中心）。
+// 将原 240 × 240 GIF 坐标通过刚体缩放对齐到 bearScene 坐姿头部：
+// #00 在场人物头心 (124.5, 116.0) -> 对齐至 bearScene 待机头心 (121.5, 88.0)。
+const gifScale = 0.928;
+const gifToBear = new DOMMatrix()
+  .translate(121.5, 88.0)
+  .scale(gifScale)
+  .translate(-124.5, -116.0);
+const gifToScene = bearToScene.multiply(gifToBear);
+const gifStroke = 3.5;
+
 const chairPivot = bearToScene.transformPoint({ x: 131, y: 188 });
 
-function drawBubuEar(
-  ctx: CanvasRenderingContext2D,
-  x: number, y: number, tilt: number, squashX = 1, squashY = 1,
-): void {
+// 双人场景固定座位，选用靠近键盘中部的按键，避免长键盘上手臂横跨身体。
+const HOST_NEAR_KEYS = ['KeyF', 'KeyG', 'KeyT', 'KeyF', 'KeyR', 'KeyG', 'KeyH'] as const;
+const HOST_FAR_KEYS = ['KeyK', 'KeyL', 'KeyO', 'KeyP', 'KeyI', 'KeyK', 'KeyO'] as const;
+
+function partnerOf(character: Character): Character {
+  return character === '一二' ? '布布' : '一二';
+}
+
+function frameIndexAt(elapsedMs: number): number {
+  const t = clamp(elapsedMs, 0, showPhaseMs - 1);
+  if (t < firstFrameMs) return 0;
+  return Math.min(SHOW_ENTRANCE_FRAMES.length - 1, 1 + Math.floor((t - firstFrameMs) / stepFrameMs));
+}
+
+// 钻出阶段按原 GIF 帧步进省电；进入整体左缩与右侧 work 过渡后恢复平滑渲染。
+export function entranceHoldUntil(elapsedMs: number, review = false): number {
+  const exitStart = guestExitStartMs + (review ? reviewMs : 0);
+  if (elapsedMs >= exitStart) {
+    const hold = exitHoldUntil(elapsedMs - exitStart);
+    return hold ? exitStart + hold : 0;
+  }
+  if (elapsedMs < 0 || elapsedMs >= showPhaseMs) return 0;
+  const index = frameIndexAt(elapsedMs);
+  return index === 0 ? firstFrameMs : Math.min(showPhaseMs, firstFrameMs + index * stepFrameMs);
+}
+
+// 远耳在头后，保留头廓穿过耳根的分隔线。
+function drawFarBubuEar(ctx: CanvasRenderingContext2D, ear: EarSpec, strokeW: number, returning: number): void {
+  const [x, y, rx, ry, tilt] = ear;
+  const border = mix(strokeW, 3 / gifScale, returning);
   ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(tilt);
-  ctx.scale(squashX, squashY);
   ctx.fillStyle = ink;
-  oval(ctx, 0, 0, 16, 16.5);
+  oval(ctx, x, y, rx, ry, tilt);
   ctx.fillStyle = colors.布布.fur;
-  oval(ctx, 0, 0, 13, 13.5);
+  oval(ctx, x, y, rx - border, ry - border, tilt);
   ctx.fillStyle = ink;
-  oval(ctx, 0, 1, 9.5, 10);
+  oval(ctx, x, y + mix(ear[6] ?? 0.6, 1 / gifScale, returning),
+    mix(rx - 6.7, 9.5 / gifScale, returning), mix(ry - 6.7, 10 / gifScale, returning), tilt);
   ctx.restore();
 }
 
-function drawYierEar(
-  ctx: CanvasRenderingContext2D,
-  x: number, y: number, rx: number, ry: number, tilt: number, squashX = 1, squashY = 1,
-): void {
+function drawYierEar(ctx: CanvasRenderingContext2D, ear: EarSpec): void {
+  const [x, y, rx, ry, tilt] = ear;
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(tilt);
-  ctx.scale(squashX, squashY);
   ctx.fillStyle = ink;
   oval(ctx, 0, 0, rx, ry);
   ctx.restore();
 }
 
-// 与 bearScene.ts 待机态（reach = 0）完全一致的躯干和左爪，确保 3000ms 无缝交接。
-function drawRestingTorsoAndPaw(ctx: CanvasRenderingContext2D, character: Character, alpha: number): Path2D[] {
-  const bodies: Path2D[] = [];
+function drawEyeSpec(ctx: CanvasRenderingContext2D, eye: EyeSpec): void {
   ctx.save();
-  ctx.globalAlpha *= alpha;
-  ctx.fillStyle = colors[character].fur;
-  ctx.strokeStyle = ink;
-  ctx.lineWidth = outlineWidth;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-
-  const edge = new Path2D();
-  edge.moveTo(86, 171);
-  edge.bezierCurveTo(85, 178, 75, 196, 80, 201);
-  edge.lineTo(148, 201);
-  edge.bezierCurveTo(155, 191, 150, 186, 147, 180);
-  edge.bezierCurveTo(152, 187, 171, 187, 171, 177);
-  edge.bezierCurveTo(172, 165, 167, 150, 157, 145);
-
-  const torso = new Path2D(edge);
-  torso.bezierCurveTo(134, 139, 104, 139, 82, 145);
-  torso.bezierCurveTo(78, 153, 88, 166, 86, 171);
-  ctx.fill(torso);
-  ctx.stroke(edge);
-  bodies.push(torso);
-
-  // posePaw(null, 0) 的精确几何
-  const angle = -1.05;
-  const radius = 11.5;
-  const tangent = 8;
-  const ax = Math.cos(angle);
-  const ay = Math.sin(angle);
-  const ox = 79 - ax * radius;
-  const oy = 183 - ay * radius;
-  const ix = 79 + ax * radius;
-  const iy = 183 + ay * radius;
-  const tx = ay * tangent;
-  const ty = ax * tangent;
-
-  const arm = new Path2D();
-  arm.moveTo(73, 141);
-  arm.bezierCurveTo(61, 148, ox + tx, oy - ty, ox, oy);
-  arm.arc(79, 183, radius, angle - Math.PI, angle, true);
-  arm.bezierCurveTo(ix + tx, iy - ty, 83, 168, 86, 171);
-
-  const filledArm = new Path2D(arm);
-  filledArm.lineTo(100, 146);
-  filledArm.closePath();
-  ctx.fill(filledArm);
-  ctx.stroke(arm);
-  bodies.push(filledArm);
-
-  ctx.restore();
-  return bodies;
-}
-
-function drawRimPaws(ctx: CanvasRenderingContext2D, character: Character, pawLift: number, alpha: number): void {
-  if (pawLift <= 0.01 || alpha <= 0.005) return;
-  ctx.save();
-  ctx.globalAlpha *= alpha;
-  ctx.transform(bearToScene.a, bearToScene.b, bearToScene.c, bearToScene.d, bearToScene.e, bearToScene.f);
-
-  ctx.fillStyle = colors[character].fur;
-  ctx.strokeStyle = ink;
-  ctx.lineWidth = 3.3;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-
-  const height = mix(5, 26, pawLift);
-  const width = mix(12, 10.4, clamp((pawLift - 0.38) / 0.62));
-
-  // 沿着键盘后沿轻微向右下方倾斜的透视线扒住边缘。
-  for (const [x, y, tilt] of [[77, 164.5, -0.05], [165, 168.8, 0.09]] as const) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(tilt * pawLift);
-    ctx.beginPath();
-    ctx.moveTo(-width, 1);
-    ctx.bezierCurveTo(-width - 1, -height * 0.58, -width * 0.85, -height, 0, -height);
-    ctx.bezierCurveTo(width * 0.85, -height, width + 1, -height * 0.58, width, 1);
-    ctx.quadraticCurveTo(0, 5.5, -width, 1);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-  }
-  ctx.restore();
-}
-
-function drawSparkLines(ctx: CanvasRenderingContext2D): void {
-  const lines = [
-    [-56, -24, -68, -34],
-    [-46, -34, -52, -46],
-    [54, -22, 66, -32],
-  ] as const;
-  for (const [x1, y1, x2, y2] of lines) {
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.stroke();
-  }
-}
-
-function drawCuxianText(
-  ctx: CanvasRenderingContext2D,
-  popScale: number, alpha: number, wobbleStep: number, sparkAlpha: number,
-): void {
-  if (alpha <= 0.005) return;
-  ctx.save();
-  ctx.globalAlpha *= alpha;
-
-  const angle = wobbleStep === 0 ? -0.12 : -0.075;
-  const dx = wobbleStep === 0 ? -1.2 : 1.4;
-  const dy = wobbleStep === 0 ? -1.0 : 1.2;
-
-  ctx.translate(132 + dx, 84 + dy);
-  ctx.rotate(angle);
-  ctx.scale(popScale, popScale);
-
-  ctx.font = '900 42px "ZCOOL KuaiLe", "YouYuan", "PingFang SC", "Microsoft YaHei UI", "Hiragino Sans GB", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-
-  // 透明桌宠叠在任意深浅壁纸上都需要白色外描边保持清晰。
-  ctx.lineWidth = 10;
-  ctx.strokeStyle = '#ffffff';
-  ctx.strokeText('粗现', 0, 0);
-
-  ctx.lineWidth = 2.2;
-  ctx.strokeStyle = ink;
   ctx.fillStyle = ink;
-  ctx.strokeText('粗现', 0, 0);
-  ctx.fillText('粗现', 0, 0);
+  ctx.strokeStyle = ink;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
 
-  if (sparkAlpha > 0.01) {
-    ctx.save();
-    ctx.globalAlpha *= sparkAlpha;
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 6;
-    drawSparkLines(ctx);
-    ctx.strokeStyle = ink;
-    ctx.lineWidth = 2.6;
-    drawSparkLines(ctx);
-    ctx.restore();
+  if (eye.k === 'oval') {
+    const [x, y, rx, ry] = eye.p;
+    oval(ctx, x, y, rx, ry);
+  } else if (eye.k === 'blink') {
+    const [x, y, rx, ry] = eye.p;
+    ctx.beginPath();
+    appendRoundRect(ctx, x - rx, y - ry, rx * 2, ry * 2, ry);
+    ctx.fill();
+  } else {
+    const [x0, y0, cx, cy, x1, y1] = eye.p;
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.quadraticCurveTo(cx, cy, x1, y1);
+    ctx.stroke();
   }
   ctx.restore();
 }
 
-type EyeMode = 'squint' | 'open' | 'blink';
-
-interface EntrancePose {
-  chairDy: number;
-  chairRotDeg: number;
-  pawLift: number;
-  pawAlpha: number;
-  dropY: number;
-  scaleX: number;
-  scaleY: number;
-  earSquish: number;
-  earPop: number;
-  eyeMode: EyeMode;
-  tongueOpen: number;
-  sideMix: number;
-  torsoAlpha: number;
-  collarVis: number;
-  clipBehindDesk: boolean;
-  textAlpha: number;
-  textScale: number;
-  textWobble: number;
-  sparkAlpha: number;
-}
-
-function poseAt(t: number): EntrancePose {
-  let chairDy = 0;
-  let chairRotDeg = 0;
-  let pawLift = 0;
-  let pawAlpha = 1;
-  let dropY = 148;
-  let scaleX = 1;
-  let scaleY = 1;
-  let earSquish = 0;
-  let earPop = 0;
-  let eyeMode: EyeMode = 'open';
-  let tongueOpen = 0;
-  let sideMix = 0;
-  let torsoAlpha = 0;
-  let collarVis = 0;
-
-  let textAlpha = 0;
-  let textScale = 0.5;
-  let textWobble = 0;
-  let sparkAlpha = 0;
-
-  if (t < 400) {
-    // #0–#3：藏在键盘后轻轻晃动两次，椅背随之窸窣微动。
-    const w1 = bell(t, 0, 60, 175);
-    const w2 = bell(t, 195, 255, 375);
-    chairRotDeg = (w1 - w2) * 2.6;
-    chairDy = -(w1 + w2 * 0.95) * 2.5;
-  } else if (t < 770) {
-    // #4–#6：双爪扒上键盘后沿 -> 高举伸爪 -> 压回边缘蓄力 180ms。
-    if (t < 500) {
-      pawLift = mix(0, 0.36, easeOutCubic((t - 400) / 100));
-    } else if (t < 590) {
-      pawLift = mix(0.36, 1.0, easeOutBack((t - 500) / 90, 1.3));
-    } else {
-      const drop = easeOutCubic((t - 590) / 85);
-      pawLift = mix(1.0, 0.38, drop);
-      chairDy = 2.0 * drop;
-    }
-  } else if (t < 950) {
-    // #7–#8：头顶探出，接着挤出一半、耳朵压扁、眯起 > < 眼用力顶出。
-    pawLift = 0.40;
-    earSquish = 1;
-    eyeMode = 'squint';
-    if (t < 860) {
-      const p = easeOutCubic((t - 770) / 90);
-      dropY = mix(132, 86, p);
-      chairDy = mix(2.0, 0.8, p);
-    } else {
-      const p = easeOutCubic((t - 860) / 90);
-      dropY = mix(86, 40, p);
-      scaleX = 1.03;
-      scaleY = 0.96;
-    }
-  } else if (t < 1_220) {
-    // #9–#11：弹性冲顶「粗现」+ 吐粉舌 -> 压扁落位睁圆眼 -> 轻回弹站稳。
-    pawLift = 0.38;
-    earPop = bell(t, 970, 1_020, 1_140);
-    if (t < 1_040) {
-      const p = easeOutBack((t - 950) / 90, 1.4);
-      dropY = mix(40, -10, p);
-      scaleX = mix(1.03, 0.96, clamp((t - 950) / 90));
-      scaleY = mix(0.96, 1.06, clamp((t - 950) / 90));
-      earSquish = 1 - easeOutCubic((t - 950) / 65);
-      eyeMode = 'squint';
-      tongueOpen = easeOutCubic((t - 950) / 60);
-      collarVis = smoothStep((t - 950) / 70);
-    } else if (t < 1_130) {
-      const p = smoothStep((t - 1_040) / 90);
-      dropY = mix(-10, 4, p);
-      scaleX = mix(0.96, 1.035, p);
-      scaleY = mix(1.06, 0.965, p);
-      tongueOpen = 1;
-      collarVis = 1;
-    } else {
-      const p = smoothStep((t - 1_130) / 90);
-      dropY = mix(4, 0, p);
-      scaleX = mix(1.035, 1.0, p);
-      scaleY = mix(0.965, 1.0, p);
-      tongueOpen = 1;
-      collarVis = 1;
-    }
-  } else if (t < 2_300) {
-    // #12–#23：开心停留并在 #14（1400ms）、#16（1585ms）完成招牌双眨眼。
-    pawLift = 0.38;
-    const breath = Math.sin((t - 1_220) * 0.0055);
-    dropY = breath * 0.9;
-    scaleX = 1 + breath * 0.006;
-    scaleY = 1 - breath * 0.006;
-    tongueOpen = 1;
-    collarVis = 1;
-    const blink1 = t >= 1_400 && t < 1_495;
-    const blink2 = t >= 1_585 && t < 1_680;
-    eyeMode = blink1 || blink2 ? 'blink' : 'open';
-  } else {
-    // 2300–3000ms：收舌、收爪、头部从正脸平滑转回正常 3/4 待机坐姿。
-    const p = clamp((t - 2_300) / (entranceMs - 2_300));
-    dropY = 0;
-    tongueOpen = 1 - smoothStep(p / 0.42);
-    sideMix = smoothStep((p - 0.1) / 0.72);
-    collarVis = 1;
-    pawLift = mix(0.38, 0, easeInCubic(p / 0.42));
-    pawAlpha = 1 - smoothStep((p - 0.22) / 0.26);
-    torsoAlpha = smoothStep((p - 0.22) / 0.48);
-  }
-
-  // 「粗现」在 #9 弹出，随原图节奏轻微手绘抖动，收尾阶段淡出。
-  if (t >= 950 && t < 2_620) {
-    if (t < 1_100) {
-      const p = clamp((t - 950) / 150);
-      textScale = easeOutBack(p, 2.2);
-      textAlpha = smoothStep(p / 0.35);
-    } else if (t < 2_300) {
-      textScale = 1;
-      textAlpha = 1;
-    } else {
-      const out = smoothStep((t - 2_300) / 320);
-      textScale = mix(1, 0.9, out);
-      textAlpha = 1 - out;
-    }
-    textWobble = Math.floor((t - 950) / 180) % 2;
-    sparkAlpha = bell(t, 950, 1_020, 1_220);
-  }
-
-  return {
-    chairDy, chairRotDeg,
-    pawLift, pawAlpha,
-    dropY, scaleX, scaleY, earSquish, earPop,
-    eyeMode, tongueOpen, sideMix, torsoAlpha, collarVis,
-    clipBehindDesk: t < 2_350,
-    textAlpha, textScale, textWobble, sparkAlpha,
-  };
-}
-
-export function drawEntrance(
-  ctx: CanvasRenderingContext2D,
-  elapsedMs: number,
-  character: Character,
-  workstation: Workstation,
-): void {
-  const pose = poseAt(clamp(elapsedMs, 0, entranceMs));
-  const isBubu = character === '布布';
-
-  // 1. 转椅：开场窸窣晃动时随小熊一起微摆。
-  const chairCamera = pose.chairDy !== 0 || pose.chairRotDeg !== 0
-    ? new DOMMatrix()
-      .translate(chairPivot.x, chairPivot.y + pose.chairDy * 2)
-      .rotate(pose.chairRotDeg)
-      .translate(-chairPivot.x, -chairPivot.y)
-    : undefined;
-  drawSceneChair(ctx, character, chairCamera ? { camera: chairCamera } : undefined);
-
-  // 2. 钻出阶段的躯干与项圈（键盘后方图层）。
-  let bodyPaths: Path2D[] = [];
+function drawSmileMouth(ctx: CanvasRenderingContext2D, mouth: MouthSpec, rotRad: number): void {
+  const [x, y, w] = mouth;
+  const hw = w * 0.5;
   ctx.save();
-  if (pose.clipBehindDesk) clipAboveKeyboard(ctx, -0.5);
-  ctx.transform(bearToScene.a, bearToScene.b, bearToScene.c, bearToScene.d, bearToScene.e, bearToScene.f);
-  ctx.fillStyle = colors[character].fur;
+  ctx.translate(x, y);
+  ctx.rotate(rotRad);
   ctx.strokeStyle = ink;
-  ctx.lineWidth = outlineWidth;
+  ctx.lineWidth = 3.0;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-hw, -1.2);
+  ctx.bezierCurveTo(-hw * 0.82, 2.7, -hw * 0.24, 2.7, 0, -1.0);
+  ctx.bezierCurveTo(hw * 0.24, 2.7, hw * 0.82, 2.7, hw, -1.2);
+  ctx.stroke();
+  ctx.restore();
+}
 
-  if (pose.torsoAlpha > 0.01) {
-    bodyPaths = drawRestingTorsoAndPaw(ctx, character, pose.torsoAlpha);
-  }
-  if (pose.torsoAlpha < 0.99) {
-    const entranceTorso = new Path2D();
-    entranceTorso.moveTo(74, 144);
-    entranceTorso.bezierCurveTo(64, 155, 62, 173, 66, 188);
-    entranceTorso.lineTo(178, 188);
-    entranceTorso.bezierCurveTo(182, 173, 180, 155, 170, 144);
-    entranceTorso.closePath();
+function drawSimpleTorsoGif(
+  ctx: CanvasRenderingContext2D,
+  character: Character,
+  head: ShowHeadData,
+  collarOpacity: number,
+): Path2D {
+  const { cx, cy } = head;
+  const { fur } = colors[character];
+  const m = new DOMMatrix()
+    .translate(cx, cy)
+    .scale(1.06, 1.04)
+    .translate(-121.5, -88);
 
-    const torsoTransform = new DOMMatrix()
-      .translate(122, 145 + pose.dropY)
-      .scale(pose.scaleX, pose.scaleY)
-      .translate(-122, -145);
+  const rawTorso = new Path2D();
+  // 肩线一直延伸到下巴里面，避免裁剪布布的下颌时留下细缝。
+  rawTorso.moveTo(79, 134);
+  rawTorso.bezierCurveTo(69, 148, 68, 178, 72, 206);
+  rawTorso.lineTo(172, 206);
+  rawTorso.bezierCurveTo(176, 178, 174, 148, 164, 134);
+  rawTorso.closePath();
 
+  const torsoInGif = new Path2D();
+  torsoInGif.addPath(rawTorso, m);
+
+  ctx.save();
+  ctx.fillStyle = fur;
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = gifStroke;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.fill(torsoInGif);
+  ctx.stroke(torsoInGif);
+
+  if (character === '一二' && collarOpacity > 0) {
     ctx.save();
-    ctx.globalAlpha *= 1 - pose.torsoAlpha;
-    ctx.transform(torsoTransform.a, torsoTransform.b, torsoTransform.c, torsoTransform.d, torsoTransform.e, torsoTransform.f);
-    ctx.fill(entranceTorso);
-    ctx.stroke(entranceTorso);
-    ctx.restore();
-
-    const transformedTorso = new Path2D();
-    transformedTorso.addPath(entranceTorso, torsoTransform);
-    bodyPaths.push(transformedTorso);
-  }
-
-  if (!isBubu && pose.collarVis > 0.01) {
-    ctx.save();
-    ctx.globalAlpha *= pose.collarVis;
-    ctx.translate(120, 150 + pose.dropY);
-    ctx.scale(pose.scaleX, pose.scaleY);
-    ctx.translate(-120, -150);
-    ctx.translate(mix(6, 0, pose.sideMix), 0);
+    ctx.globalAlpha *= collarOpacity;
+    ctx.transform(m.a, m.b, m.c, m.d, m.e, m.f);
     ctx.fillStyle = ink;
+    // 领结上沿藏在下巴描边下方。
+    const chinY = (head.segs[7][5] - m.f) / m.d;
+    ctx.translate(0, Math.min(0, chinY - 152));
     ctx.fill(collar);
     ctx.restore();
   }
   ctx.restore();
 
-  // 3. 键盘与鼠标：固定在前景，支持出场期间按键帽仍实时响应。
-  drawWorkstation(ctx, workstation, character);
+  return torsoInGif;
+}
 
-  // 4. 头部：钻出期严格裁在键盘后沿上方，落座后与 bearScene.ts 绘制层级一致。
+function eyeCenterOf(eye: EyeSpec | null): Pt | null {
+  if (!eye) return null;
+  if (eye.k === 'arc') return [(eye.p[0] + eye.p[4]) * 0.5, (eye.p[1] + eye.p[5]) * 0.5];
+  return [eye.p[0], eye.p[1]];
+}
+
+function drawExactShowHead(
+  ctx: CanvasRenderingContext2D,
+  character: Character,
+  head: ShowHeadData,
+  torsoInGif: Path2D | null,
+  strokeW = gifStroke,
+  returning = 0,
+): void {
+  const isBubu = character === '布布';
+  const { fur, blush } = colors[character];
+  const paths = segmentsToHeadPaths(head.segs);
+  const ears = isBubu ? head.bEars : head.yEars;
+
   ctx.save();
-  if (pose.clipBehindDesk) clipAboveKeyboard(ctx, -0.5);
-  ctx.transform(bearToScene.a, bearToScene.b, bearToScene.c, bearToScene.d, bearToScene.e, bearToScene.f);
   ctx.strokeStyle = ink;
-  ctx.lineWidth = outlineWidth;
+  ctx.lineWidth = strokeW;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  const headTransform = new DOMMatrix()
-    .translate(120, 145 + pose.dropY)
-    .scale(pose.scaleX, pose.scaleY)
-    .translate(-120, -145);
-  ctx.transform(headTransform.a, headTransform.b, headTransform.c, headTransform.d, headTransform.e, headTransform.f);
-
-  const paths = isBubu ? bubuHead : bubuHeadWhileRubbing(pose.sideMix);
-  const baseLeftEarX = mix(69, isBubu ? 66 : 67, pose.sideMix);
-  const baseRightEarX = mix(175, 173, pose.sideMix);
-  const leftEarX = mix(baseLeftEarX, 55, pose.earSquish);
-  const leftEarY = mix((isBubu ? 40 : 41) - pose.earPop * 3.5, 59, pose.earSquish);
-  const rightEarX = mix(baseRightEarX, 189, pose.earSquish);
-  const rightEarY = mix((isBubu ? 40 : mix(41, 40, pose.sideMix)) - pose.earPop * 3.5, 59, pose.earSquish);
-  const leftEarTilt = mix(-0.32, -0.95, pose.earSquish);
-  const rightEarTilt = mix(mix(0.32, 0.35, pose.sideMix), 0.95, pose.earSquish);
-  const earSqX = mix(1, 0.78, pose.earSquish);
-  const earSqY = mix(1, 1.12, pose.earSquish);
-
-  if (isBubu) {
-    drawBubuEar(ctx, leftEarX, leftEarY, leftEarTilt, earSqX, earSqY);
-    drawBubuEar(ctx, rightEarX, rightEarY, rightEarTilt, earSqX, earSqY);
-  } else {
-    drawYierEar(ctx, leftEarX, leftEarY, mix(15.6, 15.2, pose.sideMix), 15.8, leftEarTilt, earSqX, earSqY);
-    if (pose.sideMix < 0.5) {
-      drawYierEar(ctx, rightEarX, rightEarY, 15.6, 15.8, rightEarTilt, earSqX, earSqY);
+  if (ears) {
+    for (const ear of ears) {
+      if (ear[5]) continue;
+      if (isBubu) drawFarBubuEar(ctx, ear, strokeW, returning);
+      else drawYierEar(ctx, ear);
     }
   }
 
-  ctx.fillStyle = colors[character].fur;
+  // 头部填色 + 腮红
+  ctx.fillStyle = fur;
   ctx.fill(paths.outline);
 
   ctx.save();
   ctx.clip(paths.outline);
-  ctx.fillStyle = colors[character].blush;
-  oval(
-    ctx,
-    mix(72.5, 56.5, pose.sideMix),
-    mix(129.5, 128, pose.sideMix),
-    mix(14.5, 14.2, pose.sideMix),
-    mix(14.7, 14.8, pose.sideMix),
-    mix(0, -0.19, pose.sideMix),
-  );
-  oval(
-    ctx,
-    mix(171.5, 155.5, pose.sideMix),
-    mix(129.5, 130.5, pose.sideMix),
-    mix(14.5, 14.7, pose.sideMix),
-    mix(14.7, 14.6, pose.sideMix),
-  );
+  ctx.fillStyle = blush;
+  if (head.lb) oval(ctx, head.lb[0], head.lb[1], head.lb[2], head.lb[3]);
+  if (head.rb) oval(ctx, head.rb[0], head.rb[1], head.rb[2], head.rb[3]);
   ctx.restore();
 
   if (isBubu) {
     ctx.save();
-    if (pose.sideMix > 0.5) ctx.clip(bubuHeadStrokeClip, 'evenodd');
+    // 转头时耳根分隔线逐渐退到耳廓内沿，与常规坐姿的描边裁剪衔接。
+    if (returning > 0 && ears) {
+      const [x, y, rx, ry, tilt] = ears[1];
+      const clip = new Path2D();
+      clip.rect(-60, -60, 380, 380);
+      const ear = new Path2D();
+      ear.ellipse(x, y, rx - 3 / gifScale, ry - 3 / gifScale, tilt, 0, 2 * Math.PI);
+      ctx.save();
+      ctx.clip(ear);
+      ctx.globalAlpha *= 1 - smoothStep(returning);
+      ctx.stroke(paths.cheeks);
+      ctx.restore();
+      clip.addPath(ear);
+      ctx.clip(clip, 'evenodd');
+    }
     ctx.stroke(paths.cheeks);
-    if (bodyPaths.length > 0) {
-      const toHead = headTransform.inverse();
-      for (const body of bodyPaths) {
-        const outside = new Path2D();
-        outside.rect(0, 0, 240, 220);
-        outside.addPath(body, toHead);
-        ctx.clip(outside, 'evenodd');
-      }
+
+    // show 中下巴整段可见，转回坐姿时再淡去与躯干重叠的部分。
+    if (torsoInGif && returning > 0) {
+      ctx.save();
+      ctx.clip(torsoInGif);
+      ctx.globalAlpha *= 1 - returning;
+      ctx.stroke(paths.chin);
+      ctx.restore();
+      const outside = new Path2D();
+      outside.rect(-60, -60, 380, 380);
+      outside.addPath(torsoInGif);
+      ctx.clip(outside, 'evenodd');
     }
     ctx.stroke(paths.chin);
     ctx.restore();
   } else {
     ctx.stroke(paths.outline);
-    if (pose.sideMix >= 0.5) {
-      drawYierEar(ctx, rightEarX, rightEarY, mix(15.6, 16.6, pose.sideMix), mix(15.8, 16.1, pose.sideMix),
-        rightEarTilt, earSqX, earSqY);
+  }
+  if (ears) {
+    for (const ear of ears) {
+      if (!ear[5]) continue;
+      if (isBubu) drawNearBubuEar(ctx, showNearEar(ear, !!torsoInGif), strokeW);
+      else drawYierEar(ctx, ear);
     }
   }
 
-  // 五官：正脸（+11）平滑过渡到正常待机视线。
+  // 一二回正时，近耳从头廓外沿逐渐转到脸前。
+  if (!isBubu && ears && returning > 0) {
+    const [x, y, rx, ry, tilt] = ears[1];
+    const front = smoothStep((returning - 0.2) / 0.8);
+    drawYierEar(ctx, [x + rx * 0.5 * (1 - front), y - ry * 0.75 * (1 - front),
+      rx * front, ry * front, tilt, true]);
+  }
+
+  // 眼睛与嘴巴
+  if (head.le) drawEyeSpec(ctx, head.le);
+  if (head.re) drawEyeSpec(ctx, head.re);
+
+  const lc = eyeCenterOf(head.le);
+  const rc = eyeCenterOf(head.re);
+  const mouthRot = lc && rc ? clamp(Math.atan2(rc[1] - lc[1], rc[0] - lc[0]), -0.22, 0.22) : 0;
+
+  if (head.m && head.t) {
+    drawTongueMouth(ctx, head.m, head.t, mouthRot);
+  } else if (head.m) {
+    drawSmileMouth(ctx, head.m, mouthRot);
+  }
+
+  ctx.restore();
+}
+
+// 计算阶段二/三左侧在场人物在自身键鼠上的轻快敲键动作（局部坐标系完全等同常规 600 × 500 场景）
+function buildHostShrunkSceneTyping(
+  host: Character,
+  workstation: Workstation,
+  settleP: number,
+  typingMs: number,
+): {
+  leftPaw: PawMotion | null;
+  rightPaw: PawMotion | null;
+  workstation: Workstation;
+  gaze: { x: number; y: number } | undefined;
+} {
+  const { keyboardLayout: layout, devicesFacePet: reverse } = workstation;
+  const pawReach = smoothStep((settleP - 0.73) / 0.27);
+
+  if (pawReach <= 0.01) {
+    return {
+      leftPaw: null,
+      rightPaw: null,
+      workstation,
+      gaze: undefined,
+    };
+  }
+
+  const pressed = new Map<KeyPlacement, number>(workstation.pressDepths);
+  const isBubu = host === '布布';
+
+  const samplePaw = (isLeft: boolean): PawMotion => {
+    const codes: readonly string[] = isLeft !== reverse ? HOST_NEAR_KEYS : HOST_FAR_KEYS;
+    const offset = isLeft !== isBubu ? 0 : typingBeatMs / 2;
+    const active = Math.max(0, typingMs - offset);
+    const step = Math.floor(active / typingBeatMs);
+    const phase = active - step * typingBeatMs - 110;
+    const currKey = keyForCode(codes[step % codes.length], layout) ?? keyForCode('KeyF', layout)!;
+    const depth = typingMs > 0 ? bell(phase, -36, 0, 68) * pawReach : 0;
+    const strike = typingMs > 0 ? plateau(phase, -108, -36, 68, 136) : 0;
+    const aim = keyPoint(currKey, depth, reverse, layout);
+
+    if (typingMs > 0 && step > 0 && phase < -36) {
+      const prevKey = keyForCode(codes[(step - 1) % codes.length], layout) ?? currKey;
+      const from = keyPoint(prevKey, 0, reverse, layout);
+      const travel = smoothStep((phase + 110) / 74);
+      aim.x = mix(from.x, aim.x, travel);
+      aim.y = mix(from.y, aim.y, travel);
+    }
+    if (depth > 0.01) {
+      pressed.set(currKey, Math.max(pressed.get(currKey) ?? 0, depth));
+    }
+    return {
+      aim,
+      swing: pawReach * (0.78 + 0.22 * strike),
+      pressDepth: depth,
+    };
+  };
+
+  const leftPaw = samplePaw(true);
+  const rightPaw = samplePaw(false);
+  const gaze = {
+    x: pawReach * (6 + 3.5 * Math.sin(typingMs / 160)),
+    y: pawReach * 3.5,
+  };
+
+  return {
+    leftPaw,
+    rightPaw,
+    workstation: { ...workstation, pressDepths: pressed },
+    gaze,
+  };
+}
+
+// 用最后一帧露出的五官向常规坐姿回正。被前景挡住的右眼、嘴和腮红从一开始就画在后面。
+function drawReturningHost(ctx: CanvasRenderingContext2D, host: Character, p: number): void {
+  const h = SHOW_ENTRANCE_FRAMES[SHOW_ENTRANCE_FRAMES.length - 1].host;
+  const dx = h.cx - SHOW_ENTRANCE_FRAMES[0].host.cx;
+  const dy = h.cy - SHOW_ENTRANCE_FRAMES[0].host.cy;
+  drawSceneChair(ctx, host, {
+    camera: new DOMMatrix().translate(dx * gifScale * 1.1 * (1 - p), dy * gifScale * 0.7 * (1 - p)),
+  });
+  const bubu = host === '布布';
+  const target = bubu ? bubuHeadSegments : sideHeadSegments;
+  const inverse = gifToBear.inverse();
+  const x = (v: number) => v * inverse.a + inverse.e;
+  const y = (v: number) => v * inverse.d + inverse.f;
+  const size = (v: number) => v / gifScale;
+  const ears = bubu ? h.bEars! : h.yEars!;
+  const ear = (index: 0 | 1, ex: number, ey: number, rx: number, ry: number, tilt: number): EarSpec => {
+    const e = ears[index];
+    return [mix(e[0], x(ex), p), mix(e[1], y(ey), p), mix(e[2], size(rx), p), mix(e[3], size(ry), p),
+      mix(e[4], tilt, p), false];
+  };
+  const pair = [ear(0, bubu ? 66 : 67, bubu ? 40 : 41, bubu ? 16 : 15.2, bubu ? 16.5 : 15.8, -0.32),
+    ear(1, 173, 40, bubu ? 16 : 16.6, bubu ? 16.5 : 16.1, 0.35)] as const;
+  const cx = mix(h.cx, x(121.5), p);
+  const cy = mix(h.cy, y(88), p);
+  const eye = h.le!.p;
+  const gaze = smoothStep((p - 0.38) / 0.62);
+  const head: ShowHeadData = {
+    ...h, cx, cy, bEars: pair, yEars: pair,
+    segs: h.segs.map((seg, i) => seg.map((v, j) => mix(v, (j % 2 ? y : x)(target[i][j]), p))),
+    le: { k: 'oval', p: [mix(eye[0], x(84.5), gaze), mix(eye[1], y(108.5), gaze), mix(eye[2], size(6.9), p), mix(eye[3], size(7.2), p)] },
+    re: { k: 'oval', p: [cx + size(16), cy + size(21.5), size(7.1), size(7.2)] },
+    m: [cx - size(10.5), cy + size(26.5), size(16)],
+    lb: [mix(h.lb![0], x(56.5), p), mix(h.lb![1], y(128), p), mix(h.lb![2], size(14.2), p), mix(h.lb![3], size(14.8), p)],
+    rb: [cx + size(34), cy + size(42.5), size(14.7), size(14.6)],
+  };
   ctx.save();
-  ctx.translate(mix(11, 0, pose.sideMix), 0);
-  ctx.fillStyle = ink;
-  ctx.strokeStyle = ink;
-  const leftEyeY = mix(109, 108.5, pose.sideMix);
-  const rightEyeY = mix(109, 109.5, pose.sideMix);
-
-  if (pose.eyeMode === 'squint') {
-    ctx.lineWidth = 3.2;
-    ctx.beginPath();
-    ctx.moveTo(79, leftEyeY - 5);
-    ctx.lineTo(90, leftEyeY);
-    ctx.lineTo(79, leftEyeY + 5);
-    ctx.moveTo(143, rightEyeY - 5);
-    ctx.lineTo(132, rightEyeY);
-    ctx.lineTo(143, rightEyeY + 5);
-    ctx.stroke();
-  } else if (pose.eyeMode === 'blink') {
-    ctx.beginPath();
-    appendRoundRect(ctx, 76.5, leftEyeY - 1.8, 16, 3.6, 1.8);
-    appendRoundRect(ctx, 129.5, rightEyeY - 1.8, 16, 3.6, 1.8);
-    ctx.fill();
-  } else {
-    oval(ctx, 84.5, leftEyeY, mix(7, 6.9, pose.sideMix), 7.2);
-    oval(ctx, 137.5, rightEyeY, mix(7, 7.1, pose.sideMix), 7.2);
-  }
-
-  ctx.lineWidth = 2.9;
-  if (pose.tongueOpen > 0.02) {
-    const height = 12.2 * pose.tongueOpen;
-    const width = 6.2;
-    ctx.beginPath();
-    ctx.moveTo(111 - width, 114.8);
-    ctx.bezierCurveTo(111 - width, 114.8 + height, 111 + width, 114.8 + height, 111 + width, 114.8);
-    ctx.closePath();
-    ctx.fillStyle = '#f2959d';
-    ctx.fill();
-    ctx.lineWidth = 2.7;
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(102.5, 112.5);
-    ctx.bezierCurveTo(103.8, 117.2, 109, 117.2, 111, 112.8);
-    ctx.bezierCurveTo(113, 117.2, 118.2, 117.2, 119.5, 112.5);
-    ctx.stroke();
-  } else {
-    ctx.stroke(smile);
-  }
+  clipAboveKeyboard(ctx, -0.5);
+  ctx.transform(gifToScene.a, 0, 0, gifToScene.d, gifToScene.e, gifToScene.f);
+  const torso = drawSimpleTorsoGif(ctx, host, head, p);
+  drawExactShowHead(ctx, host, head, torso, mix(gifStroke, size(outlineWidth), p), p);
   ctx.restore();
+}
+
+// 双人镜头围绕左侧整组工位缩放，收尾时沿原来的路径回到待机。
+function applyHostCamera(ctx: CanvasRenderingContext2D, amount: number): void {
+  const scale = mix(1, HOST_GROUP_END_SCALE, amount);
+  ctx.translate(HOST_GROUP_END_TX * amount, HOST_GROUP_END_TY * amount);
+  ctx.scale(scale, scale);
+}
+
+function drawGuestExit(
+  ctx: CanvasRenderingContext2D, host: Character, guest: Character, workstation: Workstation, ms: number,
+): void {
+  const { motion, visible, slide, zoom } = guestExitPoseAt(ms);
+  const { brace, tremble, kick } = motion;
+  ctx.save();
+  applyHostCamera(ctx, 1 - zoom);
+  drawBearScene(ctx, null, null, workstation, host, 'left', { x: 0, y: 0, amount: 0 }, null);
   ctx.restore();
 
-  // 5. 扒在键盘后沿的两只小爪，放在键盘前景上方。
-  drawRimPaws(ctx, character, pose.pawLift, pose.pawAlpha);
+  // 保留右侧的笔记本和鼠标，只复用下班时的人物、椅子和蹬桌节拍。
+  if (zoom === 1) return;
+  if (visible) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, scene.width, 393);
+    ctx.clip();
+    // 缩小后的原画右边界在画布内，蹬出后继续向右滑行，避免半张脸停在画面中间。
+    ctx.translate(seatSpacing + slide, 0);
+    applyHostCamera(ctx, 1);
+    drawExitingBear(ctx, motion, guest, workstation, 'desk');
+    ctx.restore();
+  }
 
-  // 6. 左上角手绘「粗现」字样。
-  drawCuxianText(ctx, pose.textScale, pose.textAlpha, pose.textWobble, pose.sparkAlpha);
+  ctx.save();
+  // 笔记本和左侧键盘使用同一个镜头，右工位随拉近移出画幅。
+  applyHostCamera(ctx, 1 - zoom);
+  ctx.scale(1 / HOST_GROUP_END_SCALE, 1 / HOST_GROUP_END_SCALE);
+  ctx.translate(-HOST_GROUP_END_TX + 52 * zoom, -HOST_GROUP_END_TY);
+  ctx.translate(414 - 7 * kick - brace + tremble, 391 + 10 * kick + brace + 0.4 * tremble);
+  ctx.rotate(-0.055 * kick);
+  ctx.translate(-414, -391);
+  drawRestingLaptop(ctx, guest, 'deck');
+  drawRestingLaptop(ctx, guest, 'screen');
+  ctx.restore();
+}
+
+export function drawEntrance(
+  ctx: CanvasRenderingContext2D,
+  elapsedMs: number,
+  host: Character,
+  workstation: Workstation,
+  review = false,
+): void {
+  const extra = review ? reviewMs : 0;
+  const t = clamp(elapsedMs, 0, entranceMs + extra);
+  // 当前选中的角色留在左边，钻出并在击掌后离开的是同伴。
+  const guest = partnerOf(host);
+  if (t >= guestExitStartMs + extra) {
+    drawGuestExit(ctx, host, guest, workstation, t - guestExitStartMs - extra);
+    return;
+  }
+
+  // === 阶段一（0–3870ms）：逐帧还原 show.gif 头部动态与钻出动作（无爱心与文字） ===
+  if (t < showPhaseMs) {
+    const f = frameIndexAt(t);
+    const frameData = SHOW_ENTRANCE_FRAMES[f];
+
+    const chairDx = (frameData.host.cx - SHOW_ENTRANCE_FRAMES[0].host.cx) * gifScale * 0.55;
+    const chairDy = (frameData.host.cy - SHOW_ENTRANCE_FRAMES[0].host.cy) * gifScale * 0.35;
+    const chairCamera = (Math.abs(chairDx) > 0.05 || Math.abs(chairDy) > 0.05)
+      ? new DOMMatrix()
+        .translate(chairPivot.x + chairDx * 2, chairPivot.y + chairDy * 2)
+        .translate(-chairPivot.x, -chairPivot.y)
+      : undefined;
+    drawSceneChair(ctx, host, chairCamera ? { camera: chairCamera } : undefined);
+
+    ctx.save();
+    clipAboveKeyboard(ctx, -0.5);
+    ctx.transform(
+      gifToScene.a, gifToScene.b, gifToScene.c,
+      gifToScene.d, gifToScene.e, gifToScene.f,
+    );
+
+    const h = frameData.host;
+    const torso = drawSimpleTorsoGif(ctx, host, h, f < 10 ? 1 : 0);
+    drawExactShowHead(ctx, host, h, torso);
+
+    if (frameData.emerger) {
+      drawExactShowHead(ctx, guest, frameData.emerger, null);
+    }
+    ctx.restore();
+
+    drawWorkstation(ctx, workstation, host);
+    return;
+  }
+
+  if (t >= highFiveStartMs + extra) {
+    const lastBeat = buildHostShrunkSceneTyping(host, workstation, 1, highFiveStartMs + extra - showPhaseMs - settlePhaseMs);
+    drawHighFive(ctx, host, guest, workstation, t - highFiveStartMs - extra, lastBeat, review);
+    return;
+  }
+
+  // === 阶段二 & 三（3870–6600ms）：
+  // 1) 统一镜头拉远：在场人物与转椅、键鼠作为单一刚体整体向左侧缩小（人物与键鼠相对位置 100% 不变）；
+  // 2) 钻出人物坐转椅从原键盘后方滑向右侧工位，掀开闭合笔记本进入反转 work 动作。 ===
+  const afterShowMs = t - showPhaseMs;
+  const settleP = smoothStep(afterShowMs / settlePhaseMs);
+  const hostTypingMs = Math.max(0, afterShowMs - settlePhaseMs);
+
+  const cameraP = smoothStep(afterShowMs / WORK_CAMERA_SETTLE_MS);
+  const hostScene = buildHostShrunkSceneTyping(host, workstation, settleP, hostTypingMs);
+  // 转椅滑出键盘范围后，左侧角色再伸手敲键。
+  const returnMs = 420;
+  const splitHostKeyboard = afterShowMs < returnMs;
+
+  ctx.save();
+  applyHostCamera(ctx, cameraP);
+  if (splitHostKeyboard) {
+    drawReturningHost(ctx, host, smoothStep(afterShowMs / returnMs));
+  } else {
+    drawBearScene(ctx, hostScene.leftPaw, hostScene.rightPaw, hostScene.workstation, host, 'left',
+      { x: 0, y: 0, amount: 0 }, null, undefined, 1, null, false, hostScene.gaze);
+  }
+  ctx.restore();
+
+  if (review && t >= highFiveStartMs) {
+    drawEntranceThink(ctx, guest, t - highFiveStartMs);
+    return;
+  }
+  const last = SHOW_ENTRANCE_FRAMES[SHOW_ENTRANCE_FRAMES.length - 1];
+  drawEmergerMirroredWork(ctx, guest, last.emerger!, gifToScene, afterShowMs);
+
+  if (splitHostKeyboard) {
+    ctx.save();
+    applyHostCamera(ctx, cameraP);
+    drawWorkstation(ctx, hostScene.workstation, host);
+    ctx.restore();
+  }
 }

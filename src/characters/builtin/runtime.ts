@@ -9,7 +9,7 @@ import { drawCheekRubFrame } from '../../cheekRub';
 import { drawCharacterSwitch, switchHoldUntil } from '../../characterSwitch';
 import { smoothStep } from '../../drawUtils';
 import { BEIHAI_BEAR_MODEL_ID, EARPODS_MODEL_ID, resolveAirPodsMaxColor, resolveBeihaiBearColor } from '../../accessories';
-import { drawEntrance, entranceMs } from '../../entrance';
+import { drawEntrance, entranceHoldUntil } from '../../entrance';
 import { drawExit, exitHoldUntil, exitMs } from '../../exit';
 import { drawOverEarTransitionFrame, drawEarPodsTransitionFrame } from '../../headphones';
 import { drawHeadStackFrame } from '../../headStack';
@@ -63,6 +63,7 @@ export function createBuiltinPackRuntime(): PackRuntime {
   function transitionHoldUntil(transition: MemberTransitionFrame): number {
     if (transition.kind === 'handoff') return switchHoldUntil(transition.elapsedMs);
     if (transition.kind === 'exit') return exitHoldUntil(transition.elapsedMs);
+    if (transition.kind === 'entrance') return entranceHoldUntil(transition.elapsedMs, transition.review);
     return 0;
   }
 
@@ -79,7 +80,7 @@ export function createBuiltinPackRuntime(): PackRuntime {
         return [];
       }
       if (frame.transition.kind === 'entrance') {
-        drawEntrance(ctx, Math.min(frame.transition.elapsedMs, entranceMs), character, workstation);
+        drawEntrance(ctx, frame.transition.elapsedMs, character, workstation, frame.transition.review);
         return [];
       }
       const from = builtinMemberToLegacyCharacter(frame.transition.fromMemberId);

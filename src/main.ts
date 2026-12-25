@@ -61,6 +61,7 @@ import { aiAnimations, isAiAction, isTeamAction, resolveAiAction, type AiAction 
 import { actionRequiresHeadphonesOff, HeadphoneController } from './headphoneState';
 import { MusicMotion, musicPose } from './musicMotion';
 import { watchTeam } from './aiTeam';
+import { canReviewAt, reviewMs } from './entranceMotion';
 
 // 按键进度从 0 到 1。重敲时只需抬到接触点上方，不必整只爪子收回。
 const contactProgress = 0.75;
@@ -587,6 +588,7 @@ async function startBearScene(
   }
 
   const restoreExternal = startupSelection && startupSelection.packId !== BUILTIN_PACK_ID;
+  let entranceReview = false;
   let entranceStartedAt: number | null = isHidden() || restoreExternal || !actionRegistry.planEntrance().animate
     ? null : performance.now();
   headphones.initFromPreference(
@@ -1206,9 +1208,9 @@ async function startBearScene(
     }
     if (entranceStartedAt !== null) {
       const elapsed = now - entranceStartedAt;
-      if (elapsed < actionRegistry.planEntrance().durationMs) {
+      if (elapsed < actionRegistry.planEntrance().durationMs + (entranceReview ? reviewMs : 0)) {
         fishingFrameVisible = false;
-        const transition = { kind: 'entrance' as const, elapsedMs: elapsed, memberId: runtimeHost.memberId };
+        const transition = { kind: 'entrance' as const, elapsedMs: elapsed, memberId: runtimeHost.memberId, review: entranceReview };
         hitRegions = runtimeHost.draw(ctx, buildFrame({ transition }));
         holdUntil = entranceStartedAt + runtimeHost.transitionHoldUntil(transition);
         return;
@@ -1391,7 +1393,7 @@ async function startBearScene(
       return;
     }
     const label = exitStartedAt !== null || pendingExit ? `${character}正在蹬桌下班`
-      : entranceStartedAt !== null ? `${character}正在从键盘后粗现`
+      : entranceStartedAt !== null ? `${character}正在出场`
       : characterSwitch ? `${character}正在交接给${characterSwitch.to}`
       : headphones.phase === 'puttingOn' ? `${character}正在戴上耳机`
       : headphones.phase === 'takingOff' ? `${character}正在摘下耳机`
@@ -1407,6 +1409,7 @@ async function startBearScene(
   function endEntrance(now = performance.now()): void {
     if (entranceStartedAt === null) return;
     entranceStartedAt = null;
+    entranceReview = false;
     lastActivityAt = now;
     updateSceneLabel();
   }
@@ -1636,6 +1639,14 @@ async function startBearScene(
     const slot = isAiAction(requested) ? requested : undefined;
     const team = slot !== undefined && isTeamAction(slot);
     if (team !== (event.type === 'pet-ai-team-action')) return;
+    // 首次测试由 TeamSequence 判定。这里只为正在播放的内置双人出场接收一次。
+    if (slot === 'teamReview' && entranceStartedAt !== null && !entranceReview
+      && canReviewAt(performance.now() - entranceStartedAt) && !isHidden() && !pendingExit
+      && !reducedMotion.matches && !lowPowerMode && inputEnabled) {
+      entranceReview = true;
+      event.preventDefault();
+      return;
+    }
     const kind = slot ? resolveAiAction(slot) : requested;
     if (!kind || !isShortIdle(kind)) return;
     const now = performance.now();

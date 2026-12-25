@@ -281,11 +281,11 @@ window.addEventListener('load', () => {
     const desk = { mouse, keyboardLayout: '87', devicesFacePet: false, pressDepths: new Map() };
     try {
       if (native) proto.roundRect = undefined;
-      // Sample both eyelids mid-blink. The face alone would also pass an opacity check.
-      current.drawEntrance(ctx, 1450, '一二', desk);
-      for (const x of [260, 365]) {
-        const [red, , , alpha] = ctx.getImageData(x, 238, 1, 1).data;
-        if (!alpha || red > 128) throw new Error('Missing eye without roundRect at x=' + x);
+      // Sample both eyelids mid-blink (#02 at 480ms). The face alone would also pass an opacity check.
+      current.drawEntrance(ctx, 480, '一二', desk);
+      for (const [x, y] of [[246, 246], [364, 244]]) {
+        const [red, , , alpha] = ctx.getImageData(x, y, 1, 1).data;
+        if (!alpha || red > 128) throw new Error('Missing eye without roundRect at x=' + x + ',y=' + y);
       }
       for (const [part, x, y] of [['keyboard', 300, 410], ['mouse', mouse.x, mouse.y]]) {
         if (!ctx.getImageData(x, y, 1, 1).data[3]) throw new Error('Missing ' + part + ' without roundRect');

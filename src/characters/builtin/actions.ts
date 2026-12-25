@@ -1,3 +1,5 @@
+import { exitMs } from '../../exitMotion';
+import { entranceMs } from '../../entranceMotion';
 import { headStackDurationMs } from '../../headStackMotion';
 import type { ActionRegistration, Handoff } from '../types';
 import { BUILTIN_MEMBER_BUBU, BUILTIN_MEMBER_YIER } from './catalog';
@@ -5,8 +7,8 @@ import { BUILTIN_MEMBER_BUBU, BUILTIN_MEMBER_YIER } from './catalog';
 // Pure timing constants matching the builtin Canvas animations (DOM-free so
 // settings, menus, and Node tests can inspect builtin capabilities cleanly).
 export const BUILTIN_TIMINGS = Object.freeze({
-  entranceMs: 3_000,
-  exitMs: 2_700,
+  entranceMs,
+  exitMs,
   handoffMs: 4_720,
   idleDelayMs: 2 * 60_000,
   deepSleepIdleMs: 8 * 60_000,
@@ -157,7 +159,7 @@ const BUILTIN_SHARED_ACTIONS: readonly ActionRegistration[] = Object.freeze([
   }),
   Object.freeze({
     id: 'entrance',
-    label: '粗现',
+    label: '锵锵',
     triggers: Object.freeze([Object.freeze({ type: 'entrance' as const })]),
     behavior: Object.freeze({ kind: 'builtin' as const, handler: 'entrance', durationMs: BUILTIN_TIMINGS.entranceMs }),
   }),

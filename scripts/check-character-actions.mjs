@@ -28,6 +28,75 @@ const { BUILTIN_YIER_ACTIONS, BUILTIN_BUBU_ACTIONS, BUILTIN_HANDOFFS, BUILTIN_TI
 const { BUILTIN_PACK_ID, BUILTIN_MEMBER_YIER, BUILTIN_MEMBER_BUBU } = builtinCatalogMod;
 const { WARM_DEVICE_THEME, COOL_DEVICE_THEME } = deviceThemeMod;
 
+// Entrance keeps the typing interval, meets on the seventh pose of yes.gif and releases before idle.
+{
+  const { entranceMs, highFiveStartMs, highFiveFrameMs, highFivePoseAt, guestExitStartMs, guestExitPoseAt } =
+    await loadTsModule('src/entranceMotion.ts');
+  assert.equal(BUILTIN_TIMINGS.entranceMs, entranceMs);
+  assert.equal(highFiveStartMs, 6600);
+  const at = frame => highFivePoseAt(frame * highFiveFrameMs);
+  assert.equal(at(0).turn, 0);
+  assert.equal(at(0).slide, 0);
+  // The outer arm swings about the shoulder with the turn, before either arm lifts.
+  for (let i = 1; i <= 34; i++) {
+    assert(at(i / 10).turn > at((i - 1) / 10).turn);
+    assert.equal(at(i / 10).raise, 0);
+  }
+  assert.equal(at(3.4).turn, 1);
+  assert(at(2).slide > 0 && at(2).slide < 1);
+  for (const frame of [5, 6, 9, 11, 14]) assert.equal(at(frame).slide, 1);
+  assert.equal(at(5).raise, 1);
+  assert.equal(at(5).contact, 0);
+  for (const frame of [6, 7, 8, 9]) assert.equal(at(frame).contact, 1);
+  assert.equal(at(9).release, 0);
+  assert.equal(at(10).release, 1);
+  assert.equal(at(11).contact, 0);
+  assert.equal(at(6).flash, 1);
+  assert.equal(at(8).flash, 0);
+  // Return to both seats before the guest kicks off. Zoom only once the guest is out of frame.
+  assert.equal(at(14).returning, false);
+  assert.equal(at(16).behindDesk, true);
+  for (let f = 15; f <= 19; f++) {
+    assert(at(f).slide < at(f - 1).slide);
+    assert(at(f).turn < at(f - 1).turn);
+    assert.equal(at(f).raise + at(f).contact + at(f).lettering, 0);
+  }
+  const end = highFivePoseAt(guestExitStartMs - highFiveStartMs);
+  assert.equal(end.slide + end.turn + end.fold, 0);
+  assert.equal(entranceMs - guestExitStartMs, BUILTIN_TIMINGS.exitMs);
+  assert.equal(guestExitPoseAt(0).visible, true);
+  assert.equal(guestExitPoseAt(0).motion.kick, 0);
+  assert(guestExitPoseAt(1100).motion.kick > 0);
+  let prev = 0;
+  for (let t = 0; t <= BUILTIN_TIMINGS.exitMs; t += 10) {
+    const { visible, zoom } = guestExitPoseAt(t);
+    if (visible) assert.equal(zoom, 0);
+    assert(zoom >= prev && zoom <= 1);
+    prev = zoom;
+  }
+  assert.equal(prev, 1);
+}
+
+// The optional review only extends this entrance. The ordinary high five keeps its original clock.
+{
+  const { canReviewAt, reviewMs, reviewPoseAt, entranceMs, typingBeatMs } = await loadTsModule('src/entranceMotion.ts');
+  assert.equal(canReviewAt(4789), false);
+  assert.equal(canReviewAt(4790), true);
+  assert.equal(canReviewAt(6599), true);
+  assert.equal(canReviewAt(6600), false);
+  assert.equal(entranceMs + reviewMs, 12900);
+  assert.equal(reviewMs % typingBeatMs, 0);
+  for (const t of [0, reviewMs]) {
+    const pose = reviewPoseAt(t);
+    assert.equal(pose.amount + pose.chin + pose.brace + pose.blink, 0);
+  }
+  for (const t of [420, 620, 820, 1020, 1220, 1420]) {
+    const pose = reviewPoseAt(t);
+    assert.equal(pose.chin + pose.brace, 2);
+    assert.equal(pose.blink, Number(t === 820));
+  }
+}
+
 const { isAiAction, resolveAiAction, isTeamAction } = await loadTsModule('src/aiMotion.ts');
 const hasOwn = Object.hasOwn;
 try {

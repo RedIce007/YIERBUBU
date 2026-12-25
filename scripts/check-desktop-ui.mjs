@@ -287,8 +287,33 @@ function installPetMock(pack, mac = false) {
       };
       const requestAction = detail => canvas.dispatchEvent(new CustomEvent('pet-ai-action', { detail }));
       const requestResult = detail => canvas.dispatchEvent(new CustomEvent('pet-ai-result', { detail }));
+      const group = (active, workers, kind, pending = 0, enabled = true) =>
+        canvas.dispatchEvent(new CustomEvent('pet-ai-group', {
+          cancelable: true, detail: { active, workers, kind, pending, enabled },
+        }));
+      // Run both clocks in the desktop host. A first test before work must not carry into it.
+      const review = !mac;
+      group(2, 0, 'start');
+      if (!review) check(group(2, 0, 'testing'), 'Accepted a test before work');
+      tick(5100);
+      check(group(2, 0, 'testing') === !review, 'Incorrect review handoff');
+      check(group(2, 0, 'testing'), 'Repeated a review');
+      const hasYes = () => {
+        const data = ctx.getImageData(180, 70, 220, 165).data;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i] === 255 && data[i + 1] === 121 && data[i + 2] === 125 && data[i + 3] === 255) return true;
+        }
+        return false;
+      };
+      tick(2300);
+      check(hasYes() === !review, 'Review and normal high five ran together');
+      if (review) {
+        tick(1890);
+        check(hasYes(), 'Missing high five after review');
+      }
+      group(0, 0, undefined, 0, false);
       // A compatible action can start while putting on headphones. Its timer must survive.
-      tick(3100);
+      tick(3700);
       check(label().includes('戴上耳机'), 'Startup did not begin putting on headphones');
       requestAction('tea');
       check(label().includes('戴上耳机'), 'AI action interrupted an accessory transition');
@@ -930,10 +955,6 @@ function installPetMock(pack, mac = false) {
       tick(1200);
       wearing('一二');
 
-      const group = (active, workers, kind, pending = 0, enabled = true) =>
-        canvas.dispatchEvent(new CustomEvent('pet-ai-group', {
-          cancelable: true, detail: { active, workers, kind, pending, enabled },
-        }));
       const phases = [];
       const capturePhase = event => phases.push(event.detail);
       canvas.addEventListener('pet-ai-team-action', capturePhase);
@@ -942,7 +963,9 @@ function installPetMock(pack, mac = false) {
       check(group(1, 1, 'testing'), 'An unavailable review consumed the test action');
       group(1, 0, 'leave');
       check(group(0, 0, 'end'), 'An unavailable sign-off consumed the end action');
-      check(phases.join() === 'teamCode,teamReview,teamHighFive', 'Lost phases: ' + phases);
+      // Only a review accepted during startup is still on the three-minute cooldown.
+      const expectedPhases = review ? 'teamCode,teamHighFive' : 'teamCode,teamReview,teamHighFive';
+      check(phases.join() === expectedPhases, 'Lost phases: ' + phases);
       wearing('一二');
       group(2, 0, 'start');
       group(1, 0, 'cancel');

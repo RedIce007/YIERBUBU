@@ -97,7 +97,8 @@ const HARNESS_ENTRY_TS = `
 export {
   colors, drawBearScene, drawSceneChair, releaseInteractionLayers, scene, typingHover,
 } from './src/bearScene';
-export { drawEntrance, entranceMs } from './src/entrance';
+export { drawEntrance, entranceHoldUntil, entranceMs } from './src/entrance';
+export * as entranceMotion from './src/entranceMotion';
 export { characterSwitchMs, drawCharacterSwitch, switchHoldUntil } from './src/characterSwitch';
 export { drawExit, exitHoldUntil, exitMs } from './src/exit';
 export { drawCheekPinchFrame } from './src/cheekPinch';
@@ -644,7 +645,17 @@ window.__runBaseline = function runBaseline() {
     const v2Reverse = false;
 
     // V2.1 Entrance (both characters)
-    const entranceTimes = [0, 180, 750, 1450, 2299, 2300, 2301, 2650, 2999, 3000];
+    // Sample the show, chair slide, typing, high five, return to seats, guest exit and zoom.
+    const entranceTimes = [
+      0, 180, 359, ...Array.from({ length: 39 }, (_, i) => 360 + i * 90),
+      750, 1450, 2299, 2300, 2301, 2650, 2999, 3000,
+      3869, 3870, 3924, 4037, 4114, 4115, 4170, 4289, 4290, 4420, 4425, 4510, 4580, 4740, 4757,
+      4789, 4790, 4859, 4860, 4869, 4870, 4930, 4950, 5000, 5030, 5070, 5110, 6599, 6600, 6645, 6705, 6870, 6960, 7050, 7095, 7139, 7140, 7185,
+      7230, 7320, 7410, 7500, 7590, 7680, 7770, 7859, 7860,
+      7930, 8039, 8040, 8160, 8309, 8310, 8370, 8469, 8470,
+      ...Array.from({ length: 21 }, (_, i) => 8470 + (i + 0.5) * (2700 - 160) / 21),
+      11009, 11010,
+    ];
     for (const character of CHARACTERS) {
       let fail = checkTiming('entrance-duration', { character }, window.reference.entranceMs, window.current.entranceMs);
       if (fail) return fail;
@@ -665,6 +676,41 @@ window.__runBaseline = function runBaseline() {
         );
         if (fail) return fail;
       }
+    }
+
+    // Optional review, both work poses, wrist release, delayed high five and held exit frames.
+    for (const character of CHARACTERS) {
+      for (const t of [6599, 6600, 6730, 6820, 7020, 7420, 7620, 8019, 8020, 8370, 8489, 8490,
+        8630, 9030, 9750, 10200, 10360, 10520, 10800, 11800, 12400, 12900]) {
+        const transition = { kind: 'entrance', elapsedMs: t, review: true };
+        const hold = runtimeHost ? runtimeHost.transitionHoldUntil(transition) : window.current.entranceHoldUntil(t, true);
+        const expected = t >= 10200 ? window.reference.exitHoldUntil(t - 10200) : 0;
+        const timing = checkTiming('review-hold', { character, t }, expected ? expected + 10200 : 0, hold);
+        if (timing) return timing;
+        // Pre-review snapshots have no artwork for the insert. Check runtime parity for that interval.
+        const inserted = t >= 6600 && t < 8490 + 306;
+        const parityOnly = inserted && !window.reference.entranceMotion.reviewMs;
+        if (parityOnly && !runtimeHost) continue;
+        const fail = runPair(v2Width, 'V2', 'v2-entrance-review', { character, t }, (lib, ctx, isCurrent) => {
+          const desk = makeDesk(lib, v2Layout, v2Reverse);
+          if (isCurrent && runtimeHost) return drawViaRuntime(ctx, character, { workstation: desk, transition });
+          if (isCurrent || parityOnly) window.current.drawEntrance(ctx, t, character, desk, true);
+          else if (inserted) lib.drawEntrance(ctx, t, character, desk, true);
+          else lib.drawEntrance(ctx, t >= 8490 ? t - 1890 : t, character, desk);
+          return null;
+        });
+        if (fail) return fail;
+      }
+    }
+    // The zoom must finish on the selected member's ordinary seated frame.
+    for (const character of CHARACTERS) {
+      const fail = runPair(v2Width, 'V2', 'v2-entrance-rest', { character }, (lib, ctx, isCurrent) => {
+        const desk = makeDesk(lib, v2Layout, v2Reverse);
+        if (isCurrent) lib.drawEntrance(ctx, lib.entranceMs, character, desk);
+        else lib.drawBearScene(ctx, null, null, desk, character, 'left', ZERO_RUB, null);
+        return null;
+      });
+      if (fail) return fail;
     }
 
     // V2.2 Character switch (bidirectional) + switchHoldUntil boundaries & held frames

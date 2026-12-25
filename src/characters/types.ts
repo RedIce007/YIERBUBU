@@ -207,7 +207,7 @@ export interface FrameWorkstation {
 }
 
 export type MemberTransitionFrame =
-  | { readonly kind: 'entrance'; readonly elapsedMs: number; readonly memberId?: string }
+  | { readonly kind: 'entrance'; readonly elapsedMs: number; readonly memberId?: string; readonly review?: boolean }
   | { readonly kind: 'exit'; readonly elapsedMs: number; readonly memberId?: string }
   | { readonly kind: 'handoff'; readonly fromMemberId: string; readonly toMemberId: string; readonly elapsedMs: number };
 
