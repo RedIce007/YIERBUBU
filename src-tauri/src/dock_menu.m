@@ -200,8 +200,8 @@ void set_pet_overlay(NSWindow *window, bool enabled, bool isSettings) {
     // Bring the existing settings window to the requesting Space without
     // pinning it to every desktop like the pet and its popup.
     if (isSettings) {
-        behavior &= ~NSWindowCollectionBehaviorMoveToActiveSpace;
-        if (enabled) behavior |= NSWindowCollectionBehaviorMoveToActiveSpace;
+        behavior &= ~NSWindowCollectionBehaviorCanJoinAllSpaces;
+        behavior |= NSWindowCollectionBehaviorMoveToActiveSpace;
     }
     behavior &= ~(NSWindowCollectionBehaviorFullScreenPrimary | NSWindowCollectionBehaviorFullScreenNone | NSWindowCollectionBehaviorFullScreenAuxiliary);
     if (enabled) behavior |= NSWindowCollectionBehaviorFullScreenAuxiliary;

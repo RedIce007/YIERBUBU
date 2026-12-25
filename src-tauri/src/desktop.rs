@@ -1409,8 +1409,9 @@ fn show_settings(app: &AppHandle) -> tauri::Result<()> {
     let _opening = desktop.settings_window.lock().unwrap();
     if let Some(window) = app.get_webview_window("settings") {
         #[cfg(target_os = "macos")]
-        if desktop.file.lock().unwrap().saved.macos_over_fullscreen {
-            crate::dock_menu::set_overlay(&window, true)?;
+        {
+            let over_fullscreen = desktop.file.lock().unwrap().saved.macos_over_fullscreen;
+            crate::dock_menu::set_overlay(&window, over_fullscreen)?;
         }
         window.unminimize()?;
         window.show()?;
@@ -1437,8 +1438,9 @@ fn show_settings(app: &AppHandle) -> tauri::Result<()> {
     };
     let window = builder.build()?;
     #[cfg(target_os = "macos")]
-    if desktop.file.lock().unwrap().saved.macos_over_fullscreen {
-        crate::dock_menu::set_overlay(&window, true)?;
+    {
+        let over_fullscreen = desktop.file.lock().unwrap().saved.macos_over_fullscreen;
+        crate::dock_menu::set_overlay(&window, over_fullscreen)?;
     }
     window.show()?;
     window.set_focus()
@@ -1679,6 +1681,8 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     if macos_over_fullscreen {
         set_over_fullscreen(app.handle(), true)?;
+    } else if let Some(settings) = app.get_webview_window("settings") {
+        crate::dock_menu::set_overlay(&settings, false)?;
     }
     #[cfg(target_os = "macos")]
     crate::dock_menu::install(app.handle(), &window);
@@ -2666,6 +2670,7 @@ fn show_pet_menu(
     };
     #[cfg(windows)]
     let mut target_size: Option<PhysicalSize<u32>> = None;
+    let existing = app.get_webview_window("pet-menu");
 
     let (left, top, expand_left) = if let Some(monitor) = window
         .monitor_from_point(point.x, point.y)?
@@ -2692,13 +2697,24 @@ fn show_pet_menu(
             )
         };
         #[cfg(target_os = "macos")]
-        let (start, span, width, height, root_width) = (
-            area.position.to_logical::<f64>(dpi),
-            area.size.to_logical::<f64>(dpi),
-            config.width,
-            config.height,
-            PET_MENU_ROOT_WIDTH,
-        );
+        let (start, span, width, height, root_width) = {
+            // 复用已预建的菜单窗口时按当前实际逻辑尺寸定位，避免窄菜单贴边时按初始宽度偏移。
+            let (width, height) = existing
+                .as_ref()
+                .and_then(|menu| {
+                    let menu_scale = menu.scale_factor().ok()?;
+                    let size = menu.inner_size().ok()?.to_logical::<f64>(menu_scale);
+                    (size.width > 0.0 && size.height > 0.0).then_some((size.width, size.height))
+                })
+                .unwrap_or((config.width, config.height));
+            (
+                area.position.to_logical::<f64>(dpi),
+                area.size.to_logical::<f64>(dpi),
+                width,
+                height,
+                PET_MENU_ROOT_WIDTH.min(width),
+            )
+        };
         anchor.area = Some((start.x, start.y, span.width, span.height));
         anchor.place(width, height, root_width, false)
     } else {
@@ -2711,7 +2727,7 @@ fn show_pet_menu(
         .pet_menu_expand_left
         .store(expand_left, Ordering::Relaxed);
 
-    let menu = if let Some(existing) = app.get_webview_window("pet-menu") {
+    let menu = if let Some(existing) = existing {
         // Repositioning a key window doesn't emit a second Focused(true).
         // Keep the first focus event so the next outside click can dismiss it.
         let _ = existing.emit("pet-menu-layout", expand_left);

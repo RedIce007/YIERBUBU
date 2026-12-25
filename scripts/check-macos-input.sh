@@ -135,7 +135,8 @@ int main(void) {
         assert(settings.collectionBehavior & NSWindowCollectionBehaviorMoveToActiveSpace);
         assert(!(settings.collectionBehavior & NSWindowCollectionBehaviorCanJoinAllSpaces));
         set_pet_overlay((NSWindow *)settings, false, true);
-        assert(settings.collectionBehavior == NSWindowCollectionBehaviorParticipatesInCycle);
+        assert(settings.collectionBehavior ==
+            (NSWindowCollectionBehaviorParticipatesInCycle | NSWindowCollectionBehaviorMoveToActiveSpace));
 
         observe_pet_exposure((NSWindow *)pet);
         NSNotificationCenter *app = NSNotificationCenter.defaultCenter;
