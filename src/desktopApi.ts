@@ -1,7 +1,10 @@
+import { invoke, isTauri } from '@tauri-apps/api/core';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { SavedAccessoryState } from './accessories';
 import type { Character } from './bearScene';
 import type { CharacterRef, PackSummary } from './characters/types';
 import type { VectorPackData } from './characters/vector/schema';
+import type { Language } from './i18n';
 import type { KeyboardLayout } from './keyboard';
 
 export type { Character };
@@ -10,6 +13,7 @@ interface PetWindow {
   listen<T>(event: string, callback: (event: { payload: T }) => void): Promise<() => void>;
 }
 
+export type TrayIconStyle = 'color' | 'monochrome';
 export type UpdateMode = 'manual' | 'auto';
 
 // 注视优先级：键盘优先时视线跟随正在敲的键；鼠标优先时视线跟随移动/点击的鼠标。
@@ -28,6 +32,8 @@ export const defaultRestReminder: Readonly<RestReminderPreferences> = {
 };
 
 export interface PetPreferences {
+  language?: Language;
+  trayIconStyle?: TrayIconStyle;
   character: Character;
   scale: number;
   opacity: number;
@@ -121,6 +127,7 @@ export interface PetSettings {
   musicAvailable?: boolean;
   preferences: PetPreferences;
   characterSelection?: CharacterSelection;
+  pendingCharacterSelection?: CharacterSelection | null;
   selectionVersion?: number;
   selectionFallbackReason?: string;
   inputEnabled: boolean;
@@ -164,7 +171,11 @@ declare global {
   }
 }
 
-export const tauri = window.__TAURI__;
+// The browser regression harness supplies its own bridge. Production webviews
+// import just the APIs in use and never enable the global Tauri namespace.
+export const tauri: Window['__TAURI__'] = isTauri()
+  ? { core: { invoke }, window: { getCurrentWindow } }
+  : window.__TAURI__;
 
 export function formatVersion(version: string): string {
   const trimmed = version.trim();

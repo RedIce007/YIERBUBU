@@ -1,10 +1,16 @@
 import './petMenu.css';
+import { bindPageLanguage, language, t, type Language } from './i18n';
 import type { Character } from './bearScene';
 import type { MenuActionSummary } from './characters/types';
 import { tauri, type CharacterSelection, type CharacterSelectionSnapshot, type PetPreferences } from './desktopApi';
 
+const setLanguage = bindPageLanguage();
+
 interface PetMenuState {
+  language?: Language;
   paused: boolean;
+  teamActive?: boolean;
+  partnerPresent?: boolean;
   character: Character;
   selection?: CharacterSelection;
   selectionVersion?: number;
@@ -20,7 +26,7 @@ type MenuActionPayload =
   | string
   | { interact: string }
   | { interactAction: { actionId: string; selectionVersion: number } };
-type CategoryId = 'eat' | 'drink' | 'do';
+type CategoryId = 'eat' | 'drink' | 'do' | 'work';
 
 const stage = document.querySelector<HTMLDivElement>('#menu-stage')!;
 const rootMenu = document.querySelector<HTMLDivElement>('#menu-root')!;
@@ -28,7 +34,10 @@ const interactTrigger = document.querySelector<HTMLButtonElement>('#interact-tri
 const interactMenu = document.querySelector<HTMLDivElement>('#submenu-interact')!;
 const customInteractMenu = document.querySelector<HTMLDivElement>('#submenu-custom-interact')!;
 const switchCharacter = document.querySelector<HTMLButtonElement>('#switch-character')!;
+const partnerHelp = document.querySelector<HTMLButtonElement>('#partner-help')!;
 const pause = document.querySelector<HTMLButtonElement>('#pause')!;
+const headStackInteract = document.querySelector<HTMLButtonElement>('#head-stack-interact')!;
+const partnerInteract = document.querySelector<HTMLButtonElement>('#partner-interact')!;
 const exclusiveInteract = document.querySelector<HTMLButtonElement>('#exclusive-interact')!;
 
 const categoryTriggers = [...interactMenu.querySelectorAll<HTMLButtonElement>('[data-category]')];
@@ -66,7 +75,7 @@ let lastMetrics: MenuLayoutMetrics = {
   level2Width: 112,
   level3Width: 126,
   width: 426,
-  height: 234,
+  height: 262,
 };
 
 function clearTimers() {
@@ -77,7 +86,7 @@ function clearTimers() {
 }
 
 function menuItems(panel: HTMLElement): HTMLButtonElement[] {
-  return [...panel.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].filter((el) => !el.hidden);
+  return [...panel.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].filter((el) => !el.hidden && !el.disabled);
 }
 
 function activeInteractPanel(): HTMLDivElement {
@@ -280,17 +289,23 @@ function scheduleCategorySwitch(category: CategoryId) {
   }, switchCategoryDelayMs);
 }
 
-function applyCharacter(character: Character) {
+function applyCharacter({ character, teamActive = false, partnerPresent = teamActive, theme, switchLabel }: PetMenuState) {
+  const isBubu = character === '布布';
+  const partner = isBubu ? '一二' : '布布';
   document.documentElement.dataset.character = character;
-  document.documentElement.dataset.theme = character === '布布' ? 'cool' : 'warm';
-  switchCharacter.textContent = character === '布布' ? '让一二交班' : '让布布交班';
-  if (character === '布布') {
-    exclusiveInteract.textContent = '抠鼻屎';
-    exclusiveInteract.dataset.interact = 'nosePick';
-  } else {
-    exclusiveInteract.textContent = '补妆';
-    exclusiveInteract.dataset.interact = 'makeup';
-  }
+  document.documentElement.dataset.theme = theme ?? (isBubu ? 'cool' : 'warm');
+  // The backend translates the switch target, which may be a pending selection.
+  switchCharacter.textContent = switchLabel || t(`让${partner}交班`);
+  partnerHelp.textContent = t(teamActive ? `让${partner}先撤` : `让${partner}帮忙`);
+  partnerHelp.dataset.action = teamActive ? 'partnerLeave' : 'partnerHelp';
+  headStackInteract.disabled = partnerPresent;
+  headStackInteract.setAttribute('aria-disabled', String(partnerPresent));
+  partnerInteract.disabled = partnerPresent;
+  partnerInteract.setAttribute('aria-disabled', String(partnerPresent));
+  partnerInteract.dataset.interact = isBubu ? 'nuzzle' : 'cheekKiss';
+  partnerInteract.textContent = t(isBubu ? '贴贴' : '亲亲');
+  exclusiveInteract.dataset.interact = isBubu ? 'nosePick' : 'makeup';
+  exclusiveInteract.textContent = t(isBubu ? '抠鼻屎' : '补妆');
 }
 
 function applyMenuState(state: PetMenuState) {
@@ -299,16 +314,16 @@ function applyMenuState(state: PetMenuState) {
   if (isBuiltin) {
     usingCustomInteract = false;
     hasInteractSubmenu = true;
+    partnerHelp.hidden = false;
     interactTrigger.hidden = false;
-    applyCharacter(state.character);
-    if (state.switchLabel) switchCharacter.textContent = state.switchLabel;
-    if (state.theme) document.documentElement.dataset.theme = state.theme;
+    applyCharacter(state);
     return;
   }
 
   delete document.documentElement.dataset.character;
   document.documentElement.dataset.theme = state.theme === 'cool' ? 'cool' : 'warm';
-  switchCharacter.textContent = state.switchLabel || '切换搭档';
+  switchCharacter.textContent = state.switchLabel || t('切换搭档');
+  partnerHelp.hidden = true;
 
   const actions = state.menuActions ?? [];
   usingCustomInteract = true;
@@ -368,9 +383,10 @@ async function syncWindowSize(metrics: MenuLayoutMetrics, layoutSeq: number): Pr
 async function runRefreshPass(): Promise<boolean> {
   const state = await tauri!.core.invoke<PetMenuState>('pet_menu_state');
   const { paused, expandLeft: left, layoutSeq = 0 } = state;
+  setLanguage(state.language);
   applyMenuState(state);
   if (left !== undefined) applyExpand(left);
-  pause.textContent = paused ? '恢复键鼠响应' : '暂停键鼠响应';
+  pause.textContent = t(paused ? '恢复键鼠响应' : '暂停键鼠响应');
   pause.dataset.action = paused ? 'resume' : 'pause';
   const metrics = measureMenuLayout();
   return syncWindowSize(metrics, layoutSeq);
@@ -472,6 +488,7 @@ for (const panel of categoryPanels.values()) {
   });
   for (const item of panel.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')) {
     item.addEventListener('click', () => {
+      if (item.disabled) return;
       if (item.dataset.interact) dismiss({ interact: item.dataset.interact });
     });
   }
@@ -583,14 +600,22 @@ document.addEventListener('contextmenu', event => {
 });
 
 const currentWindow = tauri?.window.getCurrentWindow();
+void currentWindow?.listen('pet-selection-target-changed', () => {
+  void refresh().catch(console.error);
+}).catch(console.error);
 void currentWindow?.listen<PetPreferences>('pet-preferences', ({ payload }) => {
-  if (!usingCustomInteract) applyCharacter(payload.character);
+  if (!usingCustomInteract || (payload.language && payload.language !== language)) void refresh().catch(console.error);
 }).catch(console.error);
 void currentWindow?.listen<CharacterSelectionSnapshot>('pet-character-selection', () => {
   void refresh().catch(console.error);
 }).catch(console.error);
+void currentWindow?.listen('pet-team-state', () => {
+  void refresh().catch(console.error);
+}).catch(console.error);
 void currentWindow?.listen<boolean>('pet-menu-layout', ({ payload }) => {
+  // macOS 复用窗口时可能没有新的 focus 事件，需收起子菜单并重新同步状态与尺寸。
   applyExpand(payload);
+  opened();
 }).catch(console.error);
 
 window.addEventListener('resize', repositionOpenPanels);

@@ -108,8 +108,8 @@ export const keyboardBackY = (x: number): number => 350 + (x - 328) * 0.047;
 
 export function clipAboveKeyboard(ctx: CanvasRenderingContext2D, extraY = 0): void {
   ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.lineTo(600, 0);
+  ctx.moveTo(0, -160);
+  ctx.lineTo(600, -160);
   ctx.lineTo(600, keyboardBackY(600) + extraY);
   ctx.lineTo(0, keyboardBackY(0) + extraY);
   ctx.closePath();
@@ -176,4 +176,13 @@ export function drawChubbyBearArm(
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.stroke();
+}
+
+// 与吃鸡腿共用退场节奏：掌心先落，手臂向身体收回的动作稍后开始。
+export function snackExitLift(p: number): number {
+  return 1 - easeInOutCubic((p - 0.08) / 0.70);
+}
+
+export function snackExitReach(p: number): number {
+  return 1 - easeInOutCubic((p - 0.14) / 0.86);
 }

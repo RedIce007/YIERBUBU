@@ -15,7 +15,7 @@ export function hitTestRegion(
 ): boolean {
   ctx.save();
   ctx.setTransform(region.transform);
-  const hit = ctx.isPointInPath(region.path, canvasPoint.x, canvasPoint.y);
+  const hit = ctx.isPointInPath(region.path, canvasPoint.x, canvasPoint.y, region.fillRule);
   ctx.restore();
   return hit;
 }
@@ -92,6 +92,16 @@ export class CharacterRuntimeHost {
 
   get deviceTheme(): DeviceTheme {
     return this.activeRuntime.deviceThemeFor(this.activeMemberId);
+  }
+
+  get canCollaborate(): boolean {
+    return Boolean(this.activeRuntime.startCollaboration && this.member.collaboration);
+  }
+
+  startCollaboration(actionId: string, now: number) {
+    return this.canCollaborate
+      ? this.activeRuntime.startCollaboration!(this.activeMemberId, actionId, now)
+      : undefined;
   }
 
   findMember(memberId: string): MemberInfo | undefined {

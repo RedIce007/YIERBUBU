@@ -47,6 +47,10 @@ fn player_id(id: &str) -> Option<&'static str> {
         "spotify" | "spotifyab.spotifymusic_zpdnekdrzrea0" => Some("spotify"),
         "applemusic" | "appleinc.applemusic_nzyj5cx40ttqa" => Some("applemusic"),
         "itunes" => Some("itunes"),
+        // Soda Music currently reports the localized desktop AUMID "汽水音乐".
+        // Keep the executable and common ASCII variants for builds that expose
+        // the process name instead of the localized AUMID.
+        "汽水音乐" | "sodamusic" | "sodamusic.exe" | "soda.music" => Some("sodamusic"),
         _ => None,
     }
 }
@@ -189,11 +193,11 @@ pub struct MusicMonitor(Mutex<Option<mpsc::Sender<Change>>>);
 
 impl MusicMonitor {
     pub fn stop(&self) {
-        Self::stop_current(&mut self.0.lock().unwrap());
+        Self::stop_current(&mut self.0.lock().unwrap_or_else(|e| e.into_inner()));
     }
 
     pub fn set_enabled(&self, app: AppHandle, enabled: bool, generation: u32) -> Result<(), String> {
-        let mut current = self.0.lock().unwrap();
+        let mut current = self.0.lock().unwrap_or_else(|e| e.into_inner());
         Self::stop_current(&mut current);
         if !enabled {
             return Ok(());
@@ -267,6 +271,8 @@ mod tests {
         ] {
             assert!(player_id(id).is_none(), "{id}");
         }
+        assert_eq!(player_id("汽水音乐"), Some("sodamusic"));
+        assert_eq!(player_id(r"D:\Soda Music\SodaMusic.exe"), Some("sodamusic"));
     }
 
     #[test]

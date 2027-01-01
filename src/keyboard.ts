@@ -5,7 +5,7 @@ import type { DeviceThemePreset } from './characters/types';
 type KeyColor = 'base' | 'primary' | 'secondary' | 'accent';
 export type Hand = 'left' | 'right';
 export type Facing = 'left' | 'center' | 'right';
-export type KeyboardLayout = '61' | '87' | '98' | '104' | '108';
+export type KeyboardLayout = '61' | '63' | '87' | '98' | '104' | '108';
 export const defaultKeyboardLayout: KeyboardLayout = '61';
 
 interface KeySpec {
@@ -35,6 +35,8 @@ export interface KeyPlacement extends Omit<KeySpec, 'units' | 'heightUnits'> {
 interface LayoutSpec {
   totalUnits: number;
   scale: number;
+  fRowGap?: number;
+  leftSplitU?: readonly number[];
   rows: readonly (readonly RowItem[])[];
   aliases?: Readonly<Record<string, string>>;
   // 经典 60% 键盘没有 F 区，行距与旧版保持一致。
@@ -144,17 +146,32 @@ const stdNavRow2: readonly KeySpec[] = [
   { label: 'PgDn', code: 'PageDown' },
 ];
 
-const stdShiftRowMain: readonly KeySpec[] = [
+const compactShiftRowMain: readonly KeySpec[] = [
   { label: 'Shift', code: 'ShiftLeft', units: 2.25, fill: 'primary' },
   ...keys('ZXCVBNM,./'),
+  { label: 'Shift', code: 'ShiftRight', units: 1.75 },
+];
+
+const stdShiftRowMain: readonly KeySpec[] = [
+  ...compactShiftRowMain.slice(0, -1),
   { label: 'Shift', code: 'ShiftRight', units: 2.75 },
 ];
 
-const stdBottomRowMain: readonly KeySpec[] = [
+const bottomLeftMain: readonly KeySpec[] = [
   { label: 'Ctrl', code: 'ControlLeft', units: 1.25 },
   { label: 'Win', code: 'MetaLeft', units: 1.25 },
   { label: 'Alt', code: 'AltLeft', units: 1.25 },
   { label: '空格', code: 'Space', units: 6.25, fill: 'primary' },
+];
+
+const arrowBottomRow: readonly KeySpec[] = [
+  { label: '←', code: 'ArrowLeft', fill: 'secondary' },
+  { label: '↓', code: 'ArrowDown', fill: 'secondary' },
+  { label: '→', code: 'ArrowRight', fill: 'secondary' },
+];
+
+const stdBottomRowMain: readonly KeySpec[] = [
+  ...bottomLeftMain,
   { label: 'Alt', code: 'AltRight', units: 1.25 },
   { label: 'Win', code: 'MetaRight', units: 1.25 },
   { label: 'Menu', code: 'ContextMenu', units: 1.25 },
@@ -206,9 +223,7 @@ const fullSizeLowerRows: readonly (readonly RowItem[])[] = [
   ],
   [
     ...stdBottomRowMain, { gap: 0.25 },
-    { label: '←', code: 'ArrowLeft', fill: 'secondary' },
-    { label: '↓', code: 'ArrowDown', fill: 'secondary' },
-    { label: '→', code: 'ArrowRight', fill: 'secondary' },
+    ...arrowBottomRow,
     { gap: 0.25 },
     { label: '0', code: 'Numpad0', units: 2 },
     { label: '.', code: 'NumpadDecimal', units: 1 },
@@ -236,7 +251,7 @@ const classicRow4: readonly RowItem[] = [
 const classicLeftHandKeys = [7, 6, 6, 6, 4];
 const classicRightHandKeys = [8, 7, 7, 7, 4];
 
-// 五种键盘配列（61 经典 / 87 / 98 / 104 / 108），按标准键宽单位（u）排布，
+// 键盘配列（61 经典 / 63 紧凑 / 87 / 98 / 104 / 108），按标准键宽单位（u）排布，
 // 后沿统一贴在 y = 350 + (x - 328) * 0.047 透视线上，且视觉中心固定对齐小熊正中（keyboardCenterX）。
 const layoutSpecs: Record<KeyboardLayout, LayoutSpec> = {
   '61': {
@@ -259,6 +274,30 @@ const layoutSpecs: Record<KeyboardLayout, LayoutSpec> = {
       NumpadEnter: 'Enter',
     },
   },
+  '63': {
+    totalUnits: 15,
+    scale: 0.8,
+    fRowGap: 0,
+    leftSplitU: [7.0, 6.5, 6.75, 7.25, 10.0],
+    rows: [
+      [{ label: 'Esc', code: 'Escape', fill: 'primary' }, ...numberRowMain.slice(1)],
+      qwertyRowMain,
+      homeRowMain,
+      [...compactShiftRowMain, { label: '↑', code: 'ArrowUp', fill: 'secondary' }],
+      [
+        ...bottomLeftMain,
+        { label: 'Alt', code: 'AltRight', units: 1.25 },
+        { label: 'Fn', code: 'Fn', units: 0.75 },
+        ...arrowBottomRow,
+      ],
+    ],
+    aliases: {
+      Backquote: 'Escape',
+      ControlRight: 'ControlLeft',
+      MetaRight: 'MetaLeft',
+      NumpadEnter: 'Enter',
+    },
+  },
   '87': {
     totalUnits: 18.25,
     scale: 0.73,
@@ -268,12 +307,7 @@ const layoutSpecs: Record<KeyboardLayout, LayoutSpec> = {
       [...qwertyRowMain, { gap: 0.25 }, ...stdNavRow2],
       homeRowMain,
       [...stdShiftRowMain, { gap: 1.25 }, { label: '↑', code: 'ArrowUp', fill: 'secondary' }],
-      [
-        ...stdBottomRowMain, { gap: 0.25 },
-        { label: '←', code: 'ArrowLeft', fill: 'secondary' },
-        { label: '↓', code: 'ArrowDown', fill: 'secondary' },
-        { label: '→', code: 'ArrowRight', fill: 'secondary' },
-      ],
+      [...stdBottomRowMain, { gap: 0.25 }, ...arrowBottomRow],
     ],
     aliases: {
       Fn: 'MetaRight',
@@ -298,26 +332,19 @@ const layoutSpecs: Record<KeyboardLayout, LayoutSpec> = {
       [...qwertyRowMain, { gap: 0.5 }, ...numpadRow2],
       [...homeRowMain, { gap: 0.5 }, ...numpadRow3],
       [
-        { label: 'Shift', code: 'ShiftLeft', units: 2.25, fill: 'primary' },
-        ...keys('ZXCVBNM,./'),
-        { label: 'Shift', code: 'ShiftRight', units: 1.75 },
+        ...compactShiftRowMain,
         { gap: 0.25 },
         { label: '↑', code: 'ArrowUp', fill: 'secondary' },
         { gap: 0.25 },
         ...numpadRow4,
       ],
       [
-        { label: 'Ctrl', code: 'ControlLeft', units: 1.25 },
-        { label: 'Win', code: 'MetaLeft', units: 1.25 },
-        { label: 'Alt', code: 'AltLeft', units: 1.25 },
-        { label: '空格', code: 'Space', units: 6.25, fill: 'primary' },
+        ...bottomLeftMain,
         { label: 'Alt', code: 'AltRight', units: 1 },
         { label: 'Fn', code: 'Fn', units: 1 },
         { label: 'Ctrl', code: 'ControlRight', units: 1 },
         { gap: 0.25 },
-        { label: '←', code: 'ArrowLeft', fill: 'secondary' },
-        { label: '↓', code: 'ArrowDown', fill: 'secondary' },
-        { label: '→', code: 'ArrowRight', fill: 'secondary' },
+        ...arrowBottomRow,
         { gap: 0.25 },
         { label: '0', code: 'Numpad0', units: 1 },
         { label: '.', code: 'NumpadDecimal', units: 1 },
@@ -389,7 +416,7 @@ export function referenceKeyPoint(pressDepth: number): DOMPoint {
   });
 }
 
-// 98 键配列的方向键挤进了主键区的列范围，用物理键码区分两个区域。
+// 63 / 98 键配列的方向键挤进了主键区的列范围，用物理键码区分两个区域。
 const sideKeyCodes = new Set([
   ...[...stdNavRow0, ...stdNavRow1, ...stdNavRow2, ...mediaRow108].map(key => key.code),
   'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'NumLock',
@@ -406,8 +433,9 @@ function facingAt(screenX: number): Facing {
 function buildLayout(spec: LayoutSpec): BuiltLayout {
   const deckWidth = spec.totalUnits * unitWidth - keyGap + padding * 2;
   const rowCount = spec.rows.length;
-  const firstRowGap = spec.firstRowGap ?? fRowGap;
-  const deckHeight = (rowCount - 1) * rowPitch + firstRowGap + keyHeight + capDepth + padding * 2;
+  const rowGap = spec.fRowGap ?? spec.firstRowGap ?? fRowGap;
+  const splitU = spec.leftSplitU ?? normalLeftSplitU;
+  const deckHeight = (rowCount - 1) * rowPitch + rowGap + keyHeight + capDepth + padding * 2;
   const anchorX = keyboardCenterX - spec.scale * skewMatrix.c * (deckHeight / 2);
   const anchorY = 350 + (anchorX - 328) * 0.047;
   const projection = new DOMMatrix()
@@ -421,7 +449,7 @@ function buildLayout(spec: LayoutSpec): BuiltLayout {
 
   const positions: KeyPlacement[] = spec.rows.flatMap((row, rowIndex) => {
     let cursorU = 0;
-    const rowY = padding + rowIndex * rowPitch + (rowIndex > 0 ? firstRowGap : 0);
+    const rowY = padding + rowIndex * rowPitch + (rowIndex > 0 ? rowGap : 0);
     const placements: KeyPlacement[] = [];
     let keyIndex = 0;
     for (const item of row) {
@@ -434,7 +462,7 @@ function buildLayout(spec: LayoutSpec): BuiltLayout {
       const cellWidth = units * unitWidth;
       const width = cellWidth - keyGap;
       const height = (heightUnits - 1) * rowPitch + keyHeight;
-      const leftHand = cursorU + units / 2 < normalLeftSplitU[rowIndex];
+      const leftHand = cursorU + units / 2 < splitU[rowIndex];
       const normalScreenX = projection.transformPoint({ x: startX + width / 2, y: rowY + height / 2 }).x;
       const reversedX = deckWidth - startX - width;
       const reversedY = deckHeight - rowY - height - capDepth + capDepthOffset;
@@ -780,6 +808,8 @@ interface KeyboardLayer {
   devicesFacePet: boolean;
   scaleX: number;
   scaleY: number;
+  paired: boolean;
+  offsetX: number;
   offsetY: number;
 }
 
@@ -898,22 +928,59 @@ function excludeKeys(ctx: CanvasRenderingContext2D, layer: KeyboardLayer): void 
   }
 }
 
+// On the translated team keyboard the deck overlaps the host. WebKit rounds
+// the antialiased rim differently if we first flatten it onto transparency.
+// Keep only the opaque inset on the bitmap. Integer scanlines avoid a second
+// antialiased edge. This runs once per keyboard, never on a keystroke.
+function clipKeyArea(
+  ctx: CanvasRenderingContext2D, matrix: DOMMatrix, deckWidth: number, deckHeight: number,
+): void {
+  const { a, b, c, d, e, f } = matrix.inverse();
+  const path = new Path2D();
+  const radius = deckRadius - 3.6; // leave one frame stroke between the bitmap and the outer rim
+  const { width, height } = ctx.canvas;
+  for (let y = 0; y < height; y++) {
+    const tx = c * (y + 0.5) + e;
+    const ty = d * (y + 0.5) + f;
+    let left = -1;
+    for (let x = 0; x <= width; x++) {
+      const px = a * (x + 0.5) + tx;
+      const py = b * (x + 0.5) + ty;
+      const dx = Math.max(deckRadius - px, 0, px - deckWidth + deckRadius);
+      const dy = Math.max(deckRadius - py, 0, py - deckHeight + deckRadius);
+      if (dx * dx + dy * dy <= radius * radius) {
+        if (left < 0) left = x;
+      } else if (left >= 0) {
+        path.rect(left, y, x - left, 1);
+        break;
+      }
+    }
+  }
+  ctx.clip(path);
+}
+
 // Rasterize moving keys on the empty scene at their exact device coordinates.
 // Never leave the key cutouts active on vector art. WebKit can change the
 // antialiasing of a distant outline even when it misses every cutout.
 export function beginKeyboard(
   ctx: CanvasRenderingContext2D, depths: ReadonlyMap<KeyPlacement, number>, theme: DeviceThemeInput,
   devicesFacePet: boolean, layout: KeyboardLayout, backgroundBottom: (x: number) => number,
+  paired = false,
 ): KeyboardLayer | undefined {
   const resolvedTheme = resolveDeviceTheme(theme).keyboard;
-  const layer = getKeyboardLayer(ctx, depths, resolvedTheme, devicesFacePet, layout, true);
+  const layer = getKeyboardLayer(ctx, depths, resolvedTheme, devicesFacePet, layout, true, paired);
   if (!layer) return;
   updateKeys(layer, depths);
+  // A patch crossing the rim needs the original vector paint order.
+  if (paired && layer.dirty.length && !layer.opaque) return;
   if (!layer.dirty.length || layer.scratchContent === 'compact') return layer;
-  // Both clips slope down to the right. Leave a two-device-pixel margin.
-  let behind = false;
+  // The paired deck will be painted over the scene. Keep its moving keys
+  // in the small scratch row even if they miss the chair and torso.
+  let behind = paired;
   for (const patch of layer.dirty) {
-    const right = (patch.right + layer.originX) / layer.scaleX;
+    if (behind) break;
+    // Both clips slope down to the right. Leave a two-device-pixel margin.
+    const right = (patch.right + layer.originX - layer.offsetX) / layer.scaleX;
     const top = (patch.top + layer.originY - layer.offsetY - 2) / layer.scaleY;
     if (top < backgroundBottom(right)) {
       behind = true;
@@ -966,6 +1033,9 @@ export function beginKeyboard(
 }
 
 export function finishKeyboard(ctx: CanvasRenderingContext2D, layer: KeyboardLayer): void {
+  if (layer.paired) {
+    drawKeys(ctx, null, layer.theme, layer.devicesFacePet, layer.layout);
+  }
   ctx.save();
   ctx.resetTransform();
   if (layer.dirty.length && (layer.scratchContent !== 'compact' || !layer.opaque)) excludeKeys(ctx, layer);
@@ -1008,7 +1078,7 @@ function compositeKeys(ctx: CanvasRenderingContext2D, layer: KeyboardLayer, dept
     if (scratch.canvas.height !== layer.height) scratch.canvas.height = layer.height;
     scratch.resetTransform();
     if (!layer.opaque) scratch.clearRect(0, originY, layer.width, bitmap.height);
-    scratch.setTransform(layer.scaleX, 0, 0, layer.scaleY, 0, layer.offsetY);
+    scratch.setTransform(layer.scaleX, 0, 0, layer.scaleY, layer.offsetX, layer.offsetY);
     drawKeys(scratch, depths, layer.theme, layer.devicesFacePet, layer.layout, layer.marked, layer.opaque);
     layer.scratchContent = 'patches';
   }
@@ -1037,20 +1107,25 @@ function compositeKeys(ctx: CanvasRenderingContext2D, layer: KeyboardLayer, dept
 
 function getKeyboardLayer(
   ctx: CanvasRenderingContext2D, depths: ReadonlyMap<KeyPlacement, number>, theme: DeviceThemePreset,
-  devicesFacePet: boolean, layout: KeyboardLayout, cleanFrame: boolean,
+  devicesFacePet: boolean, layout: KeyboardLayout, cleanFrame: boolean, paired = false,
 ): KeyboardLayer | undefined {
   if (ctx.globalAlpha !== 1 || ctx.globalCompositeOperation !== 'source-over') return;
   const transform = ctx.getTransform();
   const { width, height } = ctx.canvas;
   if (transform.a <= 0 || transform.d <= 0 || transform.b || transform.c ||
-      transform.e || transform.f < 0 || !width || !height) return;
-  // Only the permanent top padding keeps the stage bottom anchored. A moving
-  // scene (e.g. the rest reminder) needs its original vector drawing path.
-  if (transform.f && Math.abs(transform.f + transform.d * scene.height - height) > .01) return;
+      transform.f < 0 || !width || !height) return;
+  if (paired) {
+    // At small scales a key and the rim can share an antialiased pixel.
+    if (Math.min(transform.a, transform.d) < 0.45) return;
+  } else {
+    // Only permanent top padding keeps the stage bottom anchored. Moving
+    // cameras and reminders must not rebuild a translated layer every frame.
+    if (transform.e || (transform.f && Math.abs(transform.f + transform.d * scene.height - height) > .01)) return;
+  }
   let cached = keyboardLayer;
-  if (!cached || cached.theme !== theme || cached.layout !== layout ||
+  if (!cached || cached.paired !== paired || cached.theme !== theme || cached.layout !== layout ||
       cached.devicesFacePet !== devicesFacePet || cached.scaleX !== transform.a || cached.scaleY !== transform.d ||
-      cached.offsetY !== transform.f || cached.width !== width || cached.height !== height) {
+      cached.offsetX !== transform.e || cached.offsetY !== transform.f || cached.width !== width || cached.height !== height) {
     releaseKeyboardLayer();
     // Crop in device pixels to retain the exact subpixel placement of text and strokes.
     const { projection, deckWidth, deckHeight } = layoutFor(layout);
@@ -1072,9 +1147,10 @@ function getKeyboardLayer(
     if (!cleanFrame) scratch.setTransform(transform);
     source.save();
     drawKeys(source, new Map(), theme, devicesFacePet, layout);
-    layer.drawImage(source.canvas, -originX, -originY);
     matrix.e -= originX;
     matrix.f -= originY;
+    if (paired) clipKeyArea(layer, matrix, deckWidth, deckHeight);
+    layer.drawImage(source.canvas, -originX, -originY);
     const { bounds, starts, neighbours } = keyPatches(source, layout, devicesFacePet, matrix);
     if (cleanFrame) {
       source.resetTransform();
@@ -1082,7 +1158,8 @@ function getKeyboardLayer(
     }
     source.restore();
     cached = {
-      bitmap, theme, layout, devicesFacePet, scaleX: transform.a, scaleY: transform.d, offsetY: transform.f,
+      bitmap, theme, layout, devicesFacePet, paired,
+      scaleX: transform.a, scaleY: transform.d, offsetX: transform.e, offsetY: transform.f,
       scratch, width, height, originX, originY, bounds, starts, neighbours,
       marked: new Uint8Array(bounds.length), dirty: [], opaque: false, scratchContent: null,
       region: { left: 0, top: 0, right: 0, bottom: 0 }, packedWidth: 0, packedHeight: 0,
@@ -1123,7 +1200,7 @@ export function drawKeyboard(
 }
 
 function drawKeys(
-  ctx: CanvasRenderingContext2D, pressDepths: ReadonlyMap<KeyPlacement, number>, theme: DeviceThemeInput,
+  ctx: CanvasRenderingContext2D, pressDepths: ReadonlyMap<KeyPlacement, number> | null, theme: DeviceThemeInput,
   devicesFacePet: boolean, layout: KeyboardLayout, parts?: Uint8Array, interior = false,
 ): void {
   const { deckWidth, deckHeight, projection, positions } = layoutFor(layout);
@@ -1137,6 +1214,10 @@ function drawKeys(
   // a solid rectangle can shift antialiased edges by one colour level in WebKit.
   roundedBox(ctx, 0, 6, deckWidth, deckHeight, deckRadius, palette.frame, interior ? 0 : 3.6);
   roundedBox(ctx, 0, 0, deckWidth, deckHeight, deckRadius, palette.deck, interior ? 0 : 3.2);
+  if (!pressDepths) {
+    ctx.restore();
+    return;
+  }
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';

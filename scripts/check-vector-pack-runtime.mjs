@@ -4,7 +4,7 @@
  *
  * Uses a SINGLE compiled browser bundle (zero code changes between packs) to verify:
  *   - Full transition flow: Builtin(一二) -> 小叶(leaf) -> 小芽(bud) -> Builtin(一二)
- *   - V3:  Zero-registration packs (omitted & empty[]) across 87/98/104/108 layouts & both orientations,
+ *   - V3:  Zero-registration packs (omitted & empty[]) across 63/87/98/104/108 layouts & both orientations,
  *          typing, mouse clicks, blinking, rest reminder without animation, 0 hit regions, 0 menu/idle/random
  *   - V3a: Partial per-member registration (leaf vs bud), hit region removal on switch, stale event rejection
  *   - V3b: Animation independence (zero-reg instant show/exit, one-way handoff leaf->bud vs instant bud->leaf,
@@ -195,10 +195,10 @@ window.__runC3 = function runC3() {
   assert(countOpaqueAboveDesk(leafSit.pixels) > 3000, 'External leaf should render visible silhouette');
   assert(countDiffPixels(beforeBuiltin.pixels, leafSit.pixels) > 20000, 'External leaf must differ visually from bear');
 
-  // Typing (left + right keys + extreme layout edges) & mouse buttons across all 4 layouts x 2 orientations
+  // Typing (left + right keys + extreme layout edges) & mouse buttons across all 5 layouts x 2 orientations
   // Verify seat anchor does not drift across layouts/orientations (character region above desk stays identical!).
   let refUpperPixels = null;
-  for (const layout of ['87', '98', '104', '108']) {
+  for (const layout of ['63', '87', '98', '104', '108']) {
     for (const reverse of [false, true]) {
       const sitRes = renderFrame(host, { layout, reverse, nowMs: 1000 });
       // Extract upper character band y=[30..240] (strictly above keyboard/mouse) -> must not drift!
@@ -207,7 +207,8 @@ window.__runC3 = function runC3() {
       else assert(countDiffPixels(refUpperPixels, band) === 0, 'Seat drifted on layout=' + layout + ' reverse=' + reverse);
 
       const kL = API.keyForCode('Escape', layout);
-      const kR = API.keyForCode(layout === '87' ? 'PageDown' : 'NumpadEnter', layout) || API.keyForCode('Enter', layout);
+      const kR = API.keyForCode(layout === '63' ? 'ArrowRight' : layout === '87' ? 'PageDown' : 'NumpadEnter', layout)
+        || API.keyForCode('Enter', layout);
       const desk = makeDesk(layout, reverse, { presses: [['Escape', 1], [kR.code, 1]], dx: 8, dy: -8, mouseButtons: { left: 1, right: 0.5, middle: 0 } });
       const leftPaw = { aim: API.keyPoint(kL, 1, reverse, layout), swing: 1, pressDepth: 1 };
       const rightPaw = { aim: API.keyPoint(kR, 1, reverse, layout), swing: 1, pressDepth: 1 };
