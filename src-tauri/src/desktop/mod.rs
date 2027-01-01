@@ -71,6 +71,51 @@ struct SavedPartnerZoom {
     position: PhysicalPosition<i32>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PartnerZoomAnchor {
+    from_x: f64,
+    from_y: f64,
+    to_x: f64,
+    to_y: f64,
+}
+
+fn partner_anchor_position(
+    current: PhysicalPosition<i32>,
+    factor: f64,
+    anchor: &PartnerZoomAnchor,
+) -> PhysicalPosition<i32> {
+    PhysicalPosition::new(
+        (current.x as f64 + (anchor.from_x - anchor.to_x) * factor).round() as i32,
+        (current.y as f64 + (anchor.from_y - anchor.to_y) * factor).round() as i32,
+    )
+}
+
+fn resize_partner_window(
+    window: &WebviewWindow,
+    size: LogicalSize<f64>,
+    desired: PhysicalPosition<i32>,
+) -> Result<(), String> {
+    positioning::resize_window(window, size).map_err(|error| error.to_string())?;
+    let position = if let Ok(Some(monitor)) = window.current_monitor() {
+        let area = monitor.work_area();
+        let physical = size.to_physical::<i32>(monitor.scale_factor());
+        PhysicalPosition::new(
+            desired.x.clamp(
+                area.position.x,
+                area.position.x + (area.size.width as i32 - physical.width).max(0),
+            ),
+            desired.y.clamp(
+                area.position.y,
+                area.position.y + (area.size.height as i32 - physical.height).max(0),
+            ),
+        )
+    } else {
+        desired
+    };
+    window.set_position(position).map_err(|error| error.to_string())
+}
+
 pub struct Desktop {
     file: Mutex<SettingsFile>,
     pack_store: CharacterPackStore,
@@ -338,7 +383,7 @@ pub fn hide_pet_window(window: WebviewWindow, desktop: State<'_, Desktop>) -> Re
     set_visible(&window, &desktop, false).map_err(|e| e.to_string())
 }
 
-/// 双人帮忙期间临时放大桌宠窗口以承载 2 倍双人画面；同伴离开后恢复原尺寸与位置。
+/// 双人帮忙期间临时加宽桌宠窗口；按主角锚点调整位置，结束后恢复原尺寸并保留拖拽后的位置。
 #[tauri::command]
 pub fn set_partner_zoom(
     window: WebviewWindow,
@@ -346,6 +391,7 @@ pub fn set_partner_zoom(
     active: bool,
     width: f64,
     height: f64,
+    anchor: Option<PartnerZoomAnchor>,
 ) -> Result<(), String> {
     if window.label() != "main" {
         return Err("窗口无权调整双人放大尺寸".into());
@@ -375,29 +421,37 @@ pub fn set_partner_zoom(
             position: current_position,
         });
 
-        let new_physical_w = target_width * factor;
-        let new_physical_h = target_height * factor;
-        let center_x = current_position.x as f64 + current_size.width as f64 / 2.0;
-        let center_y = current_position.y as f64 + current_size.height as f64 / 2.0;
-        let desired = PhysicalPosition::new(
-            (center_x - new_physical_w / 2.0).round() as i32,
-            (center_y - new_physical_h / 2.0).round() as i32,
-        );
-        window
-            .set_position(desired)
-            .map_err(|error| error.to_string())?;
-        positioning::resize_window(&window, LogicalSize::new(target_width, target_height))
-            .map_err(|error| error.to_string())?;
-        Ok(())
+        let desired = if let Some(anchor) = anchor.as_ref().filter(|anchor| {
+            [anchor.from_x, anchor.from_y, anchor.to_x, anchor.to_y]
+                .into_iter()
+                .all(f64::is_finite)
+        }) {
+            partner_anchor_position(current_position, factor, anchor)
+        } else {
+            let center_x = current_position.x as f64 + current_size.width as f64 / 2.0;
+            let center_y = current_position.y as f64 + current_size.height as f64 / 2.0;
+            PhysicalPosition::new(
+                (center_x - target_width * factor / 2.0).round() as i32,
+                (center_y - target_height * factor / 2.0).round() as i32,
+            )
+        };
+        resize_partner_window(&window, LogicalSize::new(target_width, target_height), desired)
     } else {
         let Some(saved) = lock_unpoisoned(&desktop.partner_zoom).take() else {
             return Ok(());
         };
-        positioning::resize_window(&window, saved.size).map_err(|error| error.to_string())?;
-        window
-            .set_position(saved.position)
-            .map_err(|error| error.to_string())?;
-        Ok(())
+        let factor = window.scale_factor().map_err(|error| error.to_string())?;
+        let current = window.outer_position().map_err(|error| error.to_string())?;
+        let desired = if let Some(anchor) = anchor.as_ref().filter(|anchor| {
+            [anchor.from_x, anchor.from_y, anchor.to_x, anchor.to_y]
+                .into_iter()
+                .all(f64::is_finite)
+        }) {
+            partner_anchor_position(current, factor, anchor)
+        } else {
+            saved.position
+        };
+        resize_partner_window(&window, saved.size, desired)
     }
 }
 

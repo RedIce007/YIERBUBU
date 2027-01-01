@@ -66,6 +66,21 @@ fn padded_window_preserves_stage_position_at_different_scales() {
 }
 
 #[test]
+fn partner_zoom_anchor_uses_the_current_dragged_position() {
+    let current = PhysicalPosition::new(720, 420);
+    let anchor = PartnerZoomAnchor {
+        from_x: 158.0,
+        from_y: 275.0,
+        to_x: 164.0,
+        to_y: 198.0,
+    };
+    assert_eq!(
+        partner_anchor_position(current, 1.25, &anchor),
+        PhysicalPosition::new(713, 516)
+    );
+}
+
+#[test]
 fn ignores_retired_music_switches_without_losing_headphones() {
     let prefs: Preferences = serde_json::from_str(
         r#"{"musicMotion":false,"musicNotes":false,"accessories":{"builtin:airpodsMax":{"enabled":true,"model":"earPods"}}}"#,

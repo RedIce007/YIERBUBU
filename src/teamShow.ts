@@ -510,10 +510,23 @@ function drawReturningHost(
 }
 
 // 双人镜头围绕左侧整组工位缩放，收尾时沿原来的路径回到待机。
-function applyHostCamera(ctx: CanvasRenderingContext2D, amount: number): void {
+function hostCameraMatrix(amount: number): DOMMatrix {
   const scale = mix(1, HOST_GROUP_END_SCALE, amount);
-  ctx.translate(HOST_GROUP_END_TX * amount, HOST_GROUP_END_TY * amount);
-  ctx.scale(scale, scale);
+  return new DOMMatrix()
+    .translate(HOST_GROUP_END_TX * amount, HOST_GROUP_END_TY * amount)
+    .scale(scale, scale);
+}
+
+function applyHostCamera(ctx: CanvasRenderingContext2D, amount: number): void {
+  const matrix = hostCameraMatrix(amount);
+  ctx.transform(matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f);
+}
+
+// 固定窗口镜头时，提前抵消 show → work 的内部拉远，主角从开场第一帧起就保持双人段的屏幕尺寸。
+export function applyPairSizeCompensation(ctx: CanvasRenderingContext2D, afterShowMs: number): void {
+  const cameraP = smoothStep(afterShowMs / WORK_CAMERA_SETTLE_MS);
+  const compensation = hostCameraMatrix(1).multiply(hostCameraMatrix(cameraP).inverse());
+  ctx.transform(compensation.a, compensation.b, compensation.c, compensation.d, compensation.e, compensation.f);
 }
 
 export function drawGuestExit(

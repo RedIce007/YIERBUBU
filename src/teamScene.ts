@@ -6,7 +6,7 @@ import { releaseGuestStrip, WORK_CAMERA_SETTLE_MS } from './entranceWork';
 import { exitHoldUntil } from './exit';
 import { abortShowMs, guestExitMs, showEndMs, type TeamSnapshot } from './teamMotion';
 import {
-  buildHostShrunkSceneTyping, drawAbortShowPhase, drawGuestExit, drawPairWorkFrame, drawShowPhase,
+  applyPairSizeCompensation, buildHostShrunkSceneTyping, drawAbortShowPhase, drawGuestExit, drawPairWorkFrame, drawShowPhase,
   settlePhaseMs, showHoldUntil, type HostLiveInput,
 } from './teamShow';
 
@@ -27,21 +27,27 @@ export function drawTeamScene(
   }
   switch (snapshot.phase) {
     case 'entering': {
+      const afterShow = Math.max(0, snapshot.elapsedMs - showEndMs);
+      const sampledAfterShow = liveInput?.cleanFrame ? teamZoomTime(afterShow, WORK_CAMERA_SETTLE_MS) : afterShow;
+      if (lockPairCamera) {
+        ctx.save();
+        applyPairSizeCompensation(ctx, sampledAfterShow);
+      }
       if (snapshot.elapsedMs < showEndMs) {
         drawShowPhase(ctx, snapshot.elapsedMs, host, guest, workstation, worn);
-        return;
+      } else {
+        drawPairWorkFrame(
+          ctx,
+          sampledAfterShow,
+          host,
+          guest,
+          workstation,
+          null,
+          worn,
+          liveInput,
+        );
       }
-      const afterShow = snapshot.elapsedMs - showEndMs;
-      drawPairWorkFrame(
-        ctx,
-        liveInput?.cleanFrame ? teamZoomTime(afterShow, WORK_CAMERA_SETTLE_MS) : afterShow,
-        host,
-        guest,
-        workstation,
-        null,
-        worn,
-        liveInput,
-      );
+      if (lockPairCamera) ctx.restore();
       return;
     }
     case 'working': {
@@ -91,6 +97,10 @@ export function drawTeamScene(
       return;
     }
     case 'abortShow': {
+      if (lockPairCamera) {
+        ctx.save();
+        applyPairSizeCompensation(ctx, 0);
+      }
       drawAbortShowPhase(
         ctx,
         snapshot.frozenShowMs,
@@ -100,6 +110,7 @@ export function drawTeamScene(
         workstation,
         worn,
       );
+      if (lockPairCamera) ctx.restore();
       return;
     }
   }

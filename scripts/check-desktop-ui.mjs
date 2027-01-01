@@ -184,6 +184,8 @@ function installPetMock(pack, mac = false, testCollaboration = false) {
   const confirmations = [];
   const monitors = [];
   const teamStates = [];
+  const partnerZooms = [];
+  const dragCalls = [];
   window.__TAURI__ = {
     window: { getCurrentWindow: () => ({ listen: async (key, handler) => { handlers[key] = handler; } }) },
     core: { async invoke(command, args) {
@@ -192,6 +194,8 @@ function installPetMock(pack, mac = false, testCollaboration = false) {
         codex: { active: 0, pending: 0 }, claude: { active: 0, pending: 0 }, notice: null,
       };
       if (command === 'set_music_monitor') monitors.push(args);
+      if (command === 'set_partner_zoom') partnerZooms.push(args);
+      if (command === 'start_pet_dragging') dragCalls.push(args);
       if (command === 'set_pet_team_active') {
         teamStates.push({
           active: Boolean(args?.active),
@@ -463,11 +467,40 @@ function installPetMock(pack, mac = false, testCollaboration = false) {
         teamStates.length = 0;
         // Force the next eligible random action to be tea.
         Math.random = () => 0;
+        partnerZooms.length = 0;
+        dragCalls.length = 0;
         emit('pet-partner-help', true);
         check(teamStates.at(-1)?.active === true && teamStates.at(-1)?.partnerPresent === true,
           'Manual partner help did not report active + present team state');
-        tick(5300);
+        check(label().includes('布布正在和伙伴准备协作'), 'Manual partner help skipped its opening interaction: ' + label());
+        check(partnerZooms.at(-1)?.active === true && Number.isFinite(partnerZooms.at(-1)?.anchor?.fromX),
+          'Manual partner help did not resize around the host anchor');
+        tick(500);
+        const openingFrame = canvas.toDataURL();
+        tick(1000);
+        check(canvas.toDataURL() !== openingFrame && label().includes('准备协作'),
+          'Guest opening interaction stalled on its first frames');
+        tick(3800);
         check(label().includes('布布正在和伙伴协作打字'), 'Manual partner help did not enter working: ' + label());
+        canvas.dispatchEvent(new PointerEvent('pointerdown', {
+          bubbles: true, button: 0, buttons: 1, isPrimary: true, pointerId: 7, pointerType: 'mouse', clientX: 20, clientY: 20,
+        }));
+        window.dispatchEvent(new PointerEvent('pointermove', {
+          bubbles: true, button: 0, buttons: 1, isPrimary: true, pointerId: 7, pointerType: 'mouse', clientX: 30, clientY: 30,
+        }));
+        tick(16);
+        check(dragCalls.length === 1 && Math.abs(dragCalls[0].hook.x - 412.64) < 0.01
+          && Math.abs(dragCalls[0].hook.y - 72.16) < 0.01,
+        'Pair drag hook did not use the hanging frame matrix: ' + JSON.stringify(dragCalls[0]));
+        check(Math.abs(ctx.getTransform().a - 1) < 0.0001 && Math.abs(ctx.getTransform().d - 1) < 0.0001,
+          'Pair drag changed the solo-sized hanging sprite scale');
+        emit('pet-drag-ended');
+        tick(16);
+        check(Math.abs(ctx.getTransform().a - 1 / 0.56) < 0.0001,
+          'Pair camera was not restored after dragging');
+        window.dispatchEvent(new PointerEvent('pointerup', {
+          bubbles: true, button: 0, buttons: 0, isPrimary: true, pointerId: 7, pointerType: 'mouse', clientX: 30, clientY: 30,
+        }));
         // Pair-only menu actions (headStack / nuzzle / cheekKiss) are blocked while both bears are on screen.
         emit('pet-interact', 'headStack');
         emit('pet-interact', 'nuzzle');
@@ -502,6 +535,9 @@ function installPetMock(pack, mac = false, testCollaboration = false) {
         tick(2800);
         check(teamStates.at(-1)?.active === false && teamStates.at(-1)?.partnerPresent === false,
           'Partner exit did not clear partnerPresent');
+        check(partnerZooms.at(-1)?.active === false && Number.isFinite(partnerZooms.at(-1)?.anchor?.fromY)
+          && Number.isFinite(partnerZooms.at(-1)?.anchor?.toY),
+        'Partner exit did not restore the solo window around its current anchor');
         wearing('布布');
         // A random action hidden by the pair would have restarted the cooldown and blocked this tea.
         for (let elapsed = 0; elapsed < 45000 && !label().includes('喝热茶'); elapsed += 500) tick(500);
@@ -535,7 +571,7 @@ function installPetMock(pack, mac = false, testCollaboration = false) {
         tick(3200);
         check(label().includes('贴贴'), 'Queued help interrupted nuzzle');
         tick(200);
-        check(label().includes('协作打字') && teamStates.at(-1)?.active,
+        check(label().includes('准备协作') && teamStates.at(-1)?.active,
           'Help did not replace queued tea after nuzzle: ' + label());
         tick(5200);
         check(label().includes('协作打字'), 'Queued help did not start working');
@@ -557,7 +593,7 @@ function installPetMock(pack, mac = false, testCollaboration = false) {
         check(label().includes('交接给一二'), 'Expected handoff before queuing help: ' + label());
         emit('pet-partner-help', true);
         for (let elapsed = 0; elapsed < 5000 && label().includes('交接给一二'); elapsed += 100) tick(100);
-        check(label().includes('一二正在和伙伴协作打字'), 'Help lost during handoff: ' + label());
+        check(label().includes('一二正在和伙伴准备协作'), 'Help lost during handoff: ' + label());
         tick(5300);
         check(label().includes('一二正在和伙伴协作打字'), 'New host did not start working: ' + label());
         return frames;

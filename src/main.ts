@@ -96,10 +96,11 @@ function applySweatSettings(prefs: {
 }
 const passThroughHoverOpacity = 50;
 const passThroughHoverRecheckMs = 100;
-// partnerHelp 直接进入稳定双人工作画面（内部双人镜头比例与 entranceWork 的 HOST_GROUP_END_SCALE 一致）。
-// 外层按 1/0.56 固定等比放大映射，使屏幕上的每只熊与单人时保持完全相同的像素大小。
-// 不在此导入 entranceWork，避免把工作帧画稿拉入启动包。
-const PAIR_ZOOM_VIEW = { width: 556, height: 396, centerX: 294, centerY: 283, internalScale: 0.56 } as const;
+// 外层按 1/0.56 固定等比映射；绘制层抵消开场拉远，使两只熊始终保持单人时的屏幕像素大小。
+// 不在此导入 entranceWork，避免把工作帧画稿拉入启动包。hostSeat 是主角肩根在双人场景中的固定锚点。
+const PAIR_ZOOM_VIEW = {
+  width: 556, height: 396, centerX: 294, centerY: 283, internalScale: 0.56, hostSeatX: 174, hostSeatY: 360,
+} as const;
 const setLanguage = bindPageLanguage();
 
 type PetAction =
@@ -346,12 +347,14 @@ async function startBearScene(
       updateSceneLabel();
       scheduleMotion();
     }
-    // 挂钩顶部中心在窗口客户区内的逻辑像素位置（场景坐标按画布尺寸等比换算）。
+    // 挂钩与当前悬挂画面共用同一个画布矩阵，双人窗口下也不会抓空或突然跳位。
+    applySceneCameraMatrix(canvas.width, canvas.height);
     const box = canvas.getBoundingClientRect();
-    const hook = box.width > 0 && box.height > 0
+    const point = sceneToCanvas.transformPoint(hangHook);
+    const hook = box.width > 0 && box.height > 0 && canvas.width > 0 && canvas.height > 0
       ? {
-          x: (hangHook.x / scene.width) * box.width + box.left,
-          y: (hangHook.y / scene.height) * box.height + box.top,
+          x: point.x * box.width / canvas.width + box.left,
+          y: point.y * box.height / canvas.height + box.top,
         }
       : null;
     void tauri.core.invoke('start_pet_dragging', { hook }).catch((error: unknown) => {
@@ -363,6 +366,7 @@ async function startBearScene(
   function endPetDragging(): void {
     if (dragStartedAt === null) return;
     dragStartedAt = null;
+    applySceneCameraMatrix(canvas.width, canvas.height);
     wakeFromIdle();
     updateSceneLabel();
     scheduleMotion();
@@ -873,20 +877,11 @@ async function startBearScene(
     const now = performance.now();
     holdUntil = 0;
     if (nativePresenter) ctx.reset?.();
-    if (pairZoomActive && tauri) applySceneCameraMatrix(canvas.width, canvas.height);
+    applySceneCameraMatrix(canvas.width, canvas.height);
     clearScene();
     if (dragStartedAt !== null) {
       hitRegions = [];
-      if (pairZoomActive && tauri) {
-        ctx.save();
-        ctx.translate(hangHook.x, hangHook.y);
-        ctx.scale(PAIR_ZOOM_VIEW.internalScale, PAIR_ZOOM_VIEW.internalScale);
-        ctx.translate(-hangHook.x, -hangHook.y);
-        drawHangFrame(ctx, character, now - dragStartedAt);
-        ctx.restore();
-      } else {
-        drawHangFrame(ctx, character, now - dragStartedAt);
-      }
+      drawHangFrame(ctx, character, now - dragStartedAt);
       return;
     }
 
@@ -1202,14 +1197,26 @@ async function startBearScene(
       && !isHidden() && exitStartedAt === null && !pendingExit;
     if (want === pairZoomRequested) return;
     pairZoomRequested = want;
+    const soloSeat = bearToScene.transformPoint({ x: 120, y: 143 });
+    const kCss = pairSoloCssScale / PAIR_ZOOM_VIEW.internalScale;
     if (want) {
       pairSoloCssScale = (window.innerWidth || stage.clientWidth || scene.width) / scene.width;
+      const current = sceneToCanvas.transformPoint(soloSeat);
+      const pairScale = pairSoloCssScale / PAIR_ZOOM_VIEW.internalScale;
+      const width = PAIR_ZOOM_VIEW.width * pairScale;
+      const height = PAIR_ZOOM_VIEW.height * pairScale;
       pairZoomActive = true;
-      const kCss = pairSoloCssScale / PAIR_ZOOM_VIEW.internalScale;
+      applySceneCameraMatrix(canvas.width, canvas.height);
       void tauri.core.invoke('set_partner_zoom', {
         active: true,
-        width: PAIR_ZOOM_VIEW.width * kCss,
-        height: PAIR_ZOOM_VIEW.height * kCss,
+        width,
+        height,
+        anchor: {
+          fromX: current.x / canvasPxRatio,
+          fromY: current.y / canvasPxRatio,
+          toX: width / 2 + (PAIR_ZOOM_VIEW.hostSeatX - PAIR_ZOOM_VIEW.centerX) * pairScale,
+          toY: height / 2 + (PAIR_ZOOM_VIEW.hostSeatY - PAIR_ZOOM_VIEW.centerY) * pairScale,
+        },
       }).catch((error: unknown) => {
         console.error('加宽双人协作窗口失败', error);
         pairZoomActive = false;
@@ -1217,8 +1224,16 @@ async function startBearScene(
         resizeCanvas();
       });
     } else {
+      const box = canvas.getBoundingClientRect();
+      const anchor = {
+        fromX: box.width / 2 + (PAIR_ZOOM_VIEW.hostSeatX - PAIR_ZOOM_VIEW.centerX) * kCss,
+        fromY: box.height / 2 + (PAIR_ZOOM_VIEW.hostSeatY - PAIR_ZOOM_VIEW.centerY) * kCss,
+        toX: soloSeat.x * pairSoloCssScale,
+        toY: (soloSeat.y + sceneTop) * pairSoloCssScale,
+      };
       pairZoomActive = false;
-      void tauri.core.invoke('set_partner_zoom', { active: false, width: 0, height: 0 })
+      applySceneCameraMatrix(canvas.width, canvas.height);
+      void tauri.core.invoke('set_partner_zoom', { active: false, width: 0, height: 0, anchor })
         .catch((error: unknown) => console.error('恢复双人协作窗口失败', error));
     }
   }
@@ -1785,11 +1800,18 @@ async function startBearScene(
     sceneToCanvas.b = 0;
     sceneToCanvas.c = 0;
     if (pairZoomActive && tauri) {
-      const kCss = pairSoloCssScale / PAIR_ZOOM_VIEW.internalScale;
-      const k = kCss * canvasPxRatio;
-      sceneToCanvas.a = sceneToCanvas.d = k;
-      sceneToCanvas.e = width / 2 - PAIR_ZOOM_VIEW.centerX * k;
-      sceneToCanvas.f = height / 2 - PAIR_ZOOM_VIEW.centerY * k;
+      if (dragStartedAt !== null) {
+        // 悬挂贴图本身已是单人尺寸；在加宽窗口内居中，不再叠加双人内部比例的补偿。
+        const k = pairSoloCssScale * canvasPxRatio;
+        sceneToCanvas.a = sceneToCanvas.d = k;
+        sceneToCanvas.e = width / 2 - scene.width * k / 2;
+        sceneToCanvas.f = (height - (scene.height + sceneTop) * k) / 2 + sceneTop * k;
+      } else {
+        const k = pairSoloCssScale / PAIR_ZOOM_VIEW.internalScale * canvasPxRatio;
+        sceneToCanvas.a = sceneToCanvas.d = k;
+        sceneToCanvas.e = width / 2 - PAIR_ZOOM_VIEW.centerX * k;
+        sceneToCanvas.f = height / 2 - PAIR_ZOOM_VIEW.centerY * k;
+      }
     } else {
       sceneToCanvas.a = width / scene.width;
       sceneToCanvas.d = height / (scene.height + sceneTop);

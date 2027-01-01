@@ -22,7 +22,6 @@ export function startBuiltinCollaboration(
   let liveBlend = 0;
   const partnerHelp = actionId === 'partnerHelp';
   const session = new TeamSession(guest, startedAt, partnerHelp ? manualHelpSchedule : undefined);
-  if (partnerHelp) session.enterWorking(startedAt);
   return {
     get isStopping() { return session.isStopping; },
     get isFinishing() { return session.isHighFivePendingOrPlaying; },
