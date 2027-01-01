@@ -9,6 +9,8 @@ export interface EarCenters { leftEar: Point; rightEar: Point }
 
 // 只缩放耳塞和线径，耳心、手臂与胸前分线点仍使用角色坐标。
 const earPodsScale = 0.5;
+// AirPods 单独放大佩戴比例，避免在白熊/棕熊大耳朵上不明显。
+const airPodsScale = 0.75;
 export const earPodsArmWidth = 24.4;
 const gripDistance = earPodsArmWidth / 2 + 3.1 * earPodsScale;
 const stemTip = { x: 2.4 * earPodsScale, y: 14 * earPodsScale };
@@ -95,7 +97,8 @@ function drawBud(ctx: CanvasRenderingContext2D, { position, angle, side, inserti
   ctx.save();
   ctx.translate(position.x, position.y);
   ctx.rotate(-angle);
-  ctx.scale(side * earPodsScale, earPodsScale);
+  const scale = wireless ? airPodsScale : earPodsScale;
+  ctx.scale(side * scale, scale);
   // 只把内侧塞头藏进原有耳廓，不改变熊耳大小。
   ctx.beginPath();
   ctx.moveTo(-10, -10);
