@@ -96,8 +96,10 @@ function applySweatSettings(prefs: {
 }
 const passThroughHoverOpacity = 50;
 const passThroughHoverRecheckMs = 100;
-// 双人帮忙时把双人取景区域映射到放大后的窗口：镜头比例从原双人 0.56 放大 2 倍到约 1.12（相对画布映射）。
-const PAIR_ZOOM_VIEW = { width: 568, height: 392, centerX: 296, centerY: 286 } as const;
+// partnerHelp 直接进入稳定双人工作画面（内部双人镜头比例与 entranceWork 的 HOST_GROUP_END_SCALE 一致）。
+// 外层按 1/0.56 固定等比放大映射，使屏幕上的每只熊与单人时保持完全相同的像素大小。
+// 不在此导入 entranceWork，避免把工作帧画稿拉入启动包。
+const PAIR_ZOOM_VIEW = { width: 556, height: 396, centerX: 294, centerY: 283, internalScale: 0.56 } as const;
 const setLanguage = bindPageLanguage();
 
 type PetAction =
@@ -871,10 +873,20 @@ async function startBearScene(
     const now = performance.now();
     holdUntil = 0;
     if (nativePresenter) ctx.reset?.();
+    if (pairZoomActive && tauri) applySceneCameraMatrix(canvas.width, canvas.height);
     clearScene();
     if (dragStartedAt !== null) {
       hitRegions = [];
-      drawHangFrame(ctx, character, now - dragStartedAt);
+      if (pairZoomActive && tauri) {
+        ctx.save();
+        ctx.translate(hangHook.x, hangHook.y);
+        ctx.scale(PAIR_ZOOM_VIEW.internalScale, PAIR_ZOOM_VIEW.internalScale);
+        ctx.translate(-hangHook.x, -hangHook.y);
+        drawHangFrame(ctx, character, now - dragStartedAt);
+        ctx.restore();
+      } else {
+        drawHangFrame(ctx, character, now - dragStartedAt);
+      }
       return;
     }
 
@@ -1181,6 +1193,8 @@ async function startBearScene(
 
   let pairZoomActive = false;
   let pairZoomRequested = false;
+  let canvasPxRatio = Math.min(window.devicePixelRatio || 1, 2);
+  let pairSoloCssScale = 336 / scene.width;
 
   function syncPartnerZoom(): void {
     if (!tauri) return;
@@ -1189,15 +1203,15 @@ async function startBearScene(
     if (want === pairZoomRequested) return;
     pairZoomRequested = want;
     if (want) {
+      pairSoloCssScale = (window.innerWidth || stage.clientWidth || scene.width) / scene.width;
       pairZoomActive = true;
-      const baseWidth = stage.clientWidth || window.innerWidth || scene.width;
-      const pairKCss = 2 * baseWidth / scene.width;
+      const kCss = pairSoloCssScale / PAIR_ZOOM_VIEW.internalScale;
       void tauri.core.invoke('set_partner_zoom', {
         active: true,
-        width: PAIR_ZOOM_VIEW.width * pairKCss,
-        height: PAIR_ZOOM_VIEW.height * pairKCss,
+        width: PAIR_ZOOM_VIEW.width * kCss,
+        height: PAIR_ZOOM_VIEW.height * kCss,
       }).catch((error: unknown) => {
-        console.error('放大双人帮忙窗口失败', error);
+        console.error('加宽双人协作窗口失败', error);
         pairZoomActive = false;
         pairZoomRequested = false;
         resizeCanvas();
@@ -1205,7 +1219,7 @@ async function startBearScene(
     } else {
       pairZoomActive = false;
       void tauri.core.invoke('set_partner_zoom', { active: false, width: 0, height: 0 })
-        .catch((error: unknown) => console.error('恢复双人帮忙窗口失败', error));
+        .catch((error: unknown) => console.error('恢复双人协作窗口失败', error));
     }
   }
 
@@ -1767,6 +1781,25 @@ async function startBearScene(
     if (interactions.handoff || headphones.isTransitioning()) scheduleMotion();
   }
 
+  function applySceneCameraMatrix(width: number, height: number): void {
+    sceneToCanvas.b = 0;
+    sceneToCanvas.c = 0;
+    if (pairZoomActive && tauri) {
+      const kCss = pairSoloCssScale / PAIR_ZOOM_VIEW.internalScale;
+      const k = kCss * canvasPxRatio;
+      sceneToCanvas.a = sceneToCanvas.d = k;
+      sceneToCanvas.e = width / 2 - PAIR_ZOOM_VIEW.centerX * k;
+      sceneToCanvas.f = height / 2 - PAIR_ZOOM_VIEW.centerY * k;
+    } else {
+      sceneToCanvas.a = width / scene.width;
+      sceneToCanvas.d = height / (scene.height + sceneTop);
+      sceneToCanvas.e = 0;
+      sceneToCanvas.f = sceneTop * sceneToCanvas.d;
+    }
+    mouseScaleX = canvasPxRatio / sceneToCanvas.a * 0.18;
+    mouseScaleY = canvasPxRatio / sceneToCanvas.d * 0.18;
+  }
+
   function resizeCanvas(): void {
     // Resolve pending moves in the coordinate system in which they arrived.
     for (const gesture of [headRubGesture, cheekPinchGesture]) {
@@ -1776,24 +1809,10 @@ async function startBearScene(
     }
     const box = canvas.getBoundingClientRect();
     const scale = Math.min(window.devicePixelRatio || 1, 2);
+    canvasPxRatio = scale;
     const width = Math.max(1, Math.round(box.width * scale));
     const height = Math.max(1, Math.round(box.height * scale));
-    sceneToCanvas.b = 0;
-    sceneToCanvas.c = 0;
-    if (pairZoomActive && tauri) {
-      const k = width / PAIR_ZOOM_VIEW.width;
-      sceneToCanvas.a = k;
-      sceneToCanvas.d = k;
-      sceneToCanvas.e = width / 2 - PAIR_ZOOM_VIEW.centerX * k;
-      sceneToCanvas.f = height / 2 - PAIR_ZOOM_VIEW.centerY * k;
-    } else {
-      sceneToCanvas.a = width / scene.width;
-      sceneToCanvas.d = height / (scene.height + sceneTop);
-      sceneToCanvas.e = 0;
-      sceneToCanvas.f = sceneTop * sceneToCanvas.d;
-    }
-    mouseScaleX = scale / sceneToCanvas.a * 0.18;
-    mouseScaleY = scale / sceneToCanvas.d * 0.18;
+    applySceneCameraMatrix(width, height);
     if (canvas.width !== width) canvas.width = width;
     if (canvas.height !== height) canvas.height = height;
     if (nativePresenter) {

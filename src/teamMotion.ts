@@ -110,6 +110,13 @@ export class TeamSession {
     return Math.min(this.nextReviewAt ?? Infinity, this.finishAt ?? Infinity);
   }
 
+  // partnerHelp 跳过独奏 show 直接进入 working（workAfterShowMs 恒 >= workTransitionMs，内部双人镜头比例固定）。
+  enterWorking(now: number): void {
+    if (this.phase !== 'entering' || this.done) return;
+    this.phase = 'working';
+    this.phaseStartedAt = now;
+  }
+
   get isHighFivePendingOrPlaying(): boolean {
     return this.queuedHighFive || this.pendingHighFiveAt !== null || this.phase === 'highFive';
   }

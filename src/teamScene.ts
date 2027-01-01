@@ -17,6 +17,7 @@ export function drawTeamScene(
   workstation: Workstation,
   worn: WornHeadphones = null,
   liveInput?: HostLiveInput,
+  lockPairCamera = false,
 ): void {
   const { guest } = snapshot;
   // Only the live scene owns work layers. A stop can skip the high five.
@@ -86,7 +87,7 @@ export function drawTeamScene(
       const sample = liveInput?.cleanFrame && t > guestZoomStartMs
         ? guestZoomStartMs + teamZoomTime(t - guestZoomStartMs, guestExitMs - guestZoomStartMs)
         : t;
-      drawGuestExit(ctx, host, guest, workstation, sample, worn, liveInput);
+      drawGuestExit(ctx, host, guest, workstation, sample, worn, liveInput, lockPairCamera);
       return;
     }
     case 'abortShow': {

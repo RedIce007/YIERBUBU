@@ -169,7 +169,7 @@ export function createBuiltinPackRuntime(): PackRuntime {
     // 2.5 Paired AI collaboration scene (teamCode / teamReview / teamHighFive / guestExit)
     if (frame.collaboration) {
       if (!art) return loadingFrame(worn);
-      const { snapshot, liveActive, liveBlend } = frame.collaboration.pose as BuiltinCollaborationPose;
+      const { snapshot, liveActive, liveBlend, lockPairCamera } = frame.collaboration.pose as BuiltinCollaborationPose;
       art.drawTeamScene(ctx, snapshot, character, workstation, worn, {
         leftPaw,
         rightPaw,
@@ -179,7 +179,7 @@ export function createBuiltinPackRuntime(): PackRuntime {
         active: liveActive,
         blend: liveBlend,
         cleanFrame: frame.cleanFrame,
-      });
+      }, lockPairCamera);
       return [];
     }
 

@@ -518,12 +518,13 @@ function applyHostCamera(ctx: CanvasRenderingContext2D, amount: number): void {
 
 export function drawGuestExit(
   ctx: CanvasRenderingContext2D, host: Character, guest: Character, workstation: Workstation, ms: number,
-  worn: WornHeadphones = null, liveInput?: HostLiveInput,
+  worn: WornHeadphones = null, liveInput?: HostLiveInput, lockPairCamera = false,
 ): void {
   const { motion, visible, slide, zoom } = guestExitPoseAt(ms);
   const { brace, tremble, kick } = motion;
+  const hostCameraAmount = lockPairCamera ? 1 : 1 - zoom;
   ctx.save();
-  applyHostCamera(ctx, 1 - zoom);
+  applyHostCamera(ctx, hostCameraAmount);
   drawBearScene(
     ctx,
     liveInput?.active ? liveInput.leftPaw : null,
@@ -557,7 +558,7 @@ export function drawGuestExit(
   }
 
   ctx.save();
-  applyHostCamera(ctx, 1 - zoom);
+  applyHostCamera(ctx, hostCameraAmount);
   ctx.scale(1 / HOST_GROUP_END_SCALE, 1 / HOST_GROUP_END_SCALE);
   ctx.translate(-HOST_GROUP_END_TX + 52 * zoom, -HOST_GROUP_END_TY);
   ctx.translate(414 - 7 * kick - brace + tremble, 391 + 10 * kick + brace + 0.4 * tremble);

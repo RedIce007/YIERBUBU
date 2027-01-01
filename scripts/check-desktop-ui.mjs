@@ -535,7 +535,7 @@ function installPetMock(pack, mac = false, testCollaboration = false) {
         tick(3200);
         check(label().includes('贴贴'), 'Queued help interrupted nuzzle');
         tick(200);
-        check(label().includes('准备协作') && teamStates.at(-1)?.active,
+        check(label().includes('协作打字') && teamStates.at(-1)?.active,
           'Help did not replace queued tea after nuzzle: ' + label());
         tick(5200);
         check(label().includes('协作打字'), 'Queued help did not start working');
@@ -557,7 +557,7 @@ function installPetMock(pack, mac = false, testCollaboration = false) {
         check(label().includes('交接给一二'), 'Expected handoff before queuing help: ' + label());
         emit('pet-partner-help', true);
         for (let elapsed = 0; elapsed < 5000 && label().includes('交接给一二'); elapsed += 100) tick(100);
-        check(label().includes('一二正在和伙伴准备协作'), 'Help lost during handoff: ' + label());
+        check(label().includes('一二正在和伙伴协作打字'), 'Help lost during handoff: ' + label());
         tick(5300);
         check(label().includes('一二正在和伙伴协作打字'), 'New host did not start working: ' + label());
         return frames;
