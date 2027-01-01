@@ -2,6 +2,8 @@
 
 use tauri::Manager;
 
+mod ai;
+mod atomic_file;
 mod character_packs;
 mod desktop;
 #[cfg(target_os = "linux")]
@@ -49,6 +51,7 @@ fn main() {
     }
 
     let builder = tauri::Builder::default()
+        .manage(ai::Monitor::default())
         .manage(updater::UpdaterManager::default())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             desktop::focus_existing(app);
@@ -61,6 +64,10 @@ fn main() {
     ));
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     let builder = builder.manage(music::MusicMonitor::default());
+    // Showing the pet must not move typing away from the active editor.
+    // The settings and menu windows can still explicitly request focus.
+    #[cfg(target_os = "macos")]
+    let builder = builder.activate_ignoring_other_apps(false);
     #[cfg(windows)]
     let builder = builder.device_event_filter(tauri::DeviceEventFilter::Always);
 
@@ -80,10 +87,14 @@ fn main() {
             result
         })
         .invoke_handler(tauri::generate_handler![
+            ai::ai_status,
+            ai::set_ai_preferences,
+            ai::clear_ai_sessions,
             desktop::get_pet_settings,
             desktop::set_pet_preference,
             desktop::request_character_selection,
             desktop::set_character_selection,
+            desktop::cancel_character_activation,
             desktop::confirm_pet_exit,
             desktop::pick_character_pack_file,
             desktop::list_character_packs,
@@ -93,6 +104,7 @@ fn main() {
             desktop::set_autostart,
             desktop::open_pet_settings,
             desktop::open_pet_menu,
+            desktop::set_pet_team_active,
             desktop::start_pet_dragging,
             updater::check_for_updates,
             updater::get_update_state,
@@ -121,13 +133,13 @@ fn main() {
                     tauri::WindowEvent::Focused(true) => {
                         desktop::note_pet_menu_focus(window.app_handle());
                     }
-                    tauri::WindowEvent::Focused(false) => {
-                        if desktop::should_destroy_pet_menu_on_blur(window.app_handle()) {
-                            let app = window.app_handle().clone();
-                            tauri::async_runtime::spawn_blocking(move || {
-                                desktop::destroy_pet_menu(&app);
-                            });
-                        }
+                    tauri::WindowEvent::Focused(false)
+                        if desktop::should_destroy_pet_menu_on_blur(window.app_handle()) =>
+                    {
+                        let app = window.app_handle().clone();
+                        tauri::async_runtime::spawn_blocking(move || {
+                            desktop::destroy_pet_menu(&app);
+                        });
                     }
                     _ => {}
                 }
@@ -151,6 +163,13 @@ fn main() {
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             if window.label() == "settings" {
                 match event {
+                    #[cfg(target_os = "macos")]
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        // 保留原生窗口供下次显示，隐藏后恢复桌宠键鼠响应。
+                        api.prevent_close();
+                        let _ = window.hide();
+                        desktop::set_settings_focus(window.app_handle(), false);
+                    }
                     tauri::WindowEvent::Focused(focused) => {
                         desktop::set_settings_focus(window.app_handle(), *focused);
                     }
@@ -195,6 +214,7 @@ fn main() {
             }
         }
         if matches!(event, tauri::RunEvent::Exit) {
+            app.state::<ai::Monitor>().stop();
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             app.state::<music::MusicMonitor>().stop();
             #[cfg(windows)]

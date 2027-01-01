@@ -118,7 +118,7 @@ function makeHeadPaths(segments: readonly number[][]): HeadPaths {
 }
 
 // 揉头时共用一二的侧脸。最后两段曲线单独绘制，让布布的下巴线接到肩部。
-const sideHeadSegments = [
+export const sideHeadSegments = [
   [57, 142],
   [47, 137, 44, 125, 49, 111],
   [46, 91, 49, 72, 58, 57],
@@ -129,7 +129,7 @@ const sideHeadSegments = [
   [155, 150, 132, 151, 111, 151],
   [90, 151, 69, 149, 57, 142],
 ];
-const bubuHeadSegments = [
+export const bubuHeadSegments = [
   [78, 149],
   [54, 147, 41, 136, 48, 111],
   [45, 88, 49, 69, 59, 55],
@@ -514,6 +514,10 @@ function headPose(
     transform.scaleSelf((1 + 0.014 * squeeze) * mix(idleScaleX, 1, rub.amount),
       (1 - 0.028 * squeeze) * mix(idleScaleY, 1, rub.amount));
   }
+  if (deskIdle?.kind === 'nuzzle') {
+    const { x, y, angle } = deskIdle.pose;
+    transform.translateSelf(x, y).rotateSelf(angle);
+  }
   transform.translateSelf(-120, -145);
   if (facing === 'right') transform.translateSelf(headMirrorWidth, 0).scaleSelf(-1, 1);
 
@@ -522,6 +526,28 @@ function headPose(
     leftTurn, rightTurn, dip, centered, lookingDown, phone, tea, boba, cola, eatPose, sleep, whistle, nosePick,
     isBubu, turn, cheekDip, faceTurn, turnedHead,
   };
+}
+
+function drawNuzzleMouth(ctx: CanvasRenderingContext2D, m: number): void {
+  ctx.save();
+  ctx.translate(111 + 3 * m, 113);
+  ctx.lineWidth = 2.9;
+  ctx.beginPath();
+  ctx.moveTo(-8 + 3.7 * m, 1.2 * m);
+  ctx.bezierCurveTo(-7 + 4 * m, 4 - 3 * m, -2, 4 - 4 * m, 0, -1.2 * m);
+  ctx.bezierCurveTo(2, 4 - 4 * m, 7 - 4 * m, 4 - 3 * m, 8 - 3.7 * m, 1.2 * m);
+  ctx.stroke();
+  ctx.restore();
+}
+function drawNuzzleEyes(ctx: CanvasRenderingContext2D): void {
+  ctx.lineWidth = 3.7;
+  for (const x of [84.5, 137.5]) {
+    ctx.beginPath();
+    ctx.moveTo(x - 6.1, 110.5);
+    ctx.bezierCurveTo(x - 5, 104.7, x + 5, 104.7, x + 6.1, 110.5);
+    ctx.stroke();
+  }
+  ctx.lineWidth = 2.9;
 }
 
 function drawHead(
@@ -659,8 +685,9 @@ function drawHead(
     const baseGazeX = centered ? 11 : -2 * leftTurn - 2.4 * left.mouseReach + 1.2 * rightTurn;
     const baseGazeY = 2.5 * dip + left.mouseReach + (lookingDown ? 6 : 0);
     // 左侧原画的嘴心在 x=111，右侧镜像在 x=133；眼睛和嘴共用这段位移。
-    const gazeX = baseGazeX + (phone?.gazeX ?? 0) + (gazeOffset?.x ?? 0) + 2 * faceTurn;
-    const gazeY = baseGazeY + (phone?.gazeY ?? sleep?.gazeY ?? 0) + (gazeOffset?.y ?? 0);
+    const nuzzle = deskIdle?.kind === 'nuzzle' ? deskIdle.pose : null;
+    const gazeX = baseGazeX + (phone?.gazeX ?? nuzzle?.lookX ?? 0) + (gazeOffset?.x ?? 0) + 2 * faceTurn;
+    const gazeY = baseGazeY + (phone?.gazeY ?? sleep?.gazeY ?? nuzzle?.lookY ?? 0) + (gazeOffset?.y ?? 0);
     ctx.translate(mix(gazeX, mirrored ? 20 : 4, gather) - 7 * align, mix(gazeY, -7, gather) - align);
     if (gather > 0) {
       ctx.translate(111, 109);
@@ -668,7 +695,9 @@ function drawHead(
       ctx.translate(-111, -109);
     }
     ctx.lineWidth = 2.9;
-    if (music && music.lid > .001) {
+    if (nuzzle?.eyesClosed) {
+      drawNuzzleEyes(ctx);
+    } else if (music && music.lid > .001) {
       drawMusicEye(ctx, 84.5, 108.5 + faceTurn, music.lid);
       drawMusicEye(ctx, 137.5, 109.5 - faceTurn, music.lid);
     } else if (whistle) {
@@ -698,7 +727,9 @@ function drawHead(
     }
     if (phone && phone.browAlpha > 0.01) drawPhoneBrows(ctx, phone.browAlpha);
     if (cola && cola.browAlpha > 0.01) drawColaBrows(ctx, cola.browAlpha, cola.suck);
-    if (whistle) {
+    if (nuzzle?.pout) {
+      drawNuzzleMouth(ctx, nuzzle.pout);
+    } else if (whistle) {
       drawWhistleMouth(ctx, smile, whistle);
     } else if (nosePick) {
       drawNosePickMouth(ctx, smile, nosePick.expression);
@@ -803,15 +834,33 @@ const keyBend = { rest: 0.28, lift: 0.14, press: 0.08, across: 0.06 };
 const mouseBend = { rest: 0.15, lift: 0.10, press: 0.08 };
 const aRestPoint = sceneToBear.transformPoint(referenceKeyPoint(0));
 
-function pawPaths(pose: PawPose, overlap: number, music = 0): Silhouette {
-  const { palm, shoulder, outerControl, innerShoulder, innerControl, chest, angle, palmRadius } = pose;
+function wristPoints(pose: PawPose) {
+  const { palm, angle, palmRadius } = pose;
   const across = { x: Math.cos(angle), y: Math.sin(angle) };
   const back = { x: across.y, y: -across.x };
   const outer = offset(palm, across, -palmRadius);
   const inner = offset(palm, across, palmRadius);
   const outerWrist = offset(outer, back, pose.outerTangent);
   const innerWrist = offset(inner, back, pose.innerTangent);
+  return { outer, outerWrist, inner, innerWrist, back };
+}
 
+// 离开键盘时沿用当前按键的肩、腕和掌心位置。将半圆爪尖换成与收手动作相同的三次曲线。
+export function typingArmPoints(motion: PawMotion | null, mirrored: boolean) {
+  const pose = posePaw(motion, smoothStep(motion?.swing ?? 0), mirrored, 1.6, sceneToBear);
+  const { shoulder, outerControl, innerShoulder, innerControl, palmRadius } = pose;
+  const { outer, outerWrist, inner, innerWrist, back } = wristPoints(pose);
+  const tangent = -4 * palmRadius / 3;
+  return [
+    shoulder, outerControl, outerWrist, outer,
+    offset(outer, back, tangent), offset(inner, back, tangent), inner,
+    innerWrist, innerControl, innerShoulder,
+  ].map(({ x, y }) => ({ x: mirrored ? 240 - x : x, y }));
+}
+
+function pawPaths(pose: PawPose, overlap: number, music = 0): Silhouette {
+  const { palm, shoulder, outerControl, innerShoulder, innerControl, chest, angle, palmRadius } = pose;
+  const { outer, outerWrist, innerWrist } = wristPoints(pose);
   const arm = new Path2D();
   const underHead = shoulderUnderHead(shoulder, outerControl, overlap, music);
   arm.moveTo(underHead.x, underHead.y);
@@ -998,6 +1047,19 @@ function applyBearStyle(ctx: CanvasRenderingContext2D, transform: DOMMatrix, cha
   ctx.lineJoin = 'round';
 }
 
+// 肩线向上延伸到下巴后方，歪头时保持与身体相连。
+const kissArm = pawPaths(restingPaw, 1);
+
+export function drawRestingYierBody(ctx: CanvasRenderingContext2D): void {
+  ctx.save();
+  applyBearStyle(ctx, bearToScene, '一二');
+  paintSilhouette(ctx, restingTorso);
+  paintSilhouette(ctx, kissArm);
+  ctx.fillStyle = ink;
+  ctx.fill(collar);
+  ctx.restore();
+}
+
 export function drawSceneChair(
   ctx: CanvasRenderingContext2D, character: Character,
   { camera, swivel = 0 }: Partial<Pick<ChairMotion, 'camera' | 'swivel'>> = {},
@@ -1020,12 +1082,13 @@ export interface Workstation {
 
 export function drawWorkstation(
   ctx: CanvasRenderingContext2D, { pressDepths, mouse, mouseButtons, devicesFacePet, keyboardLayout }: Workstation,
-  character: Character, opacity = 1,
+  character: Character, opacity = 1, prepared?: ReturnType<typeof beginKeyboard>,
 ): void {
   if (opacity === 0) return;
   ctx.save();
   ctx.globalAlpha *= opacity;
-  drawKeyboard(ctx, pressDepths, character, devicesFacePet, keyboardLayout);
+  if (prepared) finishKeyboard(ctx, prepared);
+  else drawKeyboard(ctx, pressDepths, character, devicesFacePet, keyboardLayout);
   drawMouse(ctx, mouse, character === '一二', devicesFacePet, mouseButtons);
   ctx.restore();
 }
@@ -1127,11 +1190,17 @@ function stationaryProps(
 const torsoOverlap = 20;
 const backgroundBottom = (x: number): number => Math.max(keyboardBackY(x) + torsoOverlap, deskBackY(x));
 
+export function prepareDeskKeyboard(
+  ctx: CanvasRenderingContext2D, desk: Workstation, character: Character, paired: boolean,
+): ReturnType<typeof beginKeyboard> {
+  return beginKeyboard(ctx, desk.pressDepths, character, desk.devicesFacePet, desk.keyboardLayout, backgroundBottom, paired);
+}
+
 export function drawBearScene(
   ctx: CanvasRenderingContext2D, leftMotion: PawMotion | null, rightMotion: PawMotion | null,
   workstation: Workstation, character: Character, facing: Facing, rub: HeadRubMotion,
   sweat: SweatMotion | null, chair?: ChairMotion, workstationOpacity = 1, deskIdle?: BearIdlePose | null,
-  characterOnly = false, gazeOffset?: Point, typingOffset?: Point, cleanFrame = false,
+  characterOnly = false, gazeOffset?: Point, typingOffset?: Point, cleanFrame: boolean | 'paired' = false,
   headphones: WornHeadphones = null, music?: MusicPose,
 ): HeadHitArea {
   const rhythm = music?.amount ?? 0;
@@ -1224,11 +1293,11 @@ export function drawBearScene(
   // Only the live scene starts from a blank canvas. Transitions and previews
   // can already contain background art, so they preserve the usual paint order.
   const plainDesk = cleanFrame && !characterOnly && workstationOpacity === 1 && !chair && !deskIdle;
-  const strip = plainDesk && interactive && !mouseReach && (!typingShiftX || cached)
+  const strip = plainDesk && cleanFrame !== 'paired' && interactive && !mouseReach && (!typingShiftX || cached)
     && !buttons?.left && !buttons?.right && !buttons?.middle
     ? stationaryProps(ctx, character, chairShiftX, workstation) : undefined;
   const earlyKeys = plainDesk
-    ? beginKeyboard(ctx, workstation.pressDepths, character, workstation.devicesFacePet, workstation.keyboardLayout, backgroundBottom)
+    ? prepareDeskKeyboard(ctx, workstation, character, cleanFrame === 'paired')
     : undefined;
   if (strip) {
     const { bitmap, chairX, chairY, mouseWidth } = strip;

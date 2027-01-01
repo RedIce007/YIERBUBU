@@ -1,4 +1,6 @@
 import './settings.css';
+import { bindPageLanguage, hasMessage, language, languageOf, named, t } from './i18n';
+import { loadAiSettings, translateAiSettings } from './aiSettings';
 import {
   BEIHAI_BEAR_COLORS,
   BEIHAI_BEAR_MODEL_ID,
@@ -28,10 +30,15 @@ import {
   type PetSettings,
   type PreferenceChange,
   type RestReminderPreferences,
+  type TrayIconStyle,
   type UpdateMode,
 } from './desktopApi';
 import { defaultKeyboardLayout, isKeyboardLayout } from './keyboard';
 
+const setLanguage = bindPageLanguage();
+const languageSelect = document.querySelector<HTMLSelectElement>('#language')!;
+let version = '';
+let linuxInputState: LinuxInputStatus | undefined;
 const form = document.querySelector<HTMLFormElement>('#settings')!;
 const fields = document.querySelector<HTMLFieldSetElement>('#settings-fields')!;
 const status = document.querySelector<HTMLParagraphElement>('#settings-status')!;
@@ -39,6 +46,8 @@ const appVersionLabel = document.querySelector<HTMLSpanElement>('#app-version')!
 const updateCheckAction = document.querySelector<HTMLButtonElement>('#update-check-action')!;
 const updateCheckLatest = document.querySelector<HTMLSpanElement>('#update-check-latest')!;
 const updateMessage = document.querySelector<HTMLParagraphElement>('#update-message')!;
+const trayIconSelect = document.querySelector<HTMLSelectElement>('#tray-icon-style')!;
+let savedTrayIconStyle: TrayIconStyle = 'color';
 const updateModeSelect = document.querySelector<HTMLSelectElement>('#update-mode')!;
 const ranges = (['scale', 'opacity'] as const).map((kind) => ({
   kind,
@@ -84,7 +93,7 @@ const macosInputLabels: Record<MacosInputStatus, { action?: string; detail: stri
   paused: { action: '恢复', detail: '全局键鼠同步已暂停。' },
   needsPermission: {
     action: '请求授权',
-    detail: '请在系统设置的「隐私与安全性 → 输入监控」中允许 YIERBUBU。若系统提示，请重新打开应用。',
+    detail: '请在系统设置的「隐私与安全性 → 输入监控」中允许 YIERBUBU（应用更新后若失效，请移除或重新勾选后再打开应用）。',
   },
   unavailable: { action: '重试', detail: '暂时无法开启键鼠同步，请重试或重新打开应用。' },
   unsupported: { detail: '全局键鼠同步需要 macOS 10.15 或更高版本。' },
@@ -102,10 +111,38 @@ let savedRestReminder = defaultRestReminder;
 let restReminderRevision = 0;
 let installedPacks: PackSummary[] = [];
 let activeSelection: CharacterRef = legacyCharacterToRef('一二');
+let targetSelection: CharacterRef | null = null;
+let targetEventSeq = 0;
 let activeSelectionVersion = 0;
 let packBusy = false;
 let savedAccessories: Record<string, SavedAccessoryState> = {};
 let savedLegacyHeadphones = false;
+
+function displayLanguage(value?: string): void {
+  setLanguage(value);
+  languageSelect.value = language;
+  appVersionLabel.textContent = `${t('当前版本')} ${version}`;
+  updateCheckAction.textContent = t(updateChecking ? '检查中…' : '检查更新');
+  linuxInputStatus.textContent = linuxInputState ? t(linuxInputLabels[linuxInputState]) : '';
+  displayMacosInput(macosInputState);
+  updateRestReminderOptions();
+  translateAiSettings();
+  renderCharacterPacks();
+  clearUpdateMessage();
+  showPackStatus('');
+  showAutostartStatus('');
+  gameModeStatus.textContent = '';
+}
+
+// Native errors can include unlocalized OS details. Keep these available for diagnosis.
+function errorMessage(message: string, fallback: string): string {
+  if (!message) return t(fallback);
+  if (language !== 'zh-CN' && /[\u3400-\u9fff]/.test(message) && !hasMessage(message)) {
+    console.warn(message);
+    return t(fallback);
+  }
+  return t(message);
+}
 
 function showPackStatus(message: string, tone: 'info' | 'error' = 'info'): void {
   if (!message) {
@@ -114,7 +151,7 @@ function showPackStatus(message: string, tone: 'info' | 'error' = 'info'): void 
     packStatus.hidden = true;
     return;
   }
-  packStatus.textContent = message;
+  packStatus.textContent = t(message);
   packStatus.dataset.tone = tone;
   packStatus.hidden = false;
 }
@@ -124,10 +161,10 @@ function formatPackError(error: unknown, fallback: string): string {
     const pe = error as Partial<PackError>;
     const codePart = pe.code ? ` [${pe.code}]` : '';
     const fieldPart = pe.field ? ` (${pe.field})` : '';
-    return `${pe.message || fallback}${codePart}${fieldPart}`;
+    return `${errorMessage(pe.message ?? '', fallback)}${codePart}${fieldPart}`;
   }
-  if (typeof error === 'string' && error.trim()) return error;
-  return fallback;
+  if (typeof error === 'string' && error.trim()) return errorMessage(error, fallback);
+  return t(fallback);
 }
 
 function formatCapabilities(members: readonly [MemberSummary, MemberSummary]): string {
@@ -150,22 +187,27 @@ function formatCapabilities(members: readonly [MemberSummary, MemberSummary]): s
       found.add(t);
     }
   }
-  const tags = ['基础动作（打字/鼠标/静坐/眨眼）'];
-  if (accessoryCount > 0) tags.push(`配饰 (${accessoryCount})`);
+  const tags = [t('基础动作（打字/鼠标/静坐/眨眼）')];
+  if (accessoryCount > 0) tags.push(`${t('配饰')} (${accessoryCount})`);
   for (const key of ['pointer', 'menu', 'idle', 'random', 'restReminder', 'entrance', 'exit']) {
     if (!found.has(key)) continue;
-    if (key === 'menu' && menuCount > 0) tags.push(`右键菜单 (${menuCount})`);
-    else tags.push(triggerLabels[key]);
+    if (key === 'menu' && menuCount > 0) tags.push(`${t('右键菜单')} (${menuCount})`);
+    else tags.push(t(triggerLabels[key]));
   }
   return tags.join(' · ');
 }
 
+function displayedSelection(): CharacterRef {
+  return targetSelection ?? activeSelection;
+}
+
 function syncBuiltinRadios(): void {
-  const legacy = refToLegacyCharacter(activeSelection);
+  const displayed = displayedSelection();
+  const legacy = refToLegacyCharacter(displayed);
   for (const input of form.querySelectorAll<HTMLInputElement>('input[type="radio"][name="character"]')) {
     input.checked = legacy !== undefined && input.value === legacy;
   }
-  switchBuiltinAction.hidden = activeSelection.packId === BUILTIN_PACK_ID;
+  switchBuiltinAction.hidden = displayed.packId === BUILTIN_PACK_ID;
 }
 
 function activeMemberAccessories(): readonly AccessorySummary[] {
@@ -215,6 +257,7 @@ function renderAppearanceAccessories(): void {
   appearanceAccessories.hidden = accessories.length === 0;
   if (!accessories.length) return;
 
+  const label = activeSelection.packId === BUILTIN_PACK_ID ? t : (source: string) => source;
   for (const acc of accessories) {
     const state = savedAccessoryStateFor(acc);
     const enabled = state.enabled === true;
@@ -235,7 +278,7 @@ function renderAppearanceAccessories(): void {
 
     const toggleRow = document.createElement('label');
     toggleRow.className = 'switch-row';
-    toggleRow.append(document.createTextNode(acc.label));
+    toggleRow.append(document.createTextNode(label(acc.label)));
     const checkbox = document.createElement('input');
     checkbox.type = 'checkbox';
     checkbox.checked = enabled;
@@ -254,13 +297,13 @@ function renderAppearanceAccessories(): void {
       if (models.length > 0) {
         const modelRow = document.createElement('label');
         modelRow.className = 'switch-row';
-        modelRow.append(document.createTextNode('型号'));
+        modelRow.append(document.createTextNode(t('型号')));
         const select = document.createElement('select');
         select.dataset.accessoryModel = acc.id;
         for (const m of models) {
           const opt = document.createElement('option');
           opt.value = m.id;
-          opt.textContent = m.label;
+          opt.textContent = label(m.label);
           if (m.id === resolvedModel) opt.selected = true;
           select.append(opt);
         }
@@ -274,7 +317,7 @@ function renderAppearanceAccessories(): void {
       if (variants.length > 0) {
         const variantRow = document.createElement('label');
         variantRow.className = 'switch-row';
-        variantRow.append(document.createTextNode('颜色'));
+        variantRow.append(document.createTextNode(t('颜色')));
 
         const controlWrap = document.createElement('span');
         controlWrap.className = 'accessory-select-wrap';
@@ -289,11 +332,12 @@ function renderAppearanceAccessories(): void {
 
         const select = document.createElement('select');
         select.dataset.accessoryVariant = acc.id;
-        select.setAttribute('aria-label', `${acc.label}颜色`);
+        select.setAttribute('aria-label', headphoneModel && language !== 'zh-CN'
+          ? t('耳机颜色') : named('{name}颜色', label(acc.label)));
         for (const v of variants) {
           const opt = document.createElement('option');
           opt.value = v.id;
-          opt.textContent = v.label;
+          opt.textContent = label(v.label);
           if (v.id === resolvedVariant) opt.selected = true;
           select.append(opt);
         }
@@ -319,10 +363,11 @@ function renderCharacterPacks(): void {
   if (!installedPacks.length) {
     const empty = document.createElement('li');
     empty.className = 'pack-empty';
-    empty.textContent = '尚未导入外置角色包，可点击上方「导入 .ybpack」添加本地角色包。';
+    empty.textContent = t('尚未导入外置角色包，可点击上方「导入 .ybpack」添加本地角色包。');
     characterPackList.append(empty);
     return;
   }
+  const displayed = displayedSelection();
   for (const pack of installedPacks) {
     const isPackActive = activeSelection.packId === pack.id;
     const li = document.createElement('li');
@@ -346,7 +391,7 @@ function renderCharacterPacks(): void {
     membersRow.className = 'pack-card-members';
     for (const member of pack.members) {
       const ref: CharacterRef = { packId: pack.id, memberId: member.id };
-      const selected = sameCharacterRef(activeSelection, ref);
+      const selected = sameCharacterRef(displayed, ref);
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'pack-member-btn';
@@ -369,9 +414,9 @@ function renderCharacterPacks(): void {
     const uninstallBtn = document.createElement('button');
     uninstallBtn.type = 'button';
     uninstallBtn.className = 'pack-uninstall-btn';
-    uninstallBtn.textContent = isPackActive ? '使用中' : '卸载';
+    uninstallBtn.textContent = isPackActive ? t('使用中') : t('卸载');
     uninstallBtn.disabled = packBusy || isPackActive;
-    uninstallBtn.title = isPackActive ? '请先切回内置角色或其他角色包后再卸载' : `卸载 ${pack.name}`;
+    uninstallBtn.title = isPackActive ? t('请先切回内置角色或其他角色包后再卸载') : `${t('卸载')} ${pack.name}`;
     uninstallBtn.addEventListener('click', () => {
       void uninstallPack(pack);
     });
@@ -394,19 +439,29 @@ async function refreshInstalledPacks(): Promise<void> {
 
 async function activateCharacterSelection(selection: CharacterRef): Promise<void> {
   if (!tauri || packBusy) return;
+  const prevTarget = targetSelection;
+  const eventSeqBefore = targetEventSeq;
   packBusy = true;
+  targetSelection = sameCharacterRef(selection, activeSelection) ? null : selection;
   importPackAction.disabled = true;
   renderCharacterPacks();
   try {
     const res = await tauri.core.invoke<CharacterActivationResponse>('request_character_selection', {
       selection,
     });
+    if (targetEventSeq === eventSeqBefore) {
+      const nextTarget = res.selection ?? selection;
+      targetSelection = sameCharacterRef(nextTarget, activeSelection) ? null : nextTarget;
+    }
     if (res.status === 'deferred') {
       showPackStatus('桌宠当前已隐藏，显示桌宠后生效。', 'info');
     } else {
       showPackStatus('正在切换角色…', 'info');
     }
   } catch (error) {
+    if (targetEventSeq === eventSeqBefore) {
+      targetSelection = prevTarget;
+    }
     showPackStatus(formatPackError(error, '切换角色失败。'), 'error');
   } finally {
     packBusy = false;
@@ -426,7 +481,7 @@ async function importPack(): Promise<void> {
     showPackStatus('正在校验并导入角色包…', 'info');
     const summary = await tauri.core.invoke<PackSummary>('install_character_pack', { path: pickedPath });
     await refreshInstalledPacks();
-    showPackStatus(`已导入角色包「${summary.name}」，点击下方成员即可启用。`, 'info');
+    showPackStatus(named('已导入角色包「{name}」，点击下方成员即可启用。', summary.name), 'info');
   } catch (error) {
     showPackStatus(formatPackError(error, '导入角色包失败。'), 'error');
   } finally {
@@ -444,7 +499,7 @@ async function uninstallPack(pack: PackSummary): Promise<void> {
   try {
     await tauri.core.invoke('uninstall_character_pack', { packId: pack.id });
     await refreshInstalledPacks();
-    showPackStatus(`已卸载角色包「${pack.name}」。`, 'info');
+    showPackStatus(named('已卸载角色包「{name}」。', pack.name), 'info');
   } catch (error) {
     showPackStatus(formatPackError(error, '卸载角色包失败。'), 'error');
   } finally {
@@ -459,7 +514,7 @@ function isUpdateMode(value: string): value is UpdateMode {
 }
 
 function showUpdateMessage(text: string, tone: 'info' | 'error'): void {
-  updateMessage.textContent = text;
+  updateMessage.textContent = t(text);
   updateMessage.dataset.tone = tone;
   updateMessage.hidden = false;
 }
@@ -474,7 +529,7 @@ function resetUpdateCheckButton(): void {
   updateCheckLatest.hidden = true;
   updateCheckAction.hidden = false;
   updateCheckAction.disabled = false;
-  updateCheckAction.textContent = '检查更新';
+  updateCheckAction.textContent = t('检查更新');
 }
 
 async function runUpdateCheck(): Promise<void> {
@@ -484,7 +539,7 @@ async function runUpdateCheck(): Promise<void> {
   updateCheckLatest.hidden = true;
   updateCheckAction.hidden = false;
   updateCheckAction.disabled = true;
-  updateCheckAction.textContent = '检查中…';
+  updateCheckAction.textContent = t('检查中…');
   try {
     const result = await tauri.core.invoke<ManualCheckResult>('check_for_updates');
     if (result.status === 'upToDate') {
@@ -493,10 +548,10 @@ async function runUpdateCheck(): Promise<void> {
       clearUpdateMessage();
     } else if (result.status === 'available') {
       resetUpdateCheckButton();
-      showUpdateMessage(`发现新版本 ${formatVersion(result.version)}`, 'info');
+      showUpdateMessage(`${t('发现新版本')} ${formatVersion(result.version)}`, 'info');
     } else {
       resetUpdateCheckButton();
-      showUpdateMessage(result.message || '检查更新失败，请检查网络后重试', 'error');
+      showUpdateMessage(errorMessage(result.message, '检查更新失败，请检查网络后重试'), 'error');
     }
   } catch (error) {
     console.error('failed to check for updates', error);
@@ -522,7 +577,7 @@ function displayAutostart(enabled: boolean, gameModeState: boolean | undefined):
 }
 
 function showAutostartStatus(message: string, tone?: 'error'): void {
-  autostartStatus.textContent = message;
+  autostartStatus.textContent = t(message);
   if (tone) {
     autostartStatus.dataset.tone = tone;
   } else {
@@ -533,8 +588,8 @@ function showAutostartStatus(message: string, tone?: 'error'): void {
 function updateRestReminderOptions(): void {
   restReminderOptions.disabled = !restReminderEnabled.checked;
   restReminderRule.textContent = restReminderCondition.value === 'interval'
-    ? '按设定间隔提醒，摸鱼时继续计时。'
-    : '转椅摸鱼或偷偷玩手机时，重新计时。';
+    ? t('按设定间隔提醒，摸鱼时继续计时。')
+    : t('转椅摸鱼或偷偷玩手机时，重新计时。');
 }
 
 function displayRestReminder(preferences: RestReminderPreferences): void {
@@ -552,6 +607,8 @@ function displayPreferences(preferences: PetPreferences, overFullscreen?: boolea
   deviceDirection.value = String(preferences.devicesFacePet);
   keyboardLayout.value = isKeyboardLayout(preferences.keyboardLayout)
     ? preferences.keyboardLayout : defaultKeyboardLayout;
+  savedTrayIconStyle = preferences.trayIconStyle === 'monochrome' ? 'monochrome' : 'color';
+  trayIconSelect.value = savedTrayIconStyle;
   updateModeSelect.value = isUpdateMode(preferences.updateMode) ? preferences.updateMode : 'manual';
   macosOverFullscreen.hidden = overFullscreen === undefined;
   powerSaving.hidden = preferences.powerSaving === undefined;
@@ -560,6 +617,7 @@ function displayPreferences(preferences: PetPreferences, overFullscreen?: boolea
       input === autostartInput
       || input === autostartGameModeInput
       || input === restReminderEnabled
+      || input.closest('#ai-settings')
       || input.closest('#appearance-accessories')
     ) {
       continue;
@@ -573,14 +631,13 @@ function displayPreferences(preferences: PetPreferences, overFullscreen?: boolea
   }
   savedLegacyHeadphones = preferences.headphones === true;
   savedAccessories = { ...(preferences.accessories ?? {}) };
-  renderAppearanceAccessories();
   savedRestReminder = preferences.restReminder ?? defaultRestReminder;
   displayRestReminder(savedRestReminder);
 }
 
 function showError(message: string, error?: unknown): void {
   if (error) console.error(message, error);
-  status.textContent = message;
+  status.textContent = t(message);
   status.hidden = false;
 }
 
@@ -596,6 +653,7 @@ async function loadSettings(): Promise<void> {
       appVersion,
       preferences,
       characterSelection,
+      pendingCharacterSelection,
       selectionVersion,
       selectionFallbackReason,
       autostart,
@@ -605,24 +663,26 @@ async function loadSettings(): Promise<void> {
       overFullscreen,
       linuxInput,
     } = await tauri.core.invoke<PetSettings>('get_pet_settings');
-    appVersionLabel.textContent = `当前版本 ${formatVersion(appVersion)}`;
+    version = formatVersion(appVersion);
+    linuxInputState = linuxInput;
+    macosInputState = macosInput;
     currentGameMode = gameModeEnabled === true;
     activeSelection = characterSelection ?? legacyCharacterToRef(preferences.character);
+    targetSelection = pendingCharacterSelection ?? null;
     activeSelectionVersion = selectionVersion ?? 0;
     displayPreferences(preferences, overFullscreen);
-    syncBuiltinRadios();
+    displayLanguage(preferences.language);
     displayAutostart(autostart, autostartGameModeEnabled);
-    displayMacosInput(macosInput);
     gameMode.hidden = gameModeEnabled === undefined;
     gameModeAction.hidden = gameModeEnabled === true;
     gameModeActive.hidden = gameModeEnabled !== true;
     linuxInputStatus.hidden = linuxInput === undefined;
-    linuxInputStatus.textContent = linuxInput === undefined ? '' : linuxInputLabels[linuxInput];
     if (selectionFallbackReason) {
-      showPackStatus(selectionFallbackReason, 'error');
+      showPackStatus(errorMessage(selectionFallbackReason, '已恢复为内置角色。'), 'error');
     }
     await refreshInstalledPacks();
     fields.disabled = false;
+    void loadAiSettings();
   } catch (error) {
     showError('读取设置失败。', error);
   }
@@ -638,12 +698,12 @@ gameModeDialog.addEventListener('submit', async (event) => {
   event.preventDefault();
   fields.disabled = true;
   gameModeDialog.close();
-  gameModeStatus.textContent = '正在请求 Windows 管理员权限…';
+  gameModeStatus.textContent = t('正在请求 Windows 管理员权限…');
   try {
     await saving;
     await tauri.core.invoke('restart_in_game_mode');
   } catch (error) {
-    gameModeStatus.textContent = typeof error === 'string' ? error : '无法重启 YIERBUBU，请重试。';
+    gameModeStatus.textContent = errorMessage(typeof error === 'string' ? error : '', '无法重启 YIERBUBU，请重试。');
     fields.disabled = false;
     gameModeAction.focus();
   }
@@ -655,8 +715,8 @@ function displayMacosInput(state: MacosInputStatus | undefined): void {
   if (state === undefined) return;
   const { action, detail } = macosInputLabels[state];
   macosInputAction.hidden = action === undefined;
-  macosInputAction.textContent = action ?? '';
-  macosInputStatus.textContent = detail;
+  macosInputAction.textContent = t(action ?? '');
+  macosInputStatus.textContent = t(detail);
 }
 
 async function updateMacosInput(enabled?: boolean): Promise<void> {
@@ -697,6 +757,9 @@ macosInputAction.addEventListener('click', () => {
 });
 
 function preferenceFor(input: EventTarget | null): PreferenceChange | undefined {
+  if (input === trayIconSelect) {
+    return { kind: 'trayIconStyle', value: trayIconSelect.value === 'monochrome' ? 'monochrome' : 'color' };
+  }
   if (input === updateModeSelect && isUpdateMode(updateModeSelect.value)) {
     return { kind: 'updateMode', value: updateModeSelect.value };
   }
@@ -740,7 +803,7 @@ async function updateAutostart(enabled: boolean, gameModeRequested: boolean): Pr
   } catch (error) {
     displayAutostart(autostartEnabled, autostartGameMode);
     showAutostartStatus(
-      typeof error === 'string' ? error : '更新开机自启动失败，请重试。',
+      errorMessage(typeof error === 'string' ? error : '', '更新开机自启动失败，请重试。'),
       'error',
     );
   } finally {
@@ -799,8 +862,27 @@ switchBuiltinAction.addEventListener('click', () => {
   void activateCharacterSelection(legacyCharacterToRef('一二'));
 });
 
+// A selected radio can be clicked again while a handoff is in progress.
+form.addEventListener('click', event => {
+  const input = event.target;
+  if (!(input instanceof HTMLInputElement) || input.name !== 'character') return;
+  void activateCharacterSelection(legacyCharacterToRef(input.value === '布布' ? '布布' : '一二'));
+});
 form.addEventListener('submit', (event) => event.preventDefault());
 form.addEventListener('change', (event) => {
+  if (event.target === languageSelect) {
+    const value = languageOf(languageSelect.value);
+    languageSelect.disabled = true;
+    saving = saving.then(async () => {
+      try {
+        if (await savePreference({ kind: 'language', value })) displayLanguage(value);
+        else languageSelect.value = language;
+      } finally {
+        languageSelect.disabled = false;
+      }
+    });
+    return;
+  }
   if (event.target === restReminderEnabled || event.target === restReminderMinutes || event.target === restReminderCondition) {
     if (event.target === restReminderMinutes && !restReminderMinutes.reportValidity()) {
       restReminderMinutes.value = String(savedRestReminder.minutes);
@@ -822,11 +904,18 @@ form.addEventListener('change', (event) => {
   const change = preferenceFor(event.target);
   if (!change) return;
   if (change.kind === 'character') {
-    void activateCharacterSelection(legacyCharacterToRef(change.value));
+    const target = legacyCharacterToRef(change.value);
+    if (!sameCharacterRef(displayedSelection(), target)) {
+      void activateCharacterSelection(target);
+    }
     return;
   }
   saving = saving.then(async () => {
     const ok = await savePreference(change);
+    if (change.kind === 'trayIconStyle') {
+      if (ok) savedTrayIconStyle = change.value;
+      else if (trayIconSelect.value === change.value) trayIconSelect.value = savedTrayIconStyle;
+    }
     if (!ok && change.kind === 'powerSaving' && powerSavingInput.checked === change.value) {
       powerSavingInput.checked = !change.value;
     }
@@ -836,16 +925,31 @@ form.addEventListener('change', (event) => {
   });
 });
 
+void tauri?.window.getCurrentWindow().listen('pet-settings-shown', () => {
+  if (!updateChecking) {
+    resetUpdateCheckButton();
+    clearUpdateMessage();
+  }
+}).catch(console.error);
+
 void tauri?.window.getCurrentWindow().listen<PetPreferences>('pet-preferences', ({ payload }) => {
   savedLegacyHeadphones = payload.headphones === true;
   savedAccessories = { ...(payload.accessories ?? {}) };
   renderAppearanceAccessories();
 }).catch(console.error);
 
+void tauri?.window.getCurrentWindow().listen<CharacterRef | null>('pet-selection-target-changed', ({ payload }) => {
+  targetEventSeq += 1;
+  targetSelection = payload && !sameCharacterRef(payload, activeSelection) ? payload : null;
+  renderCharacterPacks();
+}).catch(console.error);
+
 void tauri?.window.getCurrentWindow().listen<CharacterSelectionSnapshot>('pet-character-selection', ({ payload }) => {
   if (payload.version < activeSelectionVersion) return;
+  targetEventSeq += 1;
   activeSelectionVersion = payload.version;
   activeSelection = payload.selection;
+  targetSelection = null;
   showPackStatus('');
   renderCharacterPacks();
 }).catch(console.error);

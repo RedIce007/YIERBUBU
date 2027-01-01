@@ -8,6 +8,7 @@ const built = await esbuild.build({
   stdin: {
     contents: `
       export * from './src/headphoneState.ts';
+      export { SceneAccessories } from './src/sceneAccessories.ts';
       export { MusicMotion, musicPose } from './src/musicMotion.ts';
       export * from './src/accessories.ts';
       export { validateVectorPack } from './src/characters/vector/schema.ts';
@@ -33,6 +34,7 @@ const {
   resolveBeihaiBearColor,
   headphonePreference,
   HeadphoneController,
+  SceneAccessories,
   MusicMotion,
   musicPose,
   actionRequiresHeadphonesOff,
@@ -44,8 +46,25 @@ const {
   validateVectorPack,
 } = await import(modUrl);
 
+// Reuse per-member lookups during handoff, invalidate on the next preference event.
+{
+  const scene = new SceneAccessories();
+  const accessories = { 'pack:a:hat': { enabled: true }, 'pack:b:hat': { enabled: false } };
+  scene.initialize({ accessories }, 0, false);
+  const first = scene.forMember('pack', 'a');
+  assert.equal(first.hat.enabled, true);
+  assert.equal(scene.forMember('pack', 'a'), first);
+  assert.equal(scene.forMember('pack', 'b').hat.enabled, false);
+  assert.equal(scene.forMember('other', 'a'), null);
+  assert.equal(scene.update({ accessories: {} }, true, false, false), 'redraw');
+  assert.equal(scene.forMember('pack', 'a'), null);
+  assert.equal(scene.update({ headphones: true }, false, true, false), 'none');
+  assert.equal(scene.headphones.phase, 'off');
+  assert.equal(scene.headphones.onBlockerFinished(100, false), true);
+}
+
 // 1. Action classification: wear-compatible vs must-take-off
-for (const keep of ['phone', 'tea', 'boba', 'cola', 'noodle', 'drumstick', 'cookie', 'whistle', 'nosePick']) {
+for (const keep of ['phone', 'tea', 'boba', 'cola', 'noodle', 'drumstick', 'cookie', 'whistle', 'nosePick', 'nuzzle', 'cheekKiss', 'aiThink', 'aiType', 'aiRaise', 'aiCelebrate', 'aiCrazy']) {
   assert.equal(actionRequiresHeadphonesOff(keep), false, `${keep} should keep wearing headphones`);
 }
 for (const off of ['cheekRub', 'stretch', 'headStack', 'makeup', 'fishing', 'sleep']) {
@@ -154,7 +173,8 @@ for (const off of ['cheekRub', 'stretch', 'headStack', 'makeup', 'fishing', 'sle
   assert.equal(hp.phase, 'wearing');
 }
 
-// 6. Manual menu action take-off (e.g. manual makeup) is NOT cancelled by cancelAutoPending
+// 6. Manual menu action take-off (e.g. manual makeup) is NOT cancelled by cancelAutoPending,
+//    while cancelPendingIdle cancels superseded manual idle or restReminder take-offs (not switch/exit).
 {
   const hp = new HeadphoneController();
   hp.setDesired(true, 0, false);
@@ -168,6 +188,27 @@ for (const off of ['cheekRub', 'stretch', 'headStack', 'makeup', 'fishing', 'sle
   const done = hp.advance(3000 + HEADPHONE_TAKE_OFF_MS + 2);
   assert.deepEqual(done.readyAction, { kind: 'idle', idleKind: 'makeup', manual: true });
   assert.equal(hp.advance(5000).readyAction, null);
+
+  hp.onBlockerFinished(5100, false);
+  hp.advance(5100 + HEADPHONE_PUT_ON_MS);
+  assert.equal(hp.phase, 'wearing');
+
+  // Rest reminder take-off resists auto-cancel on input, but reverses cleanly when superseded by a compatible menu action.
+  assert.equal(hp.requestTakeOffFor({ kind: 'restReminder' }, 8000), true);
+  hp.advance(8000 + HEADPHONE_TAKE_OFF_MS * 0.5);
+  assert.equal(hp.cancelAutoPending(8000 + HEADPHONE_TAKE_OFF_MS * 0.5), false);
+  assert.equal(hp.phase, 'takingOff');
+  hp.cancelPendingIdle(8000 + HEADPHONE_TAKE_OFF_MS * 0.5);
+  assert.equal(hp.pending, null);
+  assert.equal(hp.phase, 'puttingOn');
+  hp.advance(8000 + HEADPHONE_TAKE_OFF_MS * 0.5 + HEADPHONE_PUT_ON_MS);
+  assert.equal(hp.phase, 'wearing');
+
+  // Character switch and exit take-offs cannot be cancelled by cancelPendingIdle.
+  assert.equal(hp.requestTakeOffFor({ kind: 'characterSwitch' }, 11000), true);
+  hp.cancelPendingIdle(11200);
+  assert.deepEqual(hp.pending, { kind: 'characterSwitch' });
+  assert.equal(hp.phase, 'takingOff');
 }
 
 // 7. Character switch and Exit take-off handoff
