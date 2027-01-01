@@ -1,4 +1,4 @@
-import { EARPODS_MODEL_ID, type WornHeadphones } from './accessories';
+import { AIRPODS_MODEL_ID, isInEarHeadphones, type WornHeadphones } from './accessories';
 import { drawRaise } from './aiRaise';
 import { restingEars } from './aiVectorFrame';
 import {
@@ -371,7 +371,7 @@ function showHeadMatrix(character: Character, head: ShowHeadData, worn: WornHead
   return new DOMMatrix()
     .translate((a.x + b.x) / 2, (a.y + b.y) / 2)
     .rotate(angle * 180 / Math.PI)
-    .scale(worn === EARPODS_MODEL_ID ? span : 1)
+    .scale(isInEarHeadphones(worn) ? span : 1)
     .translate(-(leftEar.x + rightEar.x) / 2, -(leftEar.y + rightEar.y) / 2);
 }
 
@@ -385,7 +385,7 @@ function drawShowHostWithHeadphones(
   worn: WornHeadphones,
 ): void {
   const headInBear = showHeadMatrix(host, head, worn);
-  const overEar = worn && worn !== EARPODS_MODEL_ID && headInBear ? worn : null;
+  const overEar = worn && !isInEarHeadphones(worn) && headInBear ? worn : null;
   const device = overEar && headInBear ? bearToScene.multiply(headInBear) : null;
   if (device && overEar) {
     const sceneTransform = ctx.getTransform();
@@ -401,8 +401,8 @@ function drawShowHostWithHeadphones(
   drawExactShowHead(ctx, host, head, torso, strokeW, returning);
   ctx.restore();
 
-  if (worn === EARPODS_MODEL_ID && headInBear) {
-    drawWornEarPods(ctx, bearToScene, headInBear, restingEars(host));
+  if (isInEarHeadphones(worn) && headInBear) {
+    drawWornEarPods(ctx, bearToScene, headInBear, restingEars(host), 0, undefined, worn === AIRPODS_MODEL_ID);
   } else if (device && overEar) {
     ctx.save();
     ctx.transform(device.a, device.b, device.c, device.d, device.e, device.f);

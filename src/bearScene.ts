@@ -1,5 +1,5 @@
 import { drawMusicEye, drawMusicNotes, type MusicPose } from './musicMotion';
-import { EARPODS_MODEL_ID, isBeihaiBearColor, type WornHeadphones } from './accessories';
+import { AIRPODS_MODEL_ID, isBeihaiBearColor, isInEarHeadphones, type WornHeadphones } from './accessories';
 import { drawWornEarPods, type EarCenters } from './earPods';
 import { drawHeadphoneCups, drawHeadphoneBand } from './overEarHeadphones';
 import {
@@ -483,7 +483,7 @@ function drawPhoneSweat(ctx: CanvasRenderingContext2D, beat: number, opacity: nu
 }
 
 interface HeadRenderResult {
-  earPods?: { ears: EarCenters; turn: number };
+  earPods?: { ears: EarCenters; turn: number; wireless: boolean };
   hitArea: HeadHitArea;
   transform: DOMMatrix;
   paths: HeadPaths;
@@ -620,7 +620,8 @@ function drawHead(
   const eatEarR = eatPose ? eatPose.earLift * 1.7 : 0;
   const eatEarTilt = eatPose ? eatPose.earLift * 0.055 : 0;
   const hpTurn = centered ? 0.5 : faceTurn;
-  const resolvedHpColor = headphones === EARPODS_MODEL_ID ? null : headphones;
+  const inEar = isInEarHeadphones(headphones);
+  const resolvedHpColor = inEar ? null : headphones;
   // 耳廓、描边裁剪与耳塞共用耳心。打字转头时直接使用已缓存的姿势。
   const turnedEars = turnedHead?.bubuEars ?? turnedHead?.yierEars;
   const leftEar = turnedEars?.leftEar ?? {
@@ -631,7 +632,9 @@ function drawHead(
     x: mix(centered ? 175 : nearEarX, mirrored ? 159 : swivelRightEar.x, gather) + 2 * align + eatEarR * 0.2,
     y: mix(40, mirrored ? 35 : swivelRightEar.y, gather) + 2 * align + (centered && !isBubu ? 1 : 0) - eatEarR,
   };
-  const earPods = headphones === EARPODS_MODEL_ID ? { ears: { leftEar, rightEar }, turn: hpTurn } : undefined;
+  const earPods = inEar
+    ? { ears: { leftEar, rightEar }, turn: hpTurn, wireless: headphones === AIRPODS_MODEL_ID }
+    : undefined;
   if (resolvedHpColor) drawHeadphoneBand(ctx, resolvedHpColor, 0, hpTurn, sceneTransform);
   if (isBubu) {
     drawBubuEar(ctx, leftEar.x, turnedHead?.bubuEars?.leftTilt ?? -0.32 - eatEarTilt, leftEar.y);
@@ -1572,7 +1575,7 @@ export function drawBearScene(
   const head = drawHead(ctx, pose, sweat, bodyPaths, headphones, sceneTransform);
   ctx.restore();
   if (head.earPods) {
-    drawWornEarPods(ctx, bodyInScene, head.transform, head.earPods.ears, head.earPods.turn);
+    drawWornEarPods(ctx, bodyInScene, head.transform, head.earPods.ears, head.earPods.turn, undefined, head.earPods.wireless);
     if (rub.amount > 0) {
       ctx.save();
       applyBearStyle(ctx, bodyInScene.multiply(head.transform), character);
@@ -1605,7 +1608,7 @@ export function drawBearScene(
   } else if (tea) {
     drawTeaMugAndArms(ctx, character, tea, bearToScene);
   } else if (boba) {
-    drawBobaCupAndArms(ctx, character, boba, head.transform, bearToScene, headphones !== null && headphones !== EARPODS_MODEL_ID);
+    drawBobaCupAndArms(ctx, character, boba, head.transform, bearToScene, headphones !== null && !isInEarHeadphones(headphones));
   } else if (cola) {
     drawColaOverlay(ctx, character, cola, head.transform, bearToScene);
   } else if (noodle) {

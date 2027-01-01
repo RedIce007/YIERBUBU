@@ -1,4 +1,4 @@
-import { EARPODS_MODEL_ID, type WornHeadphones } from './accessories';
+import { AIRPODS_MODEL_ID, isInEarHeadphones, type WornHeadphones } from './accessories';
 import { drawWornEarPods } from './earPods';
 import { drawHeadphoneCups, drawHeadphoneBand } from './overEarHeadphones';
 import {
@@ -719,7 +719,7 @@ export function drawCheekPinchFrame(
     ctx.restore();
   };
 
-  const resolvedHpColor = headphones === EARPODS_MODEL_ID ? null : headphones;
+  const resolvedHpColor = isInEarHeadphones(headphones) ? null : headphones;
   const farCupBehind = smoothStep(easeAmount / 0.25);
   if (resolvedHpColor) drawPinchHp(() => drawHeadphoneBand(ctx, resolvedHpColor, 0, 0, hitArea.transform, farCupBehind));
   if (isBubu) {
@@ -828,9 +828,9 @@ export function drawCheekPinchFrame(
   drawPinchMouth(ctx, character, warp, easeAmount, headRot, mouthPos);
 
   if (resolvedHpColor) drawPinchHp(() => drawHeadphoneCups(ctx, resolvedHpColor, 0, true, 0, farCupBehind));
-  if (headphones === EARPODS_MODEL_ID) {
+  if (isInEarHeadphones(headphones)) {
     ctx.restore();
-    drawWornEarPods(ctx, bodyMatrix, headLocalMatrix, { leftEar: leftEarPt, rightEar: rightEarPt }, 0, lEyeWorld.x);
+    drawWornEarPods(ctx, bodyMatrix, headLocalMatrix, { leftEar: leftEarPt, rightEar: rightEarPt }, 0, lEyeWorld.x, headphones === AIRPODS_MODEL_ID);
     ctx.save();
     const matrix = bodyMatrix.multiply(headLocalMatrix);
     ctx.transform(matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f);

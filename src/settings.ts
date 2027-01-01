@@ -6,7 +6,7 @@ import {
   BEIHAI_BEAR_MODEL_ID,
   BEIHAI_COLOR_KEY,
   BUILTIN_AIRPODS_MAX_ID,
-  EARPODS_MODEL_ID,
+  isInEarHeadphones,
   accessoryStorageKey,
   builtinAccessoriesFor,
   resolveBeihaiBearColor,
@@ -286,7 +286,7 @@ function renderAppearanceAccessories(): void {
     const headphoneModel = activeSelection.packId === BUILTIN_PACK_ID && acc.id === BUILTIN_AIRPODS_MAX_ID
       ? resolvedModel : undefined;
     const bear = headphoneModel === BEIHAI_BEAR_MODEL_ID;
-    const variants = bear ? BEIHAI_BEAR_COLORS : headphoneModel === EARPODS_MODEL_ID ? [] : acc.variants ?? [];
+    const variants = bear ? BEIHAI_BEAR_COLORS : isInEarHeadphones(headphoneModel) ? [] : acc.variants ?? [];
     const resolvedVariant = bear
       ? resolveBeihaiBearColor(refToLegacyCharacter(activeSelection) ?? '一二', savedAccessories[BEIHAI_COLOR_KEY]?.variant)
       : variants.find((v) => v.id === state.variant)?.id ?? acc.defaultVariant ?? variants[0]?.id;

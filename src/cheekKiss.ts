@@ -9,7 +9,7 @@ import {
   smile,
   type Workstation,
 } from './bearScene';
-import { EARPODS_MODEL_ID, type WornHeadphones } from './accessories';
+import { AIRPODS_MODEL_ID, isInEarHeadphones, type WornHeadphones } from './accessories';
 import { drawWornEarPods } from './earPods';
 import { drawHeadphoneBand, drawHeadphoneCups } from './overEarHeadphones';
 import { clipAboveKeyboard, mix, oval, poseSequence, smoothStep } from './drawUtils';
@@ -309,7 +309,7 @@ export function drawCheekKissFrame(
   ctx.lineCap = ctx.lineJoin = 'round';
   ctx.strokeStyle = ink;
   const head = headphones && kissHeadTransform(pose);
-  const overEar = headphones === EARPODS_MODEL_ID ? null : headphones;
+  const overEar = isInEarHeadphones(headphones) ? null : headphones;
   // 布布接近前先把远侧耳罩移到脸后，避免半透明的耳罩叠在布布脸上。
   const farCupBehind = smoothStep((0.68 - pose.distance) / 0.18);
   if (head && overEar) {
@@ -339,7 +339,7 @@ export function drawCheekKissFrame(
     drawHeadphoneCups(ctx, overEar, 0, true, 0, farCupBehind);
   } else if (head) {
     const body = new DOMMatrix().translate(pose.seatX, 0).multiply(bearToScene);
-    drawWornEarPods(ctx, body, body.inverse().multiply(head), restingEars);
+    drawWornEarPods(ctx, body, body.inverse().multiply(head), restingEars, 0, undefined, headphones === AIRPODS_MODEL_ID);
   }
   ctx.restore();
   drawWorkstation(ctx, workstation, '一二');

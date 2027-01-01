@@ -1,5 +1,5 @@
 import {
-  BEIHAI_BEAR_MODEL_ID, BUILTIN_AIRPODS_MAX_ID, EARPODS_MODEL_ID, type OverEarColor, type HeadphoneModel,
+  BEIHAI_BEAR_MODEL_ID, BUILTIN_AIRPODS_MAX_ID, isInEarHeadphones, type OverEarColor, type HeadphoneModel,
 } from './accessories';
 import type { FrameHeadphonesState } from './characters/types';
 import type { IdleKind } from './idleActions';
@@ -185,13 +185,13 @@ export class HeadphoneController {
   }
 
   isWearingEarPods(): boolean {
-    return this.isVisiblyWorn() && this.activeModel === EARPODS_MODEL_ID;
+    return this.isVisiblyWorn() && isInEarHeadphones(this.activeModel);
   }
 
   frameState(): FrameHeadphonesState | null {
     if (this.phase === 'off') return null;
     const color = this.activeColor;
-    const appearance = this.activeModel === EARPODS_MODEL_ID ? { model: EARPODS_MODEL_ID }
+    const appearance = isInEarHeadphones(this.activeModel) ? { model: this.activeModel }
       : this.activeModel === BEIHAI_BEAR_MODEL_ID ? { model: BEIHAI_BEAR_MODEL_ID, color } : { color };
     return this.phase === 'wearing' ? { kind: 'wearing', ...appearance }
       : { kind: 'transition', progress: this.progress, reverse: this.phase === 'takingOff', ...appearance };
@@ -200,7 +200,7 @@ export class HeadphoneController {
   advance(now: number): HeadphoneAdvanceResult {
     if (!this.isTransitioning()) return { readyAction: null, changed: false };
     const puttingOn = this.phase === 'puttingOn';
-    const duration = this.activeModel === EARPODS_MODEL_ID
+    const duration = isInEarHeadphones(this.activeModel)
       ? (puttingOn ? EARPODS_PUT_ON_MS : EARPODS_TAKE_OFF_MS)
       : (puttingOn ? HEADPHONE_PUT_ON_MS : HEADPHONE_TAKE_OFF_MS);
     const distance = puttingOn ? 1 - this.startProgress : this.startProgress;

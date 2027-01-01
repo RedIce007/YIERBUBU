@@ -1,4 +1,4 @@
-import { EARPODS_MODEL_ID, type WornHeadphones } from './accessories';
+import { isInEarHeadphones, type WornHeadphones } from './accessories';
 import { bearToScene, colors, ink, type Character, type HeadHitArea } from './bearScene';
 import { mix } from './drawUtils';
 import { transitionFrame } from './aiCrazyTransition';
@@ -279,7 +279,7 @@ export function drawCrazy(ctx: Ctx, character: Character, ms: number, worn: Worn
     const cx = (left.x + right.x) / 2, cy = (left.y + right.y) / 2;
     head.translateSelf(mix(cx, (a.x + b.x) / 2, k), mix(cy, (a.y + b.y) / 2, k))
       .rotateSelf(k * angle * 180 / Math.PI)
-      .scaleSelf(worn === EARPODS_MODEL_ID ? mix(1, span, k) : 1).translateSelf(-cx, -cy);
+      .scaleSelf(isInEarHeadphones(worn) ? mix(1, span, k) : 1).translateSelf(-cx, -cy);
   }
   drawWithHeadphones(ctx, character, worn, head, scene, frame.draw, frame.drawOverEarPods);
   return { path: frame.body, transform: scene };

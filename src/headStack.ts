@@ -5,7 +5,7 @@ import {
 import { bell, clipAboveKeyboard, mix, oval, smoothStep } from './drawUtils';
 import { drawFlyingBack, drawFlyingPaw, drawStackPose } from './headStackFrames';
 import { headphoneFlightMs, type HeadStackPose } from './headStackMotion';
-import { EARPODS_MODEL_ID, type OverEarColor, type WornHeadphones } from './accessories';
+import { AIRPODS_MODEL_ID, isInEarHeadphones, type OverEarColor, type WornHeadphones } from './accessories';
 import { drawHeadphoneCups, drawHeadphoneBand } from './overEarHeadphones';
 
 const wallX = 287;
@@ -240,10 +240,11 @@ export function drawHeadStackFrame(
   ctx: CanvasRenderingContext2D, workstation: Workstation, host: Character, pose: HeadStackPose,
   headphones: WornHeadphones,
 ): void {
-  const wired = headphones === EARPODS_MODEL_ID;
-  const overEar = wired ? null : headphones;
+  const inEar = isInEarHeadphones(headphones);
+  const wireless = headphones === AIRPODS_MODEL_ID;
+  const overEar = inEar ? null : headphones;
   if (pose.frame !== null) {
-    drawStackPose(ctx, host, pose, wired);
+    drawStackPose(ctx, host, pose, inEar, wireless);
     return;
   }
 
@@ -256,7 +257,7 @@ export function drawHeadStackFrame(
   ctx.translate(310, 194 + 155 * pan);
   ctx.scale(zoom, zoom);
   ctx.translate(-310, -194);
-  const worn = wired ? pose.impactMs < 0 : swatMs <= 0;
+  const worn = inEar ? pose.impactMs < 0 : swatMs <= 0;
   const space = overEar ? 1 - smoothStep((swatMs - 90) / (headphoneFlightMs - 90)) : 0;
   const flinch = overEar ? bell(swatMs, 0, 75, 235) : 0;
   const head = drawBearScene(ctx, null, null, workstation, host, 'left', restRub, null, undefined,

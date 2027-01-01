@@ -2,10 +2,16 @@ import type { AccessorySummary, AccessoryVariantSummary, LegacyCharacterName } f
 
 export const BUILTIN_AIRPODS_MAX_ID = 'airpodsMax';
 export const EARPODS_MODEL_ID = 'earPods';
+export const AIRPODS_MODEL_ID = 'airPods';
 export const BEIHAI_BEAR_MODEL_ID = 'beihaiBear';
 export type HeadphoneModel = typeof HEADPHONE_MODELS[number]['id'];
 export type OverEarColor = AirPodsMaxColor | BeihaiBearColor;
-export type WornHeadphones = OverEarColor | typeof EARPODS_MODEL_ID | null;
+export type InEarModelId = typeof EARPODS_MODEL_ID | typeof AIRPODS_MODEL_ID;
+export type WornHeadphones = OverEarColor | InEarModelId | null;
+
+export function isInEarHeadphones(value: string | null | undefined): value is InEarModelId {
+  return value === EARPODS_MODEL_ID || value === AIRPODS_MODEL_ID;
+}
 
 export type AirPodsMaxColor =
   | 'silver'
@@ -70,6 +76,7 @@ export const BEIHAI_COLOR_KEY = accessoryStorageKey('builtin', '', BEIHAI_BEAR_M
 const HEADPHONE_MODELS = Object.freeze([
   Object.freeze({ id: BUILTIN_AIRPODS_MAX_ID, label: 'BearPods Max' }),
   Object.freeze({ id: EARPODS_MODEL_ID, label: 'BearPods' }),
+  Object.freeze({ id: AIRPODS_MODEL_ID, label: 'AirPods' }),
   Object.freeze({ id: BEIHAI_BEAR_MODEL_ID, label: '北海巨熊' }),
 ]);
 

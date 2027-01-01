@@ -5,7 +5,7 @@ import {
 import { aiAnimations, registerAiAnimations, type AiAction, type AiAnimation } from '../../aiMotion';
 import { startBuiltinCollaboration, type BuiltinCollaborationPose } from './collaboration';
 import { smoothStep } from '../../drawUtils';
-import { BEIHAI_BEAR_MODEL_ID, EARPODS_MODEL_ID, resolveAirPodsMaxColor, resolveBeihaiBearColor, type WornHeadphones } from '../../accessories';
+import { AIRPODS_MODEL_ID, BEIHAI_BEAR_MODEL_ID, isInEarHeadphones, resolveAirPodsMaxColor, resolveBeihaiBearColor, type WornHeadphones } from '../../accessories';
 import { drawEntrance } from '../../entrance';
 import { drawOverEarTransitionFrame, drawEarPodsTransitionFrame } from '../../headphones';
 import { drawFishingFrame, fishingEntryFrame, fishingFrameMs } from '../../fishing';
@@ -143,12 +143,12 @@ export function createBuiltinPackRuntime(): PackRuntime {
 
     // 1.5 Headphone put-on / take-off transition (uses both bear arms cleanly)
     const hp = frame.headphones ?? null;
-    const worn = !hp ? null : hp.model === EARPODS_MODEL_ID ? EARPODS_MODEL_ID
+    const worn = !hp ? null : isInEarHeadphones(hp.model) ? hp.model
       : hp.model === BEIHAI_BEAR_MODEL_ID ? resolveBeihaiBearColor(character, hp.color)
       : resolveAirPodsMaxColor(character, hp.color);
     if (hp?.kind === 'transition' && worn) {
-      return headHitAreaToRegions(worn === EARPODS_MODEL_ID
-        ? drawEarPodsTransitionFrame(ctx, workstation, character, hp.progress)
+      return headHitAreaToRegions(isInEarHeadphones(worn)
+        ? drawEarPodsTransitionFrame(ctx, workstation, character, hp.progress, hp.model === AIRPODS_MODEL_ID)
         : drawOverEarTransitionFrame(ctx, workstation, character, hp.progress, hp.reverse, worn));
     }
 

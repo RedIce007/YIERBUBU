@@ -2373,12 +2373,14 @@ async function runTests(port, baseUrl) {
       choose('variant', 'bear-cat-black');
       choose('model', 'earPods');
       const whiteOnly = control('model').value === 'earPods' && !control('variant');
+      choose('model', 'airPods');
+      const airPodsOnly = control('model').value === 'airPods' && !control('variant');
       choose('model', 'beihaiBear');
       const bearColor = control('variant').value;
       choose('model', 'airpodsMax');
-      return [...labels, initial, whiteOnly, control('variant').value, control('variant').options.length, bearColor, ...styles];
+      return [...labels, initial, whiteOnly, airPodsOnly, control('variant').value, control('variant').options.length, bearColor, ...styles];
     `);
-    assert(headphones.join() === 'BearPods Max,BearPods,北海巨熊,airpodsMax,true,purple,6,bear-cat-black,黑色,粉色,萌猫版黑色,萌猫版粉色',
+    assert(headphones.join() === 'BearPods Max,BearPods,AirPods,北海巨熊,airpodsMax,true,true,purple,6,bear-cat-black,黑色,粉色,萌猫版黑色,萌猫版粉色',
       'Built-in model/variant mismatch: ' + headphones);
     const musicControls = await evalJson(`
       return !!document.querySelector('[name=musicMotion], [name=musicNotes], .music-hint')
