@@ -596,6 +596,21 @@ function installPetMock(pack, mac = false, testCollaboration = false) {
         check(label().includes('一二正在和伙伴准备协作'), 'Help lost during handoff: ' + label());
         tick(5300);
         check(label().includes('一二正在和伙伴协作打字'), 'New host did not start working: ' + label());
+        emit('pet-partner-help', false);
+        tick(2800);
+        tick(3500);
+        wearing('一二');
+        const randomWorkActions = [
+          ['托腮思考', 4460], ['专注敲键', 2460], ['举爪提醒', 1820], ['开心庆祝', 2400], ['懊恼抓狂', 1775],
+        ];
+        for (const [index, [name, duration]] of randomWorkActions.entries()) {
+          Math.random = () => (13.5 + index) / 18;
+          emit('pet-random-action');
+          check(label().includes(name), 'Random action missed work action ' + name + ': ' + label());
+          tick(duration + 100);
+          wearing('一二');
+        }
+        Math.random = () => 0.9;
         return frames;
       }
 

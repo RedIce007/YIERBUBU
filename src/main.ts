@@ -141,6 +141,7 @@ function pickRandomIdle(character: Character): IdleKind {
   const shortKinds: readonly IdleKind[] = [
     'tea', 'boba', 'cola', 'noodle', 'drumstick', 'cookie',
     'cheekRub', 'headStack', 'stretch', 'whistle', 'makeup', 'nosePick',
+    'aiThink', 'aiType', 'aiRaise', 'aiCelebrate', 'aiCrazy',
   ];
   const available: IdleKind[] = ['fishing', 'phone'];
   for (const kind of shortKinds) {
