@@ -184,6 +184,8 @@ function installPetMock(pack, mac = false, testCollaboration = false) {
   const confirmations = [];
   const monitors = [];
   const teamStates = [];
+  const partnerZooms = [];
+  const dragCalls = [];
   window.__TAURI__ = {
     window: { getCurrentWindow: () => ({ listen: async (key, handler) => { handlers[key] = handler; } }) },
     core: { async invoke(command, args) {
@@ -192,6 +194,8 @@ function installPetMock(pack, mac = false, testCollaboration = false) {
         codex: { active: 0, pending: 0 }, claude: { active: 0, pending: 0 }, notice: null,
       };
       if (command === 'set_music_monitor') monitors.push(args);
+      if (command === 'set_partner_zoom') partnerZooms.push(args);
+      if (command === 'start_pet_dragging') dragCalls.push(args);
       if (command === 'set_pet_team_active') {
         teamStates.push({
           active: Boolean(args?.active),
@@ -463,11 +467,40 @@ function installPetMock(pack, mac = false, testCollaboration = false) {
         teamStates.length = 0;
         // Force the next eligible random action to be tea.
         Math.random = () => 0;
+        partnerZooms.length = 0;
+        dragCalls.length = 0;
         emit('pet-partner-help', true);
         check(teamStates.at(-1)?.active === true && teamStates.at(-1)?.partnerPresent === true,
           'Manual partner help did not report active + present team state');
-        tick(5300);
+        check(label().includes('布布正在和伙伴准备协作'), 'Manual partner help skipped its opening interaction: ' + label());
+        check(partnerZooms.at(-1)?.active === true && Number.isFinite(partnerZooms.at(-1)?.anchor?.fromX),
+          'Manual partner help did not resize around the host anchor');
+        tick(500);
+        const openingFrame = canvas.toDataURL();
+        tick(1000);
+        check(canvas.toDataURL() !== openingFrame && label().includes('准备协作'),
+          'Guest opening interaction stalled on its first frames');
+        tick(3800);
         check(label().includes('布布正在和伙伴协作打字'), 'Manual partner help did not enter working: ' + label());
+        canvas.dispatchEvent(new PointerEvent('pointerdown', {
+          bubbles: true, button: 0, buttons: 1, isPrimary: true, pointerId: 7, pointerType: 'mouse', clientX: 20, clientY: 20,
+        }));
+        window.dispatchEvent(new PointerEvent('pointermove', {
+          bubbles: true, button: 0, buttons: 1, isPrimary: true, pointerId: 7, pointerType: 'mouse', clientX: 30, clientY: 30,
+        }));
+        tick(16);
+        check(dragCalls.length === 1 && Math.abs(dragCalls[0].hook.x - 412.64) < 0.01
+          && Math.abs(dragCalls[0].hook.y - 72.16) < 0.01,
+        'Pair drag hook did not use the hanging frame matrix: ' + JSON.stringify(dragCalls[0]));
+        check(Math.abs(ctx.getTransform().a - 1) < 0.0001 && Math.abs(ctx.getTransform().d - 1) < 0.0001,
+          'Pair drag changed the solo-sized hanging sprite scale');
+        emit('pet-drag-ended');
+        tick(16);
+        check(Math.abs(ctx.getTransform().a - 1 / 0.56) < 0.0001,
+          'Pair camera was not restored after dragging');
+        window.dispatchEvent(new PointerEvent('pointerup', {
+          bubbles: true, button: 0, buttons: 0, isPrimary: true, pointerId: 7, pointerType: 'mouse', clientX: 30, clientY: 30,
+        }));
         // Pair-only menu actions (headStack / nuzzle / cheekKiss) are blocked while both bears are on screen.
         emit('pet-interact', 'headStack');
         emit('pet-interact', 'nuzzle');
@@ -502,6 +535,9 @@ function installPetMock(pack, mac = false, testCollaboration = false) {
         tick(2800);
         check(teamStates.at(-1)?.active === false && teamStates.at(-1)?.partnerPresent === false,
           'Partner exit did not clear partnerPresent');
+        check(partnerZooms.at(-1)?.active === false && Number.isFinite(partnerZooms.at(-1)?.anchor?.fromY)
+          && Number.isFinite(partnerZooms.at(-1)?.anchor?.toY),
+        'Partner exit did not restore the solo window around its current anchor');
         wearing('布布');
         // A random action hidden by the pair would have restarted the cooldown and blocked this tea.
         for (let elapsed = 0; elapsed < 45000 && !label().includes('喝热茶'); elapsed += 500) tick(500);
@@ -560,6 +596,21 @@ function installPetMock(pack, mac = false, testCollaboration = false) {
         check(label().includes('一二正在和伙伴准备协作'), 'Help lost during handoff: ' + label());
         tick(5300);
         check(label().includes('一二正在和伙伴协作打字'), 'New host did not start working: ' + label());
+        emit('pet-partner-help', false);
+        tick(2800);
+        tick(3500);
+        wearing('一二');
+        const randomWorkActions = [
+          ['托腮思考', 4460], ['专注敲键', 2460], ['举爪提醒', 1820], ['开心庆祝', 2400], ['懊恼抓狂', 1775],
+        ];
+        for (const [index, [name, duration]] of randomWorkActions.entries()) {
+          Math.random = () => (13.5 + index) / 18;
+          emit('pet-random-action');
+          check(label().includes(name), 'Random action missed work action ' + name + ': ' + label());
+          tick(duration + 100);
+          wearing('一二');
+        }
+        Math.random = () => 0.9;
         return frames;
       }
 
@@ -1446,6 +1497,14 @@ function installPetMock(pack, mac = false, testCollaboration = false) {
       emit('pet-input', { kind: 'backgroundKey', code: 'KeyA', down: false });
       tick(500);
 
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyD' }));
+      emit('pet-input', { kind: 'backgroundKey', code: 'KeyD', down: true });
+      check(document.querySelector('#press-status').textContent.includes('按下'), 'Expected dual-source key hold');
+      emit('pet-input', { kind: 'backgroundKey', code: 'KeyD', down: false });
+      tick(500);
+      check(!document.querySelector('#press-status').textContent.includes('按下'), 'Physical key-up left another input source held');
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyD' }));
+
       // A focused macOS WebKit reports lock state, not travel: keydown when Caps Lock
       // turns on and keyup when it turns off. Each must be a complete tap.
       const pressStatus = document.querySelector('#press-status');
@@ -2246,6 +2305,15 @@ async function runTests(port, baseUrl) {
         cmd === 'set_pet_preference' && args.change.kind === 'powerSaving' && args.change.value === true);
     `);
     assert(powerToggle, 'Windows power saving should default to off and send the saved preference');
+    const pawSupportToggle = await evalJson(`
+      const input = document.querySelector('input[name="pawSupport"]');
+      if (!input?.getClientRects().length || !input.checked) return false;
+      input.click();
+      await new Promise(r => setTimeout(r, 20));
+      return window.__mockState.invokes.some(({cmd, args}) =>
+        cmd === 'set_pet_preference' && args.change.kind === 'pawSupport' && args.change.value === false);
+    `);
+    assert(pawSupportToggle, 'Paw support should default to on and send the disabled preference');
     assert(initial.cardCount === 2, `Expected 2 pack cards, got ${initial.cardCount}`);
     assert(initial.injectedImgs === 0 && !initial.xssTriggered, 'XSS payload must render as pure text');
     assert(initial.authorText.includes('<img src=x'), `Author text should render literal string: ${initial.authorText}`);
@@ -2356,12 +2424,14 @@ async function runTests(port, baseUrl) {
       choose('variant', 'bear-cat-black');
       choose('model', 'earPods');
       const whiteOnly = control('model').value === 'earPods' && !control('variant');
+      choose('model', 'airPods');
+      const airPodsOnly = control('model').value === 'airPods' && !control('variant');
       choose('model', 'beihaiBear');
       const bearColor = control('variant').value;
       choose('model', 'airpodsMax');
-      return [...labels, initial, whiteOnly, control('variant').value, control('variant').options.length, bearColor, ...styles];
+      return [...labels, initial, whiteOnly, airPodsOnly, control('variant').value, control('variant').options.length, bearColor, ...styles];
     `);
-    assert(headphones.join() === 'BearPods Max,BearPods,北海巨熊,airpodsMax,true,purple,6,bear-cat-black,黑色,粉色,萌猫版黑色,萌猫版粉色',
+    assert(headphones.join() === 'BearPods Max,BearPods,AirPods,北海巨熊,airpodsMax,true,true,purple,6,bear-cat-black,黑色,粉色,萌猫版黑色,萌猫版粉色',
       'Built-in model/variant mismatch: ' + headphones);
     const musicControls = await evalJson(`
       return !!document.querySelector('[name=musicMotion], [name=musicNotes], .music-hint')
@@ -2839,7 +2909,7 @@ async function main() {
     const html = fs.readFileSync(path.join(outDir, 'index.html'), 'utf8');
     const scripts = [...html.matchAll(/(?:href|src)="([^"]+\.js)"/g)].map(match => match[1]);
     const bytes = scripts.reduce((total, file) => total + fs.statSync(path.join(outDir, file)).size, 0);
-    if (!scripts.length || bytes > 350_000) throw new Error('Unexpected startup JS size ' + bytes);
+    if (!scripts.length || bytes > 370_000) throw new Error('Unexpected startup JS size ' + bytes);
     console.log('Startup JS including preloads:', bytes, 'bytes');
     const started = await startStaticServer(outDir);
     server = started.server;

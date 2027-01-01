@@ -91,6 +91,7 @@ fn main() {
             ai::set_ai_preferences,
             ai::clear_ai_sessions,
             desktop::get_pet_settings,
+            desktop::get_cursor_position,
             desktop::set_pet_preference,
             desktop::request_character_selection,
             desktop::set_character_selection,
@@ -105,6 +106,7 @@ fn main() {
             desktop::open_pet_settings,
             desktop::open_pet_menu,
             desktop::set_pet_team_active,
+            desktop::set_partner_zoom,
             desktop::start_pet_dragging,
             updater::check_for_updates,
             updater::get_update_state,
@@ -117,6 +119,7 @@ fn main() {
             music::set_music_monitor,
             #[cfg(windows)]
             game_mode::restart_in_game_mode,
+            desktop::hide_pet_window,
             #[cfg(any(windows, target_os = "macos"))]
             desktop::pet_menu_state,
             #[cfg(any(windows, target_os = "macos"))]

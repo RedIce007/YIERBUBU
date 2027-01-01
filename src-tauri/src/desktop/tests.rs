@@ -66,6 +66,21 @@ fn padded_window_preserves_stage_position_at_different_scales() {
 }
 
 #[test]
+fn partner_zoom_anchor_uses_the_current_dragged_position() {
+    let current = PhysicalPosition::new(720, 420);
+    let anchor = PartnerZoomAnchor {
+        from_x: 158.0,
+        from_y: 275.0,
+        to_x: 164.0,
+        to_y: 198.0,
+    };
+    assert_eq!(
+        partner_anchor_position(current, 1.25, &anchor),
+        PhysicalPosition::new(713, 516)
+    );
+}
+
+#[test]
 fn ignores_retired_music_switches_without_losing_headphones() {
     let prefs: Preferences = serde_json::from_str(
         r#"{"musicMotion":false,"musicNotes":false,"accessories":{"builtin:airpodsMax":{"enabled":true,"model":"earPods"}}}"#,
@@ -98,12 +113,28 @@ fn power_saving_is_opt_in_and_survives_reload() {
 }
 
 #[test]
-fn keyboard_layout_63_round_trips_with_default_87() {
+fn paw_support_defaults_on_and_survives_reload() {
+    let mut prefs: Preferences = serde_json::from_str(r#"{"keyProjection":true}"#).unwrap();
+    assert!(prefs.paw_support);
+    let change: PreferenceChange =
+        serde_json::from_str(r#"{"kind":"pawSupport","value":false}"#).unwrap();
+    let PreferenceChange::PawSupport(enabled) = change else {
+        panic!("expected pawSupport preference");
+    };
+    prefs.paw_support = enabled;
+    let saved = serde_json::to_value(prefs).unwrap();
+    assert_eq!(saved["pawSupport"], false);
+    let restored: Preferences = serde_json::from_value(saved).unwrap();
+    assert!(!restored.paw_support && restored.key_projection);
+}
+
+#[test]
+fn keyboard_layout_63_round_trips_with_default_63() {
     let legacy: Preferences = serde_json::from_str("{}").unwrap();
-    assert_eq!(legacy.keyboard_layout, KeyboardLayout::Layout87);
+    assert_eq!(legacy.keyboard_layout, KeyboardLayout::Layout63);
     let unknown: Preferences =
-        serde_json::from_str(r#"{"opacity":60,"keyboardLayout":"unknown"}"#).unwrap();
-    assert_eq!(unknown.keyboard_layout, KeyboardLayout::Layout87);
+        serde_json::from_str(r#"{"opacity":60,"keyboardLayout":"61"}"#).unwrap();
+    assert_eq!(unknown.keyboard_layout, KeyboardLayout::Layout63);
     assert_eq!(unknown.opacity, 60);
     let change = serde_json::json!({"kind":"keyboardLayout","value":"63"});
     let PreferenceChange::KeyboardLayout(layout) = serde_json::from_value(change).unwrap() else {

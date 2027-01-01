@@ -422,6 +422,7 @@ pub enum MenuAction {
     EnablePassThrough,
     DisablePassThrough,
     Reset,
+    RandomAction,
     Quit,
 }
 
@@ -536,8 +537,11 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
                     )?;
                 }
             }
-            MenuAction::Hide | MenuAction::Show => {
-                set_visible(&window, &desktop, matches!(action, MenuAction::Show))?;
+            MenuAction::Hide => {
+                window.emit("pet-hide", ())?;
+            }
+            MenuAction::Show => {
+                set_visible(&window, &desktop, true)?;
             }
             MenuAction::Pause | MenuAction::Resume => {
                 let paused = matches!(action, MenuAction::Pause);
@@ -591,6 +595,20 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
                 let scale = lock_unpoisoned(&desktop.file).saved.preferences.scale;
                 reset_position(&window, desktop.size(scale))?;
                 set_visible(&window, &desktop, true)?;
+                let handle = app.clone();
+                let _ = window.run_on_main_thread(move || {
+                    let Some(desktop) = handle.try_state::<Desktop>() else {
+                        return;
+                    };
+                    let Some(window) = handle.get_webview_window("main") else {
+                        return;
+                    };
+                    super::visibility::sync_pass_through_cursor(&window, &desktop);
+                });
+            }
+            MenuAction::RandomAction => {
+                set_visible(&window, &desktop, true)?;
+                window.emit("pet-random-action", ())?;
             }
             MenuAction::Quit => unreachable!(),
         }

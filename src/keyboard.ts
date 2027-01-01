@@ -6,7 +6,7 @@ type KeyColor = 'base' | 'primary' | 'secondary' | 'accent';
 export type Hand = 'left' | 'right';
 export type Facing = 'left' | 'center' | 'right';
 export type KeyboardLayout = '63' | '87' | '98' | '104' | '108';
-export const defaultKeyboardLayout: KeyboardLayout = '87';
+export const defaultKeyboardLayout: KeyboardLayout = '63';
 
 interface KeySpec {
   label: string;
@@ -224,7 +224,7 @@ const fullSizeLowerRows: readonly (readonly RowItem[])[] = [
   ],
 ];
 
-// 五种配列（v0.1.0 经典 63 键紧凑 + 87 / 98 / 104 / 108 机械配列），按标准键宽单位（u）排布，
+// 五种配列（63 紧凑 + 87 / 98 / 104 / 108 机械配列），按标准键宽单位（u）排布，
 // 后沿统一贴在 y = 350 + (x - 328) * 0.047 透视线上，且视觉中心固定对齐小熊正中（keyboardCenterX）。
 const layoutSpecs: Record<KeyboardLayout, LayoutSpec> = {
   '63': {
@@ -377,7 +377,6 @@ const sideKeyCodes = new Set([
 // 长键盘的字母区偏在一侧，将分界移到 H / J 之间，让 Y、H、N 由就近的爪子敲。
 const normalLeftSplitU = [7.1, 7.0, 7.5, 7.75, 8.25, 10.0];
 const typingHomeCenterU = 6.75;
-
 function facingAt(screenX: number): Facing {
   if (screenX < keyboardCenterX - 65) return 'left';
   if (screenX < keyboardCenterX + 65) return 'center';
@@ -1115,6 +1114,18 @@ function getKeyboardLayer(
     if (!cleanFrame && !depths.size) scratchCanvas.width = 0;
   }
   return cached;
+}
+
+// 键盘底座和面板（含描边）都能挡住画在它们后面的身体。
+export function keyboardSilhouetteFor(layout: KeyboardLayout = defaultKeyboardLayout): Path2D {
+  const { deckWidth, deckHeight, projection } = layoutFor(layout);
+  const silhouette = new Path2D();
+  for (const [y, rim] of [[6, 1.8], [0, 1.6]]) {
+    const outer = new Path2D();
+    outer.roundRect(-rim, y - rim, deckWidth + 2 * rim, deckHeight + 2 * rim, 15 + rim);
+    silhouette.addPath(outer, projection);
+  }
+  return silhouette;
 }
 
 export function drawKeyboard(

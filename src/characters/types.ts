@@ -187,11 +187,16 @@ export interface FrameHeadRubMotion extends ScenePoint {
 export interface FrameSweatMotion {
   readonly elapsedMs: number;
   readonly opacity: number;
+  readonly browAlpha?: number;
+  readonly wipe?: number;
 }
 
 export interface FrameCheekPinchMotion extends ScenePoint {
   readonly amount: number;
   readonly returning: boolean;
+  readonly returnElapsedMs?: number;
+  readonly returnX?: number;
+  readonly returnY?: number;
 }
 
 export interface FrameFishingMotion {

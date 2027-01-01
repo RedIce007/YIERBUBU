@@ -27,7 +27,8 @@ use std::sync::{
 use tauri::tray::TrayIcon;
 use tauri::{
     async_runtime::{self, JoinHandle},
-    App, AppHandle, Emitter, LogicalSize, Manager, WebviewWindow, WebviewWindowBuilder,
+    App, AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, WebviewWindow,
+    WebviewWindowBuilder,
 };
 
 pub use self::language::Language;
@@ -47,6 +48,7 @@ pub use self::positioning::remember_position;
 #[cfg(target_os = "macos")]
 pub use self::positioning::screens_changed;
 pub use self::settings::{Character, PreferenceChange, TrayIconStyle, UpdateMode};
+use serde::Deserialize;
 
 #[cfg(any(windows, target_os = "macos"))]
 use self::pet_menu::PetMenuAnchor;
@@ -58,10 +60,60 @@ use self::positioning::{SCENE_TOP, STAGE_HEIGHT};
 use self::settings::{resolve_saved_selection, SettingsFile};
 
 #[cfg(target_os = "macos")]
-const MACOS_SETTINGS_HEIGHT: f64 = 860.0;
+const MACOS_SETTINGS_HEIGHT: f64 = 908.0;
 
 fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+struct SavedPartnerZoom {
+    size: LogicalSize<f64>,
+    position: PhysicalPosition<i32>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PartnerZoomAnchor {
+    from_x: f64,
+    from_y: f64,
+    to_x: f64,
+    to_y: f64,
+}
+
+fn partner_anchor_position(
+    current: PhysicalPosition<i32>,
+    factor: f64,
+    anchor: &PartnerZoomAnchor,
+) -> PhysicalPosition<i32> {
+    PhysicalPosition::new(
+        (current.x as f64 + (anchor.from_x - anchor.to_x) * factor).round() as i32,
+        (current.y as f64 + (anchor.from_y - anchor.to_y) * factor).round() as i32,
+    )
+}
+
+fn resize_partner_window(
+    window: &WebviewWindow,
+    size: LogicalSize<f64>,
+    desired: PhysicalPosition<i32>,
+) -> Result<(), String> {
+    positioning::resize_window(window, size).map_err(|error| error.to_string())?;
+    let position = if let Ok(Some(monitor)) = window.current_monitor() {
+        let area = monitor.work_area();
+        let physical = size.to_physical::<i32>(monitor.scale_factor());
+        PhysicalPosition::new(
+            desired.x.clamp(
+                area.position.x,
+                area.position.x + (area.size.width as i32 - physical.width).max(0),
+            ),
+            desired.y.clamp(
+                area.position.y,
+                area.position.y + (area.size.height as i32 - physical.height).max(0),
+            ),
+        )
+    } else {
+        desired
+    };
+    window.set_position(position).map_err(|error| error.to_string())
 }
 
 pub struct Desktop {
@@ -74,6 +126,7 @@ pub struct Desktop {
     selection_fallback_reason: Mutex<Option<String>>,
     exit_notify: std::sync::Arc<tokio::sync::Notify>,
     base_size: LogicalSize<f64>,
+    partner_zoom: Mutex<Option<SavedPartnerZoom>>,
     settings_window: Mutex<()>,
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     visible: AtomicBool,
@@ -200,8 +253,18 @@ pub fn set_pet_team_active(
     Ok(())
 }
 
+/// 悬挂贴图的挂钩顶部中心，以窗口客户区为原点的逻辑像素坐标。
+#[derive(Deserialize)]
+pub struct DragHook {
+    pub x: f64,
+    pub y: f64,
+}
+
 #[tauri::command]
-pub fn start_pet_dragging(window: WebviewWindow) -> Result<(), String> {
+pub fn start_pet_dragging(
+    window: WebviewWindow,
+    hook: Option<DragHook>,
+) -> Result<(), String> {
     if window.label() != "main" {
         return Ok(());
     }
@@ -214,12 +277,16 @@ pub fn start_pet_dragging(window: WebviewWindow) -> Result<(), String> {
                     GetAsyncKeyState, ReleaseCapture, VK_LBUTTON, VK_RBUTTON,
                 },
                 WindowsAndMessaging::{
-                    GetCursorPos, GetSystemMetrics, PostMessageW, HTCAPTION, SM_SWAPBUTTON,
-                    WM_NCLBUTTONDOWN,
+                    GetCursorPos, GetSystemMetrics, PostMessageW, SetWindowPos, HTCAPTION,
+                    SM_SWAPBUTTON, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, WM_NCLBUTTONDOWN,
                 },
             },
         };
         let hwnd = window.hwnd().map_err(|error| error.to_string())?.0 as isize;
+        let hook = hook.map(|DragHook { x, y }| {
+            let factor = window.scale_factor().unwrap_or(1.0);
+            (x * factor, y * factor)
+        });
         window
             .run_on_main_thread(move || unsafe {
                 let primary_button = if GetSystemMetrics(SM_SWAPBUTTON) != 0 {
@@ -232,6 +299,17 @@ pub fn start_pet_dragging(window: WebviewWindow) -> Result<(), String> {
                 }
                 let mut pos = POINT::default();
                 let _ = GetCursorPos(&mut pos);
+                if let Some((hook_x, hook_y)) = hook {
+                    let _ = SetWindowPos(
+                        HWND(hwnd as *mut _),
+                        None,
+                        pos.x - hook_x.round() as i32,
+                        pos.y - hook_y.round() as i32,
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
                 let lparam =
                     LPARAM(((pos.x as u16 as usize) | ((pos.y as u16 as usize) << 16)) as isize);
                 let _ = ReleaseCapture();
@@ -242,15 +320,138 @@ pub fn start_pet_dragging(window: WebviewWindow) -> Result<(), String> {
                     lparam,
                 );
             })
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+        watch_drag_release(&window);
+        return Ok(());
     }
     #[cfg(target_os = "macos")]
     {
-        crate::dock_menu::start_drag(&window).map_err(|error| error.to_string())
+        let _ = hook;
+        return crate::dock_menu::start_drag(&window).map_err(|error| error.to_string());
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
+        let _ = hook;
         window.start_dragging().map_err(|error| error.to_string())
+    }
+}
+
+/// 系统拖动循环会吞掉鼠标抬起事件，轮询主键松开后通知前端退出悬挂动效。
+#[cfg(windows)]
+fn watch_drag_release(window: &WebviewWindow) {
+    use windows::Win32::{
+        Foundation::HWND,
+        UI::{
+            Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON},
+            WindowsAndMessaging::{GetSystemMetrics, IsWindow, SM_SWAPBUTTON},
+        },
+    };
+    let Ok(handle) = window.hwnd() else {
+        return;
+    };
+    let hwnd = handle.0 as isize;
+    let app = window.app_handle().clone();
+    std::thread::spawn(move || unsafe {
+        let hwnd = HWND(hwnd as *mut _);
+        let primary_button = if GetSystemMetrics(SM_SWAPBUTTON) != 0 {
+            VK_RBUTTON
+        } else {
+            VK_LBUTTON
+        };
+        let started = Instant::now();
+        let mut was_down = false;
+        loop {
+            if !IsWindow(Some(hwnd)).as_bool() {
+                return;
+            }
+            if GetAsyncKeyState(i32::from(primary_button.0)) < 0 {
+                was_down = true;
+            } else if was_down || started.elapsed() > Duration::from_millis(400) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        let _ = app.emit("pet-drag-ended", ());
+    });
+}
+
+#[tauri::command]
+pub fn hide_pet_window(window: WebviewWindow, desktop: State<'_, Desktop>) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("请从桌宠主窗口隐藏".into());
+    }
+    set_visible(&window, &desktop, false).map_err(|e| e.to_string())
+}
+
+/// 双人帮忙期间临时加宽桌宠窗口；按主角锚点调整位置，结束后恢复原尺寸并保留拖拽后的位置。
+#[tauri::command]
+pub fn set_partner_zoom(
+    window: WebviewWindow,
+    desktop: State<'_, Desktop>,
+    active: bool,
+    width: f64,
+    height: f64,
+    anchor: Option<PartnerZoomAnchor>,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("窗口无权调整双人放大尺寸".into());
+    }
+    if active {
+        if lock_unpoisoned(&desktop.partner_zoom).is_some() {
+            return Ok(());
+        }
+        let factor = window.scale_factor().map_err(|error| error.to_string())?;
+        let current_size = window.inner_size().map_err(|error| error.to_string())?;
+        let current_position = window.outer_position().map_err(|error| error.to_string())?;
+        let logical_size: LogicalSize<f64> = current_size.to_logical(factor);
+
+        let mut target_width = if width.is_finite() && width > 0.0 { width } else { logical_size.width * 2.0 };
+        let mut target_height = if height.is_finite() && height > 0.0 { height } else { logical_size.height * 1.3 };
+        if let Ok(Some(monitor)) = window.current_monitor() {
+            let area = monitor.work_area();
+            let max_w = area.size.width as f64 / monitor.scale_factor() - 16.0;
+            let max_h = area.size.height as f64 / monitor.scale_factor() - 16.0;
+            let shrink = (max_w / target_width).min(max_h / target_height).min(1.0);
+            target_width *= shrink;
+            target_height *= shrink;
+        }
+
+        lock_unpoisoned(&desktop.partner_zoom).replace(SavedPartnerZoom {
+            size: logical_size,
+            position: current_position,
+        });
+
+        let desired = if let Some(anchor) = anchor.as_ref().filter(|anchor| {
+            [anchor.from_x, anchor.from_y, anchor.to_x, anchor.to_y]
+                .into_iter()
+                .all(f64::is_finite)
+        }) {
+            partner_anchor_position(current_position, factor, anchor)
+        } else {
+            let center_x = current_position.x as f64 + current_size.width as f64 / 2.0;
+            let center_y = current_position.y as f64 + current_size.height as f64 / 2.0;
+            PhysicalPosition::new(
+                (center_x - target_width * factor / 2.0).round() as i32,
+                (center_y - target_height * factor / 2.0).round() as i32,
+            )
+        };
+        resize_partner_window(&window, LogicalSize::new(target_width, target_height), desired)
+    } else {
+        let Some(saved) = lock_unpoisoned(&desktop.partner_zoom).take() else {
+            return Ok(());
+        };
+        let factor = window.scale_factor().map_err(|error| error.to_string())?;
+        let current = window.outer_position().map_err(|error| error.to_string())?;
+        let desired = if let Some(anchor) = anchor.as_ref().filter(|anchor| {
+            [anchor.from_x, anchor.from_y, anchor.to_x, anchor.to_y]
+                .into_iter()
+                .all(f64::is_finite)
+        }) {
+            partner_anchor_position(current, factor, anchor)
+        } else {
+            saved.position
+        };
+        resize_partner_window(&window, saved.size, desired)
     }
 }
 
@@ -410,6 +611,7 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         selection_fallback_reason: Mutex::new(resolution.fallback_reason),
         exit_notify: std::sync::Arc::new(tokio::sync::Notify::new()),
         base_size: LogicalSize::new(config.width, config.height),
+        partner_zoom: Mutex::new(None),
         settings_window: Mutex::new(()),
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         visible: AtomicBool::new(true),
@@ -692,5 +894,7 @@ pub fn flush_settings(app: &AppHandle) {
         #[cfg(windows)]
         windows_topmost::cancel_pending_recheck(&desktop);
         lock_unpoisoned(&desktop.file).flush_pending();
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        sync_pass_through_hover(app);
     }
 }

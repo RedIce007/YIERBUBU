@@ -29,6 +29,8 @@ const {
   EARPODS_PUT_ON_MS,
   EARPODS_TAKE_OFF_MS,
   EARPODS_MODEL_ID,
+  AIRPODS_MODEL_ID,
+  isInEarHeadphones,
   BEIHAI_BEAR_MODEL_ID,
   BEIHAI_BEAR_COLORS,
   resolveBeihaiBearColor,
@@ -268,7 +270,9 @@ for (const off of ['cheekRub', 'stretch', 'headStack', 'makeup', 'fishing', 'sle
   for (const character of ['一二', '布布']) {
     const [acc] = builtinAccessoriesFor(character);
     assert.equal(acc.defaultModel, BUILTIN_AIRPODS_MAX_ID);
-    assert.deepEqual(acc.models.map(m => m.id), [BUILTIN_AIRPODS_MAX_ID, EARPODS_MODEL_ID, BEIHAI_BEAR_MODEL_ID]);
+    assert.deepEqual(acc.models.map(m => m.id), [BUILTIN_AIRPODS_MAX_ID, EARPODS_MODEL_ID, AIRPODS_MODEL_ID, BEIHAI_BEAR_MODEL_ID]);
+    const airPodsModel = acc.models.find(m => m.id === AIRPODS_MODEL_ID);
+    assert.equal(airPodsModel.label, 'AirPods');
   }
   const hp = new HeadphoneController();
   hp.initFromPreference(true, 0, false, 'orange', EARPODS_MODEL_ID);
@@ -296,6 +300,32 @@ for (const off of ['cheekRub', 'stretch', 'headStack', 'makeup', 'fishing', 'sle
   assert.equal(hp.onBlockerFinished(t, false), true);
   hp.advance(t += HEADPHONE_PUT_ON_MS);
   assert.deepEqual(hp.frameState(), { kind: 'wearing', color: 'orange' });
+}
+
+// Wireless AirPods use the in-ear choreography/timing, carry no over-ear color, and are knocked off by headStack.
+{
+  assert.equal(isInEarHeadphones(AIRPODS_MODEL_ID), true);
+  assert.equal(isInEarHeadphones(EARPODS_MODEL_ID), true);
+  assert.equal(isInEarHeadphones(BEIHAI_BEAR_MODEL_ID), false);
+  assert.equal(isInEarHeadphones('silver'), false);
+  assert.deepEqual(headphonePreference({
+    'builtin:airpodsMax': { enabled: true, model: AIRPODS_MODEL_ID },
+  }), { enabled: true, model: AIRPODS_MODEL_ID, color: null });
+  const hp = new HeadphoneController();
+  hp.initFromPreference(true, 0, false, null, AIRPODS_MODEL_ID);
+  hp.advance(EARPODS_PUT_ON_MS / 2);
+  assert.deepEqual(hp.frameState(), { kind: 'transition', model: AIRPODS_MODEL_ID, progress: 0.5, reverse: false });
+  hp.advance(EARPODS_PUT_ON_MS);
+  assert.deepEqual(hp.frameState(), { kind: 'wearing', model: AIRPODS_MODEL_ID });
+  assert.equal(hp.isWearingEarPods(), true);
+  const stack = { kind: 'idle', idleKind: 'headStack', manual: true };
+  assert.equal(hp.requestTakeOffFor(stack, EARPODS_PUT_ON_MS), false);
+  hp.resetToOff();
+  assert.equal(hp.isWearingEarPods(), false);
+  hp.initFromPreference(true, 0, false, null, AIRPODS_MODEL_ID);
+  hp.setDesired(false, EARPODS_PUT_ON_MS, false);
+  hp.advance(EARPODS_PUT_ON_MS + EARPODS_TAKE_OFF_MS / 2);
+  assert.deepEqual(hp.frameState(), { kind: 'transition', model: AIRPODS_MODEL_ID, progress: 0.5, reverse: true });
 }
 
 // Switching back mid-removal reverses the same pair. Exit still waits for the visible model.

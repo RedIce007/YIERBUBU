@@ -1,4 +1,4 @@
-import { EARPODS_MODEL_ID, type WornHeadphones } from './accessories';
+import { AIRPODS_MODEL_ID, isInEarHeadphones, type WornHeadphones } from './accessories';
 import { bearToScene, type Character, type HeadHitArea } from './bearScene';
 import { clipAboveKeyboard } from './drawUtils';
 import { drawWornEarPods } from './earPods';
@@ -36,11 +36,12 @@ export function drawWithHeadphones(
   drawBody: (ctx: Ctx, earPods: boolean) => void,
   drawOverEarPods?: (ctx: Ctx) => void,
 ): void {
-  const earPods = Boolean(worn === EARPODS_MODEL_ID && headInBear);
+  const inEar = isInEarHeadphones(worn);
+  const earPods = Boolean(inEar && headInBear);
   const device = worn && headInBear ? bearToScene.multiply(headInBear) : null;
   ctx.save();
   clipAboveKeyboard(ctx);
-  if (device && worn && worn !== EARPODS_MODEL_ID) {
+  if (device && worn && !inEar) {
     const transform = ctx.getTransform();
     ctx.save();
     ctx.transform(device.a, device.b, device.c, device.d, device.e, device.f);
@@ -52,14 +53,14 @@ export function drawWithHeadphones(
   drawBody(ctx, earPods);
   ctx.restore();
   if (earPods && headInBear) {
-    drawWornEarPods(ctx, bearToScene, headInBear, restingEars(character));
+    drawWornEarPods(ctx, bearToScene, headInBear, restingEars(character), 0, undefined, worn === AIRPODS_MODEL_ID);
     if (drawOverEarPods) {
       ctx.save();
       ctx.transform(sceneMatrix.a, sceneMatrix.b, sceneMatrix.c, sceneMatrix.d, sceneMatrix.e, sceneMatrix.f);
       drawOverEarPods(ctx);
       ctx.restore();
     }
-  } else if (device && worn && worn !== EARPODS_MODEL_ID) {
+  } else if (device && worn && !inEar) {
     ctx.transform(device.a, device.b, device.c, device.d, device.e, device.f);
     drawHeadphoneCups(ctx, worn);
   }
@@ -77,7 +78,7 @@ export function drawVectorFrame(ctx: Ctx, character: Character, worn: WornHeadph
     const angle = Math.atan2(b.y - a.y, b.x - a.x) - Math.atan2(rightEar.y - leftEar.y, rightEar.x - leftEar.x);
     const span = Math.hypot(b.x - a.x, b.y - a.y) / Math.hypot(rightEar.x - leftEar.x, rightEar.y - leftEar.y);
     head.translateSelf((a.x + b.x) / 2, (a.y + b.y) / 2).rotateSelf(angle * 180 / Math.PI)
-      .scaleSelf(worn === EARPODS_MODEL_ID ? span : 1)
+      .scaleSelf(isInEarHeadphones(worn) ? span : 1)
       .translateSelf(-(leftEar.x + rightEar.x) / 2, -(leftEar.y + rightEar.y) / 2);
   }
   drawWithHeadphones(ctx, character, worn, head, toScene, frame.draw, frame.drawOverEarPods);

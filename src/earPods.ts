@@ -9,6 +9,8 @@ export interface EarCenters { leftEar: Point; rightEar: Point }
 
 // 只缩放耳塞和线径，耳心、手臂与胸前分线点仍使用角色坐标。
 const earPodsScale = 0.5;
+// AirPods 单独放大佩戴比例，避免在白熊/棕熊大耳朵上不明显。
+const airPodsScale = 0.75;
 export const earPodsArmWidth = 24.4;
 const gripDistance = earPodsArmWidth / 2 + 3.1 * earPodsScale;
 const stemTip = { x: 2.4 * earPodsScale, y: 14 * earPodsScale };
@@ -91,11 +93,12 @@ const shell = new Path2D(
   + 'L 4.4 14 Q 4.3 15.4 2.4 15.4 Q .45 15.4 .45 14 L .3 5.4 Q -6 4.5 -5.7 -1.7 Z',
 );
 
-function drawBud(ctx: CanvasRenderingContext2D, { position, angle, side, insertion }: Bud) {
+function drawBud(ctx: CanvasRenderingContext2D, { position, angle, side, insertion }: Bud, wireless = false) {
   ctx.save();
   ctx.translate(position.x, position.y);
   ctx.rotate(-angle);
-  ctx.scale(side * earPodsScale, earPodsScale);
+  const scale = wireless ? airPodsScale : earPodsScale;
+  ctx.scale(side * scale, scale);
   // 只把内侧塞头藏进原有耳廓，不改变熊耳大小。
   ctx.beginPath();
   ctx.moveTo(-10, -10);
@@ -110,10 +113,22 @@ function drawBud(ctx: CanvasRenderingContext2D, { position, angle, side, inserti
   ctx.fillStyle = '#fff';
   ctx.fill(shell);
   ctx.stroke(shell);
-  ctx.fillStyle = '#60616b';
-  oval(ctx, 0.6, -1.8, 2, 0.74, -0.13);
-  ctx.fillStyle = '#e6e9ee';
-  oval(ctx, 1.5, 1.9, 2.45, 0.8, -0.38);
+  if (wireless) {
+    // AirPods 特征：耳机头外侧黑色声学网罩槽、光学传感器圆点与柄部浅色凹槽。
+    ctx.fillStyle = '#3a3e48';
+    oval(ctx, 0.5, -2.9, 2.25, 0.85, -0.2);
+    ctx.fillStyle = '#5b6070';
+    oval(ctx, 0.15, -2.95, 1.1, 0.28, -0.2);
+    ctx.fillStyle = '#585d69';
+    oval(ctx, 1.15, 0.45, 0.95, 1.25, 0);
+    ctx.fillStyle = '#e6e9ee';
+    oval(ctx, 2.45, 9.2, 0.65, 3.1, 0.05);
+  } else {
+    ctx.fillStyle = '#60616b';
+    oval(ctx, 0.6, -1.8, 2, 0.74, -0.13);
+    ctx.fillStyle = '#e6e9ee';
+    oval(ctx, 1.5, 1.9, 2.45, 0.8, -0.38);
+  }
   ctx.restore();
 }
 
@@ -142,8 +157,13 @@ function addWire(path: Path2D, bud: Bud, join: Point, cheekX: number, settled: n
 
 function drawPair(
   ctx: CanvasRenderingContext2D, left: Bud, right: Bud, pose?: Pose,
-  leftX = 60.3, rightX = 162.5,
+  leftX = 60.3, rightX = 162.5, wireless = false,
 ) {
+  if (wireless) {
+    drawBud(ctx, left, true);
+    drawBud(ctx, right, true);
+    return;
+  }
   const time = pose?.time ?? 4;
   const lean = pose?.lean ?? 0;
   const join = point(117 + lean * 1.2, 159.7 + 8 * (1 - ramp(1.04, 1.48, time))
@@ -153,12 +173,8 @@ function drawPair(
   addWire(wires, right, join, rightX + lean * 2.6, ramp(0.3, 0.65, time - rightStart));
   wires.moveTo(join.x, join.y);
   wires.quadraticCurveTo(join.x - 0.5, join.y + 3, 117.4, 180);
-  paintPair(ctx, wires, left, right, ramp(0.54, 0.71, time));
-}
-
-function paintPair(ctx: CanvasRenderingContext2D, wires: Path2D, left: Bud, right: Bud, opacity: number) {
   ctx.save();
-  ctx.globalAlpha *= opacity;
+  ctx.globalAlpha *= ramp(0.54, 0.71, time);
   ctx.lineWidth = 3.25 * earPodsScale;
   ctx.strokeStyle = '#a3aaba';
   ctx.stroke(wires);
@@ -171,9 +187,30 @@ function paintPair(ctx: CanvasRenderingContext2D, wires: Path2D, left: Bud, righ
 }
 
 // 叠叠乐使用 240 × 240 的近景。双爪落下时右侧先松开，左侧稍后跟上。
-export function drawStackEarPods(ctx: CanvasRenderingContext2D, impactMs: number) {
+export function drawStackEarPods(ctx: CanvasRenderingContext2D, impactMs: number, wireless = false) {
   if (impactMs >= earPodsFallMs) return;
   const elapsed = Math.max(0, impactMs) / 1000;
+  if (wireless) {
+    // 无线 AirPods 被拨落时各自向外飞散下坠，没有线材牵引回摆。
+    const t = Math.max(0, elapsed);
+    const left: Bud = {
+      side: -1,
+      position: point(80 - 165 * t, 130 + 95 * t + 640 * t * t),
+      insertion: 1 - ramp(0, 0.06, t),
+      angle: 0.33 + 9.5 * t,
+      sway: 0,
+    };
+    const right: Bud = {
+      side: 1,
+      position: point(178 + 175 * t, 132 + 110 * t + 680 * t * t),
+      insertion: 1 - ramp(0, 0.06, t),
+      angle: 0.33 - 10.5 * t,
+      sway: 0,
+    };
+    drawBud(ctx, left, true);
+    drawBud(ctx, right, true);
+    return;
+  }
   const wires = new Path2D();
   // 分线点在两股线的牵引下滑出画面，耳柄与线中段的摆动略有相位差。
   const join = point(125 + 2 * Math.sin(14 * elapsed), 232 + 45 * elapsed + 630 * elapsed ** 2);
@@ -198,38 +235,52 @@ export function drawStackEarPods(ctx: CanvasRenderingContext2D, impactMs: number
   const right = fallingBud(1);
   wires.moveTo(join.x, join.y);
   wires.lineTo(125, join.y + 22);
-  paintPair(ctx, wires, left, right, 1);
+  ctx.save();
+  ctx.lineWidth = 3.25 * earPodsScale;
+  ctx.strokeStyle = '#a3aaba';
+  ctx.stroke(wires);
+  ctx.lineWidth = 2 * earPodsScale;
+  ctx.strokeStyle = '#fff';
+  ctx.stroke(wires);
+  ctx.restore();
+  drawBud(ctx, left);
+  drawBud(ctx, right);
 }
 
 // 佩戴态只把耳塞绑定到头部。镜像、揉头和捏脸都不能把胸前的分线点拉到键盘上。
 export function drawWornEarPods(
   ctx: CanvasRenderingContext2D, body: DOMMatrix, head: DOMMatrix, ears: EarCenters,
-  turn = 0, leftEyeX?: number,
+  turn = 0, leftEyeX?: number, wireless = false,
 ) {
   const a = head.transformPoint(ears.leftEar);
   const b = head.transformPoint(ears.rightEar);
   const [left, right] = a.x < b.x ? [a, b] : [b, a];
   const angle = Math.atan2(right.y - left.y, right.x - left.x);
-  // 线从腮红边缘经过。捏脸时给被拉向外侧的左眼留出空隙。
-  const l = head.transformPoint(point(mix(60.3, 81.5, turn), 118));
-  const r = head.transformPoint(point(mix(162.5, 183.7, turn), 118));
-  const leftX = Math.min(l.x, r.x, leftEyeX === undefined ? Infinity : leftEyeX - 16);
   ctx.save();
   clipAboveKeyboard(ctx, -0.8);
   ctx.transform(body.a, body.b, body.c, body.d, body.e, body.f);
   ctx.lineCap = ctx.lineJoin = 'round';
-  drawPair(ctx,
-    { side: -1, position: offset(left, -2, -0.5), angle: angle - 0.33, insertion: 1, sway: 0 },
-    { side: 1, position: offset(right, 1, -0.8), angle: angle + 0.33, insertion: 1, sway: 0 },
-    undefined, leftX, Math.max(l.x, r.x));
+  if (wireless) {
+    drawBud(ctx, { side: -1, position: offset(left, -2, -0.5), angle: angle - 0.33, insertion: 1, sway: 0 }, true);
+    drawBud(ctx, { side: 1, position: offset(right, 1, -0.8), angle: angle + 0.33, insertion: 1, sway: 0 }, true);
+  } else {
+    // 线从腮红边缘经过。捏脸时给被拉向外侧的左眼留出空隙。
+    const l = head.transformPoint(point(mix(60.3, 81.5, turn), 118));
+    const r = head.transformPoint(point(mix(162.5, 183.7, turn), 118));
+    const leftX = Math.min(l.x, r.x, leftEyeX === undefined ? Infinity : leftEyeX - 16);
+    drawPair(ctx,
+      { side: -1, position: offset(left, -2, -0.5), angle: angle - 0.33, insertion: 1, sway: 0 },
+      { side: 1, position: offset(right, 1, -0.8), angle: angle + 0.33, insertion: 1, sway: 0 },
+      undefined, leftX, Math.max(l.x, r.x));
+  }
   ctx.restore();
 }
 
 export function drawEarPodsInMotion(
-  ctx: CanvasRenderingContext2D, pose: Pose, head: DOMMatrix, isBubu: boolean,
+  ctx: CanvasRenderingContext2D, pose: Pose, head: DOMMatrix, isBubu: boolean, wireless = false,
 ) {
   const left = handAndBud(-1, head.transformPoint(point(isBubu ? 64 : 65, 40)), pose);
   const right = handAndBud(1, head.transformPoint(point(174, 39.2)), pose);
-  drawPair(ctx, left.bud, right.bud, pose);
+  drawPair(ctx, left.bud, right.bud, pose, 60.3, 162.5, wireless);
   return { left: left.hand, right: right.hand };
 }

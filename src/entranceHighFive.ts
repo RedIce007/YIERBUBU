@@ -1,4 +1,4 @@
-import { EARPODS_MODEL_ID, type WornHeadphones } from './accessories';
+import { AIRPODS_MODEL_ID, isInEarHeadphones, type WornHeadphones } from './accessories';
 import { restingEars } from './aiVectorFrame';
 import {
   bearToScene, bubuHeadSegments, colors, drawBubuEar, drawSceneChair, drawWorkstation, ink,
@@ -106,7 +106,7 @@ function drawFace(
   }
 
   ctx.save();
-  if (hostWorn && hostWorn !== EARPODS_MODEL_ID && hpMatrix) {
+  if (hostWorn && !isInEarHeadphones(hostWorn) && hpMatrix) {
     ctx.save();
     ctx.transform(hpMatrix.a, hpMatrix.b, hpMatrix.c, hpMatrix.d, hpMatrix.e, hpMatrix.f);
     drawHeadphoneBand(ctx, hostWorn, 0, turn);
@@ -207,11 +207,11 @@ function drawFace(
   ctx.restore();
 
   if (hostWorn && hpMatrix) {
-    if (hostWorn === EARPODS_MODEL_ID) {
-      // 在 yes.gif 坐标系内以桌沿裁剪绘制耳塞和自然垂线。
+    if (isInEarHeadphones(hostWorn)) {
+      // 在 yes.gif 坐标系内以桌沿裁剪绘制耳塞（有线款连同自然垂线）。
       ctx.save();
       clipAtDesk(ctx, false);
-      drawWornEarPods(ctx, hpMatrix, new DOMMatrix(), restingEars(who), turn);
+      drawWornEarPods(ctx, hpMatrix, new DOMMatrix(), restingEars(who), turn, undefined, hostWorn === AIRPODS_MODEL_ID);
       ctx.restore();
     } else {
       ctx.save();

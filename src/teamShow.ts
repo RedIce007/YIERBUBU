@@ -1,4 +1,4 @@
-import { EARPODS_MODEL_ID, type WornHeadphones } from './accessories';
+import { AIRPODS_MODEL_ID, isInEarHeadphones, type WornHeadphones } from './accessories';
 import { drawRaise } from './aiRaise';
 import { restingEars } from './aiVectorFrame';
 import {
@@ -371,7 +371,7 @@ function showHeadMatrix(character: Character, head: ShowHeadData, worn: WornHead
   return new DOMMatrix()
     .translate((a.x + b.x) / 2, (a.y + b.y) / 2)
     .rotate(angle * 180 / Math.PI)
-    .scale(worn === EARPODS_MODEL_ID ? span : 1)
+    .scale(isInEarHeadphones(worn) ? span : 1)
     .translate(-(leftEar.x + rightEar.x) / 2, -(leftEar.y + rightEar.y) / 2);
 }
 
@@ -385,7 +385,7 @@ function drawShowHostWithHeadphones(
   worn: WornHeadphones,
 ): void {
   const headInBear = showHeadMatrix(host, head, worn);
-  const overEar = worn && worn !== EARPODS_MODEL_ID && headInBear ? worn : null;
+  const overEar = worn && !isInEarHeadphones(worn) && headInBear ? worn : null;
   const device = overEar && headInBear ? bearToScene.multiply(headInBear) : null;
   if (device && overEar) {
     const sceneTransform = ctx.getTransform();
@@ -401,8 +401,8 @@ function drawShowHostWithHeadphones(
   drawExactShowHead(ctx, host, head, torso, strokeW, returning);
   ctx.restore();
 
-  if (worn === EARPODS_MODEL_ID && headInBear) {
-    drawWornEarPods(ctx, bearToScene, headInBear, restingEars(host));
+  if (isInEarHeadphones(worn) && headInBear) {
+    drawWornEarPods(ctx, bearToScene, headInBear, restingEars(host), 0, undefined, worn === AIRPODS_MODEL_ID);
   } else if (device && overEar) {
     ctx.save();
     ctx.transform(device.a, device.b, device.c, device.d, device.e, device.f);
@@ -510,20 +510,34 @@ function drawReturningHost(
 }
 
 // 双人镜头围绕左侧整组工位缩放，收尾时沿原来的路径回到待机。
-function applyHostCamera(ctx: CanvasRenderingContext2D, amount: number): void {
+function hostCameraMatrix(amount: number): DOMMatrix {
   const scale = mix(1, HOST_GROUP_END_SCALE, amount);
-  ctx.translate(HOST_GROUP_END_TX * amount, HOST_GROUP_END_TY * amount);
-  ctx.scale(scale, scale);
+  return new DOMMatrix()
+    .translate(HOST_GROUP_END_TX * amount, HOST_GROUP_END_TY * amount)
+    .scale(scale, scale);
+}
+
+function applyHostCamera(ctx: CanvasRenderingContext2D, amount: number): void {
+  const matrix = hostCameraMatrix(amount);
+  ctx.transform(matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f);
+}
+
+// 固定窗口镜头时，提前抵消 show → work 的内部拉远，主角从开场第一帧起就保持双人段的屏幕尺寸。
+export function applyPairSizeCompensation(ctx: CanvasRenderingContext2D, afterShowMs: number): void {
+  const cameraP = smoothStep(afterShowMs / WORK_CAMERA_SETTLE_MS);
+  const compensation = hostCameraMatrix(1).multiply(hostCameraMatrix(cameraP).inverse());
+  ctx.transform(compensation.a, compensation.b, compensation.c, compensation.d, compensation.e, compensation.f);
 }
 
 export function drawGuestExit(
   ctx: CanvasRenderingContext2D, host: Character, guest: Character, workstation: Workstation, ms: number,
-  worn: WornHeadphones = null, liveInput?: HostLiveInput,
+  worn: WornHeadphones = null, liveInput?: HostLiveInput, lockPairCamera = false,
 ): void {
   const { motion, visible, slide, zoom } = guestExitPoseAt(ms);
   const { brace, tremble, kick } = motion;
+  const hostCameraAmount = lockPairCamera ? 1 : 1 - zoom;
   ctx.save();
-  applyHostCamera(ctx, 1 - zoom);
+  applyHostCamera(ctx, hostCameraAmount);
   drawBearScene(
     ctx,
     liveInput?.active ? liveInput.leftPaw : null,
@@ -557,7 +571,7 @@ export function drawGuestExit(
   }
 
   ctx.save();
-  applyHostCamera(ctx, 1 - zoom);
+  applyHostCamera(ctx, hostCameraAmount);
   ctx.scale(1 / HOST_GROUP_END_SCALE, 1 / HOST_GROUP_END_SCALE);
   ctx.translate(-HOST_GROUP_END_TX + 52 * zoom, -HOST_GROUP_END_TY);
   ctx.translate(414 - 7 * kick - brace + tremble, 391 + 10 * kick + brace + 0.4 * tremble);

@@ -12,7 +12,12 @@ const typingIdleDelayMs = 450;
 
 // Own the two paws and the workstation they share. Input events update key and
 // button motions. Each frame resolves hand ownership before choosing a pose.
-export function createPawController(initialLayout: KeyboardLayout, scheduleMotion: () => void) {
+export interface PawControllerOptions {
+  isPawSupportEnabled?: () => boolean;
+  isPawsBusy?: () => boolean;
+}
+
+export function createPawController(initialLayout: KeyboardLayout, scheduleMotion: () => void, options: PawControllerOptions = {}) {
   const depths = new Map<KeyPlacement, number>();
   let gazeKey: KeyPlacement | undefined;
   const mouse = { ...mouseHomeFor(initialLayout) };
@@ -82,12 +87,14 @@ export function createPawController(initialLayout: KeyboardLayout, scheduleMotio
 
   function keyTarget(side: Hand, motion: KeyMotion | null): HandTarget | null {
     const { devicesFacePet, keyboardLayout } = workstation;
-    // 空闲爪保持稳定悬停，不再随另一只手的按键深度上下抖动；握鼠标时右爪随身体前倾搭在键盘后沿。
-    const brace = side === 'right' && left.pose ? (left.pose.mouseGrip ?? 0) * left.pose.swing : 0;
-    const hover = Math.max(0.78 * typingReady, 0.70 * brace);
+    const support = options.isPawSupportEnabled?.() ?? true;
+    // 空闲爪保持稳定悬停；只有握鼠同时敲键时，右爪才随身体前倾支撑在键盘后沿。
+    const brace = support && side === 'right' && motion && left.pose
+      ? (left.pose.mouseGrip ?? 0) * left.pose.swing : 0;
+    const hover = support ? Math.max(0.78 * typingReady, 0.70 * brace) : 0;
     if (!motion) {
       if (!hover) return null;
-      return { id: 'hover', pose: { aim: typingHover(side, typingOffset.x, brace), swing: hover, pressDepth: 0 } };
+      return { id: 'hover', pose: { aim: typingHover(side, typingOffset.x, brace), swing: hover, pressDepth: 0, support: true } };
     }
     const depth = pressDepthAt(motion.progress);
     let aim: { x: number; y: number } = keyPoint(motion.key, depth, devicesFacePet, keyboardLayout);
@@ -134,8 +141,10 @@ export function createPawController(initialLayout: KeyboardLayout, scheduleMotio
   }
 
   function updatePaws(seconds: number, immediate: boolean, mouseMovingRecently: boolean, gesturing: boolean): boolean {
+    const support = options.isPawSupportEnabled?.() ?? true;
+    const pawsBusy = options.isPawsBusy?.() ?? false;
     const mouseHeld = hasHeldMouseButton();
-    const mouseActive = mouseHeld || mouseMovingRecently;
+    const mouseActive = !pawsBusy && (mouseHeld || mouseMovingRecently);
     for (const button of mouseButtonOrder) workstation.mouseButtons[button] = mouseButtons[button].progress;
 
     let leftKey: KeyMotion | null = null;
@@ -144,32 +153,33 @@ export function createPawController(initialLayout: KeyboardLayout, scheduleMotio
     depths.clear();
     for (const [key, motion] of motions) {
       // 左右以画面为准。正在握/动鼠标时左爪留在鼠标上，由右爪接管按键，避免鼠标凭空移动或无法同时操作。
-      if (mouseActive || keyPosition(key, workstation.devicesFacePet).hand === 'right') {
+      if (!pawsBusy && (mouseActive || keyPosition(key, workstation.devicesFacePet).hand === 'right')) {
         rightKey = motion;
-      } else if (needsPaw(motion) || left.target === key) {
+      } else if (!pawsBusy && (needsPaw(motion) || left.target === key)) {
         leftKey = motion;
       }
-      if (motion.holds > 0 || motion.completingTap) activeKey = key;
+      if (!pawsBusy && (motion.holds > 0 || motion.completingTap)) activeKey = key;
       const depth = pressDepthAt(motion.progress);
-      if (depth > 0) depths.set(key, depth);
+      if (!pawsBusy && depth > 0) depths.set(key, depth);
     }
     // 松键回弹时保持原朝向，避免在连续敲键之间闪回左侧。
-    if (activeKey || motions.size === 0) gazeKey = activeKey;
+    if (pawsBusy) gazeKey = undefined;
+    else if (activeKey || motions.size === 0) gazeKey = activeKey;
 
     const now = performance.now();
-    const readyGoal = activeKey || (!mouseActive && hoverHoldUntil > now) ? 1 : 0;
+    const readyGoal = support && !pawsBusy && (activeKey || (!mouseActive && hoverHoldUntil > now)) ? 1 : 0;
     const rate = readyGoal ? hoverRate.raise : hoverRate.release;
     typingReady = approach(typingReady, readyGoal, immediate ? 1 : 1 - Math.exp(-rate * seconds), 0.008);
 
     // 先更新身体侧移再算两爪目标，消除空闲爪悬停坐标落后一帧产生的微抖。
-    const bodyMoving = updateTypingPose(leftKey, rightKey, mouseActive, gesturing, seconds, immediate);
+    const bodyMoving = updateTypingPose(leftKey, rightKey, mouseActive, gesturing || pawsBusy, seconds, immediate);
     let grip: HandTarget | null = null;
-    if (leftKey) mouseSwing = 0;
+    if (leftKey || pawsBusy) mouseSwing = 0;
     else grip = mouseTarget(mouseActive, !!rightKey, seconds, immediate);
     const mouseMoving = grip !== null && mouseSwing !== (mouseActive ? 1 : 0);
     // 右爪的支撑高度取决于本帧左爪的握鼠进度，先更新左爪。
-    const leftMoving = updateHand(left, grip ?? keyTarget('left', leftKey), seconds);
-    const rightMoving = updateHand(right, keyTarget('right', rightKey), seconds);
+    const leftMoving = updateHand(left, grip ?? (pawsBusy ? null : keyTarget('left', leftKey)), seconds);
+    const rightMoving = updateHand(right, pawsBusy ? null : keyTarget('right', rightKey), seconds);
     return leftMoving || rightMoving || mouseMoving || bodyMoving || typingReady !== readyGoal;
   }
 

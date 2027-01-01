@@ -21,7 +21,8 @@ use super::{
     selection::{current_target_selection, dispatch_character_activation},
     settings::{
         accessory_storage_key, effective_saved_selection, Preferences, SettingsFile,
-        BUILTIN_AIRPODS_MAX_ID, OPACITY_RANGE, SCALE_RANGE,
+        BUILTIN_AIRPODS_MAX_ID, OPACITY_RANGE, PROJECTION_HEIGHT_RANGE, SCALE_RANGE,
+        SWEAT_DELAY_RANGE, SWEAT_RATE_RANGE,
     },
     visibility::{current_pass_through_cursor, PassThroughCursor},
     Desktop, PreferenceChange,
@@ -133,6 +134,51 @@ pub fn get_pet_settings(
             .try_state::<crate::pet_input::linux::PetInput>()
             .map(|input| input.status())
             .unwrap_or(crate::pet_input::linux::InputStatus::Unavailable),
+    })
+}
+
+/// 桌面光标在窗口内的归一化坐标（0–1），窗口外返回 None。
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct CursorPosition {
+    x: f64,
+    y: f64,
+}
+
+/// 读取系统光标相对桌宠窗口的位置，供「注视优先级：鼠标」时视线跟随真实光标。
+#[tauri::command]
+pub fn get_cursor_position(window: WebviewWindow) -> Option<CursorPosition> {
+    let cursor = window.cursor_position().ok()?;
+    let origin = window.inner_position().ok()?;
+    let size = window.inner_size().ok()?;
+    #[cfg(target_os = "macos")]
+    let (cursor_x, cursor_y, origin_x, origin_y, width, height) = {
+        let window_scale = window.scale_factor().ok()?;
+        let cursor_scale = window
+            .primary_monitor()
+            .ok()
+            .flatten()
+            .map(|monitor| monitor.scale_factor())
+            .unwrap_or(window_scale);
+        let cursor = cursor.to_logical::<f64>(cursor_scale);
+        let origin = origin.to_logical::<f64>(window_scale);
+        let size = size.to_logical::<f64>(window_scale);
+        (cursor.x, cursor.y, origin.x, origin.y, size.width, size.height)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let (cursor_x, cursor_y, origin_x, origin_y, width, height) = (
+        cursor.x,
+        cursor.y,
+        f64::from(origin.x),
+        f64::from(origin.y),
+        f64::from(size.width),
+        f64::from(size.height),
+    );
+    if width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    Some(CursorPosition {
+        x: (cursor_x - origin_x) / width,
+        y: (cursor_y - origin_y) / height,
     })
 }
 
@@ -302,7 +348,11 @@ pub fn set_pet_preference(
             if scale == lock_unpoisoned(&desktop.file).saved.preferences.scale {
                 return Ok(());
             }
-            resize_window(&main_window, desktop.size(scale)).map_err(|error| error.to_string())?;
+            let next_size = desktop.size(scale);
+            resize_window(&main_window, next_size).map_err(|error| error.to_string())?;
+            if let Some(saved) = lock_unpoisoned(&desktop.partner_zoom).as_mut() {
+                saved.size = next_size;
+            }
         }
         PreferenceChange::AlwaysOnTop(value) => {
             main_window
@@ -353,6 +403,16 @@ pub fn set_pet_preference(
         }
         PreferenceChange::AlwaysOnTop(value) => file.saved.preferences.always_on_top = value,
         PreferenceChange::KeyProjection(value) => file.saved.preferences.key_projection = value,
+        PreferenceChange::ProjectionHeight(value) => {
+            if !PROJECTION_HEIGHT_RANGE.contains(&value) {
+                return Err("投影高度需在 30% 到 160% 之间".into());
+            }
+            if file.saved.preferences.projection_height == value {
+                return Ok(());
+            }
+            file.saved.preferences.projection_height = value;
+        }
+        PreferenceChange::PawSupport(value) => file.saved.preferences.paw_support = value,
         #[cfg(windows)]
         PreferenceChange::PowerSaving(value) => {
             let previous = file.saved.preferences.power_saving;
@@ -378,8 +438,28 @@ pub fn set_pet_preference(
             }
         }
         PreferenceChange::DevicesFacePet(value) => file.saved.preferences.devices_face_pet = value,
+        PreferenceChange::SweatRatePerSec(value) => {
+            if !SWEAT_RATE_RANGE.contains(&value) {
+                return Err("打字频率需在 1 到 15 个/秒之间".into());
+            }
+            if file.saved.preferences.sweat_rate_per_sec == value {
+                return Ok(());
+            }
+            file.saved.preferences.sweat_rate_per_sec = value;
+        }
+        PreferenceChange::SweatDelayMs(value) => {
+            if !SWEAT_DELAY_RANGE.contains(&value) {
+                return Err("连续时长需在 500 到 10000 毫秒之间".into());
+            }
+            if file.saved.preferences.sweat_delay_ms == value {
+                return Ok(());
+            }
+            file.saved.preferences.sweat_delay_ms = value;
+        }
+        PreferenceChange::SweatWipe(value) => file.saved.preferences.sweat_wipe = value,
         PreferenceChange::KeyboardLayout(value) => file.saved.preferences.keyboard_layout = value,
         PreferenceChange::UpdateMode(value) => file.saved.preferences.update_mode = value,
+        PreferenceChange::GazePriority(value) => file.saved.preferences.gaze_priority = value,
         PreferenceChange::RestReminder(value) => {
             if value.minutes == 0 {
                 return Err("提醒间隔至少为 1 分钟".into());
@@ -397,7 +477,11 @@ pub fn set_pet_preference(
     let preferences = file.saved.preferences.clone();
     let saved = if matches!(
         change,
-        PreferenceChange::Scale(_) | PreferenceChange::Opacity(_)
+        PreferenceChange::Scale(_)
+            | PreferenceChange::Opacity(_)
+            | PreferenceChange::ProjectionHeight(_)
+            | PreferenceChange::SweatRatePerSec(_)
+            | PreferenceChange::SweatDelayMs(_)
     ) {
         schedule_settings_save(&app, &mut file);
         Ok(())
@@ -412,9 +496,15 @@ pub fn set_pet_preference(
         change,
         PreferenceChange::Opacity(_)
             | PreferenceChange::KeyProjection(_)
+            | PreferenceChange::ProjectionHeight(_)
+            | PreferenceChange::PawSupport(_)
             | PreferenceChange::Accessory(_)
             | PreferenceChange::DevicesFacePet(_)
+            | PreferenceChange::SweatRatePerSec(_)
+            | PreferenceChange::SweatDelayMs(_)
+            | PreferenceChange::SweatWipe(_)
             | PreferenceChange::KeyboardLayout(_)
+            | PreferenceChange::GazePriority(_)
     ) {
         app.emit("pet-preferences", preferences)
             .map_err(|error| error.to_string())?;

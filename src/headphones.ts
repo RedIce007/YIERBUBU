@@ -446,6 +446,7 @@ function drawEarPodsArm(
 
 export function drawEarPodsTransitionFrame(
   ctx: CanvasRenderingContext2D, workstation: Workstation, character: Character, progress: number,
+  wireless = false,
 ): HeadHitArea {
   const pose = earPodsPose(progress);
   const head = new DOMMatrix().translate(120, 145 + pose.drop)
@@ -457,7 +458,7 @@ export function drawEarPodsTransitionFrame(
   ctx.transform(bearToScene.a, bearToScene.b, bearToScene.c, bearToScene.d, bearToScene.e, bearToScene.f);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  const hands = drawEarPodsInMotion(ctx, pose, head, isBubu);
+  const hands = drawEarPodsInMotion(ctx, pose, head, isBubu, wireless);
   const jaw = new Path2D();
   jaw.addPath(isBubu ? bubuAboveJawClip : yierAboveJawClip, head);
   drawEarPodsArm(ctx, hands.left, true, colors[character].fur, jaw);

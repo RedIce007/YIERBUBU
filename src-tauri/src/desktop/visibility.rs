@@ -84,11 +84,14 @@ pub(super) fn set_visible(
     if let Some(task) = lock_unpoisoned(&desktop.pending_suspend).take() {
         task.abort();
     }
-    desktop.visible.store(visible, Ordering::Relaxed);
+    let was_visible = desktop.visible.swap(visible, Ordering::Relaxed);
     if visible {
         #[cfg(windows)]
         set_webview_suspended(window, false);
         window.show()?;
+        if !was_visible {
+            let _ = window.emit("pet-show", ());
+        }
         if desktop.click_through.load(Ordering::Relaxed) {
             let _ = window.set_ignore_cursor_events(true);
         }
@@ -216,16 +219,29 @@ pub(super) fn sync_pass_through_hover(app: &AppHandle) {
     let handle = app.clone();
     *watcher = Some(async_runtime::spawn(async move {
         let mut last = None;
+        let mut last_origin: Option<(i32, i32)> = None;
         while let Some(desktop) = handle.try_state::<Desktop>() {
             let Some(window) = handle.get_webview_window("main") else {
                 break;
             };
             let next = current_pass_through_cursor(&window, &desktop);
-            if next != last {
+            let origin = window
+                .inner_position()
+                .ok()
+                .map(|position| (position.x, position.y));
+            let moved = origin != last_origin;
+            last_origin = origin;
+            if moved || next != last {
                 last = next;
                 let _ = window.emit("pet-pass-through-cursor", next);
             }
             tokio::time::sleep(PASS_THROUGH_POLL_INTERVAL).await;
         }
     }));
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+pub(super) fn sync_pass_through_cursor(window: &WebviewWindow, desktop: &Desktop) {
+    let next = current_pass_through_cursor(window, desktop);
+    let _ = window.emit("pet-pass-through-cursor", next);
 }

@@ -1,5 +1,5 @@
 import { drawMusicEye, drawMusicNotes, type MusicPose } from './musicMotion';
-import { EARPODS_MODEL_ID, isBeihaiBearColor, type WornHeadphones } from './accessories';
+import { AIRPODS_MODEL_ID, isBeihaiBearColor, isInEarHeadphones, type WornHeadphones } from './accessories';
 import { drawWornEarPods, type EarCenters } from './earPods';
 import { drawHeadphoneCups, drawHeadphoneBand } from './overEarHeadphones';
 import {
@@ -48,6 +48,7 @@ export interface PawMotion {
   swing: number;
   pressDepth: number;
   mouseGrip?: number;
+  support?: boolean;
 }
 
 // 空闲爪跟着上身平移，为正在按中间一列的爪子留出空间。
@@ -63,12 +64,17 @@ export interface HeadRubMotion extends Point {
 interface SweatMotion {
   elapsedMs: number;
   opacity: number;
+  // 皱眉形状强度（0–1）：随已流汗时长从微皱加深到皱满；淡出跟随 opacity。
+  browAlpha?: number;
+  // 擦汗进度（0–1）：仅在开启擦汗、进入消退阶段时存在，驱动抬手擦汗动画。
+  wipe?: number;
 }
 
 export interface HeadHitArea {
   path: Path2D;
   cheek?: Path2D;
   transform: DOMMatrix;
+  body?: { paths: readonly Path2D[]; transform: DOMMatrix; behindKeyboard?: number };
 }
 
 interface HeadPaths {
@@ -96,6 +102,7 @@ interface PawPose {
   headDip: number;
   forwardReach: number;
   mouseReach: number;
+  support?: boolean;
 }
 
 const mixPoint = (from: Point, to: Point, weight: number): Point => ({
@@ -417,7 +424,19 @@ function drawSweatDrop(ctx: CanvasRenderingContext2D, x: number, y: number, size
   ctx.restore();
 }
 
-function drawSweat(ctx: CanvasRenderingContext2D, { elapsedMs, opacity }: SweatMotion): void {
+function drawSweat(ctx: CanvasRenderingContext2D, { elapsedMs, opacity, wipe }: SweatMotion): void {
+  if (wipe !== undefined) {
+    if (wipe < 0.72) {
+      drawSweatDrop(ctx, 159, 78, 1, opacity);
+      return;
+    }
+    const toss = smoothStep((wipe - 0.72) / 0.28);
+    const x = 159 + 34 * toss;
+    const y = 78 - 20 * toss - Math.sin(Math.PI * toss) * 12;
+    drawSweatDrop(ctx, x, y, mix(1, 0.58, toss), opacity * (1 - smoothStep(toss)));
+    return;
+  }
+
   const phase = (elapsedMs % 1_500) / 1_500;
   const slide = smoothStep(phase / 0.88);
   drawSweatDrop(ctx, 156 + 12 * slide, 72 + 16 * slide, mix(0.8, 1.3, slide),
@@ -428,6 +447,27 @@ function drawSweat(ctx: CanvasRenderingContext2D, { elapsedMs, opacity }: SweatM
     const next = (phase - 0.62) / 0.38;
     drawSweatDrop(ctx, 148 + 4 * next, 68 + 6 * next, 0.8, opacity * Math.sin(Math.PI * next));
   }
+}
+
+// 打字紧张时眉头轻微下压；强度回到 0 时眉线恢复水平。
+function drawTypingBrows(ctx: CanvasRenderingContext2D, intensity: number): void {
+  const a = clamp(intensity, 0, 1);
+  const leftOuterY = mix(92.5, 91.5, a);
+  const leftInnerY = mix(92.5, 95.8, a);
+  const rightOuterY = mix(92.5, 92, a);
+  const rightInnerY = mix(92.5, 96.6, a);
+  ctx.save();
+  ctx.globalAlpha *= 0.72;
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 2.6;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(79, leftOuterY);
+  ctx.lineTo(87.5, leftInnerY);
+  ctx.moveTo(143, rightOuterY);
+  ctx.lineTo(134.5, rightInnerY);
+  ctx.stroke();
+  ctx.restore();
 }
 
 function drawPhoneSweat(ctx: CanvasRenderingContext2D, beat: number, opacity: number): void {
@@ -443,7 +483,7 @@ function drawPhoneSweat(ctx: CanvasRenderingContext2D, beat: number, opacity: nu
 }
 
 interface HeadRenderResult {
-  earPods?: { ears: EarCenters; turn: number };
+  earPods?: { ears: EarCenters; turn: number; wireless: boolean };
   hitArea: HeadHitArea;
   transform: DOMMatrix;
   paths: HeadPaths;
@@ -457,22 +497,25 @@ function headPose(
   music?: MusicPose,
 ) {
   const rightReach = right?.reach ?? 0;
-  const rightTurn = rightReach * (right?.headTurn ?? 0);
-  const rightDip = rightReach * mix(0.22, 0.78, right?.headDip ?? 0);
-  const rightPress = right?.pressDepth ?? 0;
-  const leftKeyReach = left.reach - left.mouseReach;
-  const leftTurn = leftKeyReach * (1 - 0.48 * rightReach);
-  const leftPress = left.pressDepth * (1 - 0.48 * rightReach);
+  const activeRightReach = right?.support ? 0 : rightReach;
+  const rightTurn = activeRightReach * (right?.headTurn ?? 0);
+  const rightDip = activeRightReach * mix(0.22, 0.78, right?.headDip ?? 0);
+  const rightPress = right?.support ? 0 : right?.pressDepth ?? 0;
+  const leftKeyReach = left.support ? 0 : left.reach - left.mouseReach;
+  const leftTurn = leftKeyReach * (1 - 0.48 * activeRightReach);
+  const leftPress = left.support ? 0 : left.pressDepth * (1 - 0.48 * activeRightReach);
   const dip = Math.max(leftKeyReach, 0.2 * left.mouseReach, rightDip);
   const centered = facing === 'center';
   const lookingDown = facing !== 'left';
-  const headDrop = Math.max(3 * leftKeyReach, 1.2 * left.mouseReach, rightReach * mix(0.7, 5.8, right?.headDip ?? 0));
-  const rightForward = right?.forwardReach ?? 0;
-  const lean = 4 * Math.max(left.forwardReach, rightForward) + 2 * Math.min(left.forwardReach, rightForward);
+  const headDrop = Math.max(3 * leftKeyReach, 1.2 * left.mouseReach, activeRightReach * mix(0.7, 5.8, right?.headDip ?? 0));
+  const leftForward = left.support ? 0 : left.forwardReach;
+  const rightForward = right?.support ? 0 : right?.forwardReach ?? 0;
+  const lean = 4 * Math.max(leftForward, rightForward) + 2 * Math.min(leftForward, rightForward);
   const pressDrop = 1.5 * Math.max(left.pressDepth, 0.53 * rightPress);
   // 双爪伸出时由躯干撑高颈部。触键时头仍然会跟着按键深度轻点。
-  const pairedNod = 1 + 1.4 * Math.max(left.forwardReach, rightForward) + 0.8 * Math.max(left.pressDepth, rightPress);
-  const keyNod = lookingDown ? 2 * Math.max(leftKeyReach, rightReach) : 0;
+  const pairedNod = 1 + 1.4 * Math.max(leftForward, rightForward)
+    + 0.8 * Math.max(left.support ? 0 : left.pressDepth, rightPress);
+  const keyNod = lookingDown ? 2 * Math.max(leftKeyReach, activeRightReach) : 0;
   const drop = mix(headDrop + lean + pressDrop, pairedNod, bothExtended) - neckLift + keyNod;
   // 右爪敲近键时只轻点头，越往外够才略微侧转，颈部仍贴着身体。
   const angle = -0.035 * leftTurn - 0.018 * leftPress + 0.021 * rightTurn + 0.005 * rightPress * (right?.headTurn ?? 0);
@@ -577,7 +620,8 @@ function drawHead(
   const eatEarR = eatPose ? eatPose.earLift * 1.7 : 0;
   const eatEarTilt = eatPose ? eatPose.earLift * 0.055 : 0;
   const hpTurn = centered ? 0.5 : faceTurn;
-  const resolvedHpColor = headphones === EARPODS_MODEL_ID ? null : headphones;
+  const inEar = isInEarHeadphones(headphones);
+  const resolvedHpColor = inEar ? null : headphones;
   // 耳廓、描边裁剪与耳塞共用耳心。打字转头时直接使用已缓存的姿势。
   const turnedEars = turnedHead?.bubuEars ?? turnedHead?.yierEars;
   const leftEar = turnedEars?.leftEar ?? {
@@ -588,7 +632,9 @@ function drawHead(
     x: mix(centered ? 175 : nearEarX, mirrored ? 159 : swivelRightEar.x, gather) + 2 * align + eatEarR * 0.2,
     y: mix(40, mirrored ? 35 : swivelRightEar.y, gather) + 2 * align + (centered && !isBubu ? 1 : 0) - eatEarR,
   };
-  const earPods = headphones === EARPODS_MODEL_ID ? { ears: { leftEar, rightEar }, turn: hpTurn } : undefined;
+  const earPods = inEar
+    ? { ears: { leftEar, rightEar }, turn: hpTurn, wireless: headphones === AIRPODS_MODEL_ID }
+    : undefined;
   if (resolvedHpColor) drawHeadphoneBand(ctx, resolvedHpColor, 0, hpTurn, sceneTransform);
   if (isBubu) {
     drawBubuEar(ctx, leftEar.x, turnedHead?.bubuEars?.leftTilt ?? -0.32 - eatEarTilt, leftEar.y);
@@ -726,6 +772,10 @@ function drawHead(
       oval(ctx, 137.5, centered ? 109 : 109.5 - faceTurn, centered ? 7 : mix(7.1, 6.9, faceTurn), 7.2);
     }
     if (phone && phone.browAlpha > 0.01) drawPhoneBrows(ctx, phone.browAlpha);
+    // browAlpha 同时驱动皱眉深度；消退期间通过形状强度回到平眉。
+    if (sweat && (sweat.browAlpha ?? 0) > 0.01 && sweat.opacity > 0.01) {
+      drawTypingBrows(ctx, sweat.browAlpha as number);
+    }
     if (cola && cola.browAlpha > 0.01) drawColaBrows(ctx, cola.browAlpha, cola.suck);
     if (nuzzle?.pout) {
       drawNuzzleMouth(ctx, nuzzle.pout);
@@ -988,6 +1038,7 @@ function posePaw(
     headTurn: clamp((115 - x) / 84, 0, 1),
     headDip: clamp((key.y - 165) / 43, 0, 1),
     forwardReach: smoothStep((key.y - 193) / 5) * (reach - mouseReach),
+    support: motion?.support === true,
   };
 }
 
@@ -1009,9 +1060,75 @@ function paintSilhouette(ctx: CanvasRenderingContext2D, shape: Silhouette): Path
 
 const rightPawMirror = new DOMMatrix([-1, 0, 0, 1, 240, 0]);
 
+function drawPlanarWipeArm(ctx: CanvasRenderingContext2D, pose: PawPose, character: Character): void {
+  const shoulder = pose.armpit;
+  const palm = pose.palm;
+  const elbow = {
+    x: mix(shoulder.x, palm.x, 0.58) - 40,
+    y: mix(shoulder.y, palm.y, 0.54) + 5,
+  };
+  const drawCenterline = (): void => {
+    ctx.beginPath();
+    ctx.moveTo(shoulder.x, shoulder.y);
+    ctx.quadraticCurveTo(elbow.x, elbow.y, palm.x, palm.y);
+  };
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  drawCenterline();
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 26;
+  ctx.stroke();
+  drawCenterline();
+  ctx.strokeStyle = colors[character].fur;
+  ctx.lineWidth = 18.8;
+  ctx.stroke();
+  ctx.restore();
+}
+function poseWipePaw(
+  pose: PawPose, progress: number, toBear: DOMMatrix, neckLift: number, restRoot: PawPose,
+): PawPose {
+  const t = clamp(progress, 0, 1);
+  const liftEnd = 0.35;
+  const wipeEnd = 0.72;
+  const target = t < liftEnd
+    ? mixPoint(pose.palm, { x: 122, y: 75 }, smoothStep(t / liftEnd))
+    : t < wipeEnd
+      ? mixPoint({ x: 122, y: 75 }, { x: 82, y: 79 }, smoothStep((t - liftEnd) / (wipeEnd - liftEnd)))
+      : mixPoint({ x: 82, y: 79 }, pose.palm, smoothStep((t - wipeEnd) / (1 - wipeEnd)));
+
+  // posePaw 的 palm 会叠加键盘接触偏移，因此反求 aim 使最终掌心准确落到擦汗轨迹。
+  const targetKey = { x: 240 - target.x, y: target.y };
+  let aim = { ...targetKey };
+  let result = pose;
+  for (let i = 0; i < 5; i += 1) {
+    const motion: PawMotion = {
+      aim: toBear.inverse().transformPoint(new DOMPoint(aim.x, aim.y)),
+      swing: 1,
+      pressDepth: 0,
+    };
+    result = posePaw(motion, 1, true, neckLift, toBear);
+    aim.x += targetKey.x - (240 - result.palm.x);
+    aim.y += target.y - result.palm.y;
+  }
+  // 抬臂时若仍在按键，pose 的肩根沿用了按键盘面外扩/抬高的结果，会让胳膊根
+  // "太靠上靠外"。且 drawTorso 的右肩轮廓直接用 right.armpit 绘制，只要它随进度插值，躯干肩部
+  // 隆起就会在抬/落时跟着漂移。因此擦拭核心阶段把肩根完全锁死在贴身体的中性静止点、全程不动，
+  // 只在手刚离开键盘的极短一瞬与落回键盘的最后一瞬做归位/接回——这两刻手就在键面附近，过渡被
+  // 手部动作掩盖，连接点不会出现肉眼可见的漂移。
+  const rootWeight = Math.min(smoothStep(t / 0.08), smoothStep((1 - t) / 0.05));
+  return {
+    ...result,
+    shoulder: mixPoint(pose.shoulder, restRoot.shoulder, rootWeight),
+    armpit: mixPoint(pose.armpit, restRoot.armpit, rootWeight),
+    innerShoulder: mixPoint(pose.innerShoulder ?? pose.armpit, restRoot.innerShoulder ?? restRoot.armpit, rootWeight),
+    chest: mixPoint(pose.chest, restRoot.chest, rootWeight),
+  };
+}
+
 function drawPaws(
   ctx: CanvasRenderingContext2D, left: PawPose, right: PawPose | null, above: boolean, overlap: number,
-  bodyPaths: Path2D[] | undefined, opacity = 1, music = 0,
+  bodyPaths: Path2D[] | undefined, opacity = 1, music = 0, hideRight = false,
 ): void {
   if (opacity !== 1) {
     ctx.save();
@@ -1023,7 +1140,7 @@ function drawPaws(
       ? restingArm : pawPaths(left, Math.max(overlap, left.mouseReach), music));
     bodyPaths?.push(paw);
   }
-  if (right && (right.reach >= crossover) === above) {
+  if (!hideRight && right && (right.reach >= crossover) === above) {
     ctx.save();
     ctx.translate(240, 0);
     ctx.scale(-1, 1);
@@ -1261,7 +1378,14 @@ export function drawBearScene(
     toBear = bodyTransform.inverse();
   }
   const left = leftMotion || music ? posePaw(leftMotion, leftReach, false, neckLift, toBear, rhythm) : restingPaw;
-  const right = rightMotion && rightReach > 0 ? posePaw(rightMotion, rightReach, true, neckLift, toBear, rhythm) : null;
+  const keyboardRight = rightMotion && rightReach > 0
+    ? posePaw(rightMotion, rightReach, true, neckLift, toBear, rhythm) : null;
+  const wipePose = sweat?.wipe !== undefined
+    ? keyboardRight ?? posePaw(null, 0, true, 0, toBear)
+    : null;
+  // 静止擦汗时的贴身体肩根，作为抬臂阶段的目标根点：与不按键时一致，避免胳膊根随键面外扩抬高。
+  const restWipeRoot = wipePose ? posePaw(null, 0, true, 0, toBear) : null;
+  const right = wipePose ? poseWipePaw(wipePose, sweat!.wipe!, toBear, neckLift, restWipeRoot!) : keyboardRight;
   const headFacing = rub.amount > 0 || deskIdle ? 'left' : facing;
   const typingTurn = headFacing === 'left' && !deskIdle && gazeOffset
     ? clamp(gazeOffset.x / 20, -1, 1) * (1 - (chair?.swivel ?? 0)) : undefined;
@@ -1316,14 +1440,15 @@ export function drawBearScene(
   // 常规坐姿下将键盘后方的躯干裁在键盘高度内，避免 104/108 布局向鼠标极限前倾时躯干底边从键盘下方露出。
   if (!characterOnly && workstationOpacity > 0 && !chair) clipAboveKeyboard(ctx, torsoOverlap);
   applyBearStyle(ctx, bodyInScene, character);
+  const bodyHitTransform = ctx.getTransform();
+  const bodyHitPaths: Path2D[] = [];
   let bodyPaths: Path2D[] | undefined;
   if (seatBlend < 1) {
     ctx.save();
     ctx.globalAlpha *= 1 - seatBlend;
     if (torsoDx !== 0 || torsoDy !== 0) ctx.translate(torsoDx, torsoDy);
-    // 布布听歌时只描脸颊，不需要收集躯干和爪子的下巴裁剪路径。
     const needsClip = character === '布布' ? !music : !!music || rub.amount > 0 || noodle !== null;
-    const localBodies: Path2D[] | undefined = needsClip ? [] : undefined;
+    const localBodies: Path2D[] = [];
     if (sleep && sleep.pawFold > 0.005) {
       const torso = drawSleepTorsoAndLeftArm(ctx, sleep);
       localBodies?.push(torso);
@@ -1337,20 +1462,19 @@ export function drawBearScene(
         ? restingTorso : torsoPaths(left, right, neckLift, shoulderOverlap, rhythm));
       localBodies?.push(torso);
       const restFade = phone ? pawFree : 1;
-      if (restFade > 0.01) drawPaws(ctx, left, right, false, shoulderOverlap, localBodies, restFade, rhythm);
-    }
-    if (localBodies) {
-      if (torsoDx !== 0 || torsoDy !== 0) {
-        const shift = new DOMMatrix().translate(torsoDx, torsoDy);
-        bodyPaths = localBodies.map((path) => {
-          const shifted = new Path2D();
-          shifted.addPath(path, shift);
-          return shifted;
-        });
-      } else {
-        bodyPaths = localBodies;
+      if (restFade > 0.01) {
+        drawPaws(ctx, left, right, false, shoulderOverlap, localBodies, restFade, rhythm, sweat?.wipe !== undefined);
       }
     }
+    const shift = torsoDx || torsoDy ? new DOMMatrix().translate(torsoDx, torsoDy) : null;
+    for (const path of localBodies) {
+      if (shift) {
+        const shifted = new Path2D();
+        shifted.addPath(path, shift);
+        bodyHitPaths.push(shifted);
+      } else bodyHitPaths.push(path);
+    }
+    if (needsClip) bodyPaths = [...bodyHitPaths];
     ctx.restore();
   }
   if (chair && tabletop) {
@@ -1358,11 +1482,10 @@ export function drawBearScene(
     ctx.transform(seatedScale.a, 0, 0, seatedScale.d, seatedScale.e, seatedScale.f);
     ctx.globalAlpha *= seatBlend;
     const seatedTorso = drawChairTorso(ctx, character);
-    if (character === '布布' && seatBlend >= 0.5) {
-      const occlusion = new Path2D();
-      occlusion.addPath(seatedTorso, seatedScale);
-      bodyPaths = [occlusion];
-    }
+    const seated = new Path2D();
+    seated.addPath(seatedTorso, seatedScale);
+    bodyHitPaths.push(seated);
+    if (character === '布布' && seatBlend >= 0.5) bodyPaths = [seated];
     drawChairFeet(ctx, character, chair, tabletop, false);
     ctx.restore();
   }
@@ -1388,7 +1511,7 @@ export function drawBearScene(
     }
     const idleCollarLift = sleep ? Math.min(0, sleep.headDy) * 0.65
       : tea ? Math.min(0, tea.headDy) * 0.65
-      : boba ? Math.min(0, boba.headDy) * 0.55 : 0;
+        : boba ? Math.min(0, boba.headDy) * 0.55 : 0;
     ctx.translate(rub.x * 0.065 + torsoDx, -neckLift + Math.min(0, rub.y * 0.075) + torsoDy + idleCollarLift);
     ctx.fill(collar);
     ctx.restore();
@@ -1405,6 +1528,14 @@ export function drawBearScene(
   // 桌面固定在键盘所在的位置，椅子带着角色移动，脚抬过桌沿才画到前面。
   if (!characterOnly) {
     if (chair && chair.desk > 0) drawFishingDesk(ctx, chair.desk);
+    if (sweat?.wipe !== undefined && right) {
+      ctx.save();
+      applyBearStyle(ctx, bodyInScene, character);
+      ctx.translate(240, 0);
+      ctx.scale(-1, 1);
+      drawPlanarWipeArm(ctx, right, character);
+      ctx.restore();
+    }
     // Complete the keyboard before the mouse, front paws and head are drawn.
     if (earlyKeys) finishKeyboard(ctx, earlyKeys);
     if (strip) {
@@ -1423,9 +1554,14 @@ export function drawBearScene(
 
   ctx.save();
   applyBearStyle(ctx, bodyInScene, character);
+  const behindKeyboard = !characterOnly && workstationOpacity * (1 - (chair?.desk ?? 0)) > 0
+    ? bodyHitPaths.length : 0;
   if (seatBlend < 1 && pawFree > 0.01) {
-    drawPaws(ctx, left, right, true, shoulderOverlap, character === '布布' ? bodyPaths : undefined,
-      (1 - seatBlend) * pawFree, rhythm);
+    const frontPaws: Path2D[] = [];
+    drawPaws(ctx, left, right, true, shoulderOverlap, frontPaws,
+      (1 - seatBlend) * pawFree, rhythm, sweat?.wipe !== undefined);
+    bodyHitPaths.push(...frontPaws);
+    bodyPaths?.push(...frontPaws);
   }
   const footContact = chair ? smoothStep((chair.tableReach - 0.79) / 0.21) : 0;
   if (chair && tabletop && footContact < 1) {
@@ -1439,7 +1575,7 @@ export function drawBearScene(
   const head = drawHead(ctx, pose, sweat, bodyPaths, headphones, sceneTransform);
   ctx.restore();
   if (head.earPods) {
-    drawWornEarPods(ctx, bodyInScene, head.transform, head.earPods.ears, head.earPods.turn);
+    drawWornEarPods(ctx, bodyInScene, head.transform, head.earPods.ears, head.earPods.turn, undefined, head.earPods.wireless);
     if (rub.amount > 0) {
       ctx.save();
       applyBearStyle(ctx, bodyInScene.multiply(head.transform), character);
@@ -1454,6 +1590,15 @@ export function drawBearScene(
     drawNosePickPaw(ctx, nosePick);
     ctx.restore();
   }
+  if (sweat?.wipe !== undefined && right) {
+    ctx.save();
+    clipAboveKeyboard(ctx, -1);
+    applyBearStyle(ctx, bodyInScene, character);
+    ctx.translate(240, 0);
+    ctx.scale(-1, 1);
+    drawPlanarWipeArm(ctx, right, character);
+    ctx.restore();
+  }
   if (footContact > 0) drawFishingFeet(ctx, character, footContact);
   if (chair && chair.scoop > 0) {
     drawScoopingFish(ctx, character, chair.scoop);
@@ -1463,7 +1608,7 @@ export function drawBearScene(
   } else if (tea) {
     drawTeaMugAndArms(ctx, character, tea, bearToScene);
   } else if (boba) {
-    drawBobaCupAndArms(ctx, character, boba, head.transform, bearToScene, headphones !== null && headphones !== EARPODS_MODEL_ID);
+    drawBobaCupAndArms(ctx, character, boba, head.transform, bearToScene, headphones !== null && !isInEarHeadphones(headphones));
   } else if (cola) {
     drawColaOverlay(ctx, character, cola, head.transform, bearToScene);
   } else if (noodle) {
@@ -1495,5 +1640,5 @@ export function drawBearScene(
     drawZzz(ctx, sleep.zzzTime, sleep.zzzFade, bearToScene);
   }
   if (music) drawMusicNotes(ctx, character, music);
-  return head.hitArea;
+  return { ...head.hitArea, body: { paths: bodyHitPaths, transform: bodyHitTransform, behindKeyboard } };
 }

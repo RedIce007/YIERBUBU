@@ -5,7 +5,7 @@ import {
 import { aiAnimations, registerAiAnimations, type AiAction, type AiAnimation } from '../../aiMotion';
 import { startBuiltinCollaboration, type BuiltinCollaborationPose } from './collaboration';
 import { smoothStep } from '../../drawUtils';
-import { BEIHAI_BEAR_MODEL_ID, EARPODS_MODEL_ID, resolveAirPodsMaxColor, resolveBeihaiBearColor, type WornHeadphones } from '../../accessories';
+import { AIRPODS_MODEL_ID, BEIHAI_BEAR_MODEL_ID, isInEarHeadphones, resolveAirPodsMaxColor, resolveBeihaiBearColor, type WornHeadphones } from '../../accessories';
 import { drawEntrance } from '../../entrance';
 import { drawOverEarTransitionFrame, drawEarPodsTransitionFrame } from '../../headphones';
 import { drawFishingFrame, fishingEntryFrame, fishingFrameMs } from '../../fishing';
@@ -75,6 +75,15 @@ function headHitAreaToRegions(area: HeadHitArea | null | undefined): readonly Hi
     regions.push({ id: 'cheek', path: area.cheek, transform: area.transform });
   }
   regions.push({ id: 'head', path: area.path, transform: area.transform });
+  if (area.body) {
+    area.body.paths.forEach((path, index) => {
+      regions.push({
+        id: index < (area.body?.behindKeyboard ?? 0) ? 'bodyBehindKeyboard' : 'body',
+        path,
+        transform: area.body!.transform,
+      });
+    });
+  }
   return regions;
 }
 
@@ -134,27 +143,33 @@ export function createBuiltinPackRuntime(): PackRuntime {
 
     // 1.5 Headphone put-on / take-off transition (uses both bear arms cleanly)
     const hp = frame.headphones ?? null;
-    const worn = !hp ? null : hp.model === EARPODS_MODEL_ID ? EARPODS_MODEL_ID
+    const worn = !hp ? null : isInEarHeadphones(hp.model) ? hp.model
       : hp.model === BEIHAI_BEAR_MODEL_ID ? resolveBeihaiBearColor(character, hp.color)
       : resolveAirPodsMaxColor(character, hp.color);
     if (hp?.kind === 'transition' && worn) {
-      return headHitAreaToRegions(worn === EARPODS_MODEL_ID
-        ? drawEarPodsTransitionFrame(ctx, workstation, character, hp.progress)
+      return headHitAreaToRegions(isInEarHeadphones(worn)
+        ? drawEarPodsTransitionFrame(ctx, workstation, character, hp.progress, hp.model === AIRPODS_MODEL_ID)
         : drawOverEarTransitionFrame(ctx, workstation, character, hp.progress, hp.reverse, worn));
     }
 
     // 2. Exclusive cheek pinch gesture
     if (frame.cheekPinch && frame.cheekPinch.amount > 0) {
       if (!art) return loadingFrame();
+      const pinch = frame.cheekPinch;
       return headHitAreaToRegions(
-        art.drawCheekPinchFrame(ctx, workstation, character, frame.cheekPinch, worn),
+        art.drawCheekPinchFrame(ctx, workstation, character, {
+          ...pinch,
+          returnElapsedMs: pinch.returnElapsedMs ?? 450,
+          returnX: pinch.returnX ?? 0,
+          returnY: pinch.returnY ?? 0,
+        }, worn),
       );
     }
 
     // 2.5 Paired AI collaboration scene (teamCode / teamReview / teamHighFive / guestExit)
     if (frame.collaboration) {
       if (!art) return loadingFrame(worn);
-      const { snapshot, liveActive, liveBlend } = frame.collaboration.pose as BuiltinCollaborationPose;
+      const { snapshot, liveActive, liveBlend, lockPairCamera } = frame.collaboration.pose as BuiltinCollaborationPose;
       art.drawTeamScene(ctx, snapshot, character, workstation, worn, {
         leftPaw,
         rightPaw,
@@ -164,7 +179,7 @@ export function createBuiltinPackRuntime(): PackRuntime {
         active: liveActive,
         blend: liveBlend,
         cleanFrame: frame.cleanFrame,
-      });
+      }, lockPairCamera);
       return [];
     }
 

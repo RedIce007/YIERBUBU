@@ -6,7 +6,7 @@ import {
   BEIHAI_BEAR_MODEL_ID,
   BEIHAI_COLOR_KEY,
   BUILTIN_AIRPODS_MAX_ID,
-  EARPODS_MODEL_ID,
+  isInEarHeadphones,
   accessoryStorageKey,
   builtinAccessoriesFor,
   resolveBeihaiBearColor,
@@ -20,6 +20,7 @@ import {
   formatVersion,
   tauri,
   type AutostartState,
+  type GazePriority,
   type CharacterActivationResponse,
   type CharacterSelectionSnapshot,
   type LinuxInputStatus,
@@ -49,15 +50,34 @@ const updateMessage = document.querySelector<HTMLParagraphElement>('#update-mess
 const trayIconSelect = document.querySelector<HTMLSelectElement>('#tray-icon-style')!;
 let savedTrayIconStyle: TrayIconStyle = 'color';
 const updateModeSelect = document.querySelector<HTMLSelectElement>('#update-mode')!;
-const ranges = (['scale', 'opacity'] as const).map((kind) => ({
+type RangeKind = 'scale' | 'opacity' | 'sweatRatePerSec' | 'sweatDelayMs' | 'projectionHeight';
+const percentFormat = (v: number) => `${v}%`;
+// 毫秒滑块显示成秒，最多一位小数（500ms → 0.5 秒，3000ms → 3 秒）。
+const msFormat = (v: number) => {
+  const sec = v / 1000;
+  return `${Number.isInteger(sec) ? sec : sec.toFixed(1)} 秒`;
+};
+const rateFormat = (v: number) => `${v} 个/秒`;
+const ranges: ReadonlyArray<{ kind: RangeKind; input: HTMLInputElement; output: HTMLOutputElement; format: (v: number) => string }> = ([
+  'scale',
+  'opacity',
+  'sweatRatePerSec',
+  'sweatDelayMs',
+  'projectionHeight',
+] as const).map((kind: RangeKind) => ({
   kind,
   input: document.querySelector<HTMLInputElement>(`#pet-${kind}`)!,
   output: document.querySelector<HTMLOutputElement>(`#${kind}-value`)!,
+  format: kind === 'scale' || kind === 'opacity' || kind === 'projectionHeight' ? percentFormat
+    : kind === 'sweatRatePerSec' ? rateFormat
+      : msFormat,
 }));
 const deviceDirection = document.querySelector<HTMLSelectElement>('#device-direction')!;
 const keyboardLayout = document.querySelector<HTMLSelectElement>('#keyboard-layout')!;
+const gazePriority = document.querySelector<HTMLSelectElement>('#gaze-priority')!;
 const powerSaving = document.querySelector<HTMLDivElement>('#power-saving')!;
 const powerSavingInput = powerSaving.querySelector<HTMLInputElement>('input')!;
+const pawSupportInput = form.querySelector<HTMLInputElement>('input[name="pawSupport"]')!;
 const autostartInput = document.querySelector<HTMLInputElement>('#autostart')!;
 const autostartGameModeRow = document.querySelector<HTMLDivElement>('#autostart-game-mode-row')!;
 const autostartGameModeInput = document.querySelector<HTMLInputElement>('#autostart-game-mode')!;
@@ -266,7 +286,7 @@ function renderAppearanceAccessories(): void {
     const headphoneModel = activeSelection.packId === BUILTIN_PACK_ID && acc.id === BUILTIN_AIRPODS_MAX_ID
       ? resolvedModel : undefined;
     const bear = headphoneModel === BEIHAI_BEAR_MODEL_ID;
-    const variants = bear ? BEIHAI_BEAR_COLORS : headphoneModel === EARPODS_MODEL_ID ? [] : acc.variants ?? [];
+    const variants = bear ? BEIHAI_BEAR_COLORS : isInEarHeadphones(headphoneModel) ? [] : acc.variants ?? [];
     const resolvedVariant = bear
       ? resolveBeihaiBearColor(refToLegacyCharacter(activeSelection) ?? '一二', savedAccessories[BEIHAI_COLOR_KEY]?.variant)
       : variants.find((v) => v.id === state.variant)?.id ?? acc.defaultVariant ?? variants[0]?.id;
@@ -513,6 +533,10 @@ function isUpdateMode(value: string): value is UpdateMode {
   return value === 'manual' || value === 'auto';
 }
 
+function isGazePriority(value: string): value is GazePriority {
+  return value === 'keyboard' || value === 'mouse';
+}
+
 function showUpdateMessage(text: string, tone: 'info' | 'error'): void {
   updateMessage.textContent = t(text);
   updateMessage.dataset.tone = tone;
@@ -562,8 +586,8 @@ async function runUpdateCheck(): Promise<void> {
   }
 }
 
-function displayPercentage(input: HTMLInputElement, output: HTMLOutputElement): void {
-  const label = `${input.value}%`;
+function displayRange({ input, output, format }: (typeof ranges)[number]): void {
+  const label = format(input.valueAsNumber);
   output.value = label;
   input.setAttribute('aria-valuetext', label);
 }
@@ -588,8 +612,16 @@ function showAutostartStatus(message: string, tone?: 'error'): void {
 function updateRestReminderOptions(): void {
   restReminderOptions.disabled = !restReminderEnabled.checked;
   restReminderRule.textContent = restReminderCondition.value === 'interval'
-    ? t('按设定间隔提醒，摸鱼时继续计时。')
-    : t('转椅摸鱼或偷偷玩手机时，重新计时。');
+    ? t('按设定间隔定时提醒，摸鱼也会计时。')
+    : t('触发摸鱼或偷偷玩手机时，重新计时。');
+}
+
+const projectionHeightRow = ranges.find(range => range.kind === 'projectionHeight')!;
+function updateProjectionHeightEnabled(): void {
+  // 投影关闭时高度滑块置灰，避免误导。
+  const keyProjectionInput = form.querySelector<HTMLInputElement>('input[name="keyProjection"]');
+  const enabled = keyProjectionInput?.checked === true;
+  projectionHeightRow.input.disabled = !enabled;
 }
 
 function displayRestReminder(preferences: RestReminderPreferences): void {
@@ -600,13 +632,14 @@ function displayRestReminder(preferences: RestReminderPreferences): void {
 }
 
 function displayPreferences(preferences: PetPreferences, overFullscreen?: boolean): void {
-  for (const { kind, input, output } of ranges) {
-    input.value = String(preferences[kind]);
-    displayPercentage(input, output);
+  for (const range of ranges) {
+    range.input.value = String(preferences[range.kind]);
+    displayRange(range);
   }
   deviceDirection.value = String(preferences.devicesFacePet);
   keyboardLayout.value = isKeyboardLayout(preferences.keyboardLayout)
     ? preferences.keyboardLayout : defaultKeyboardLayout;
+  gazePriority.value = isGazePriority(preferences.gazePriority) ? preferences.gazePriority : 'keyboard';
   savedTrayIconStyle = preferences.trayIconStyle === 'monochrome' ? 'monochrome' : 'color';
   trayIconSelect.value = savedTrayIconStyle;
   updateModeSelect.value = isUpdateMode(preferences.updateMode) ? preferences.updateMode : 'manual';
@@ -629,10 +662,12 @@ function displayPreferences(preferences: PetPreferences, overFullscreen?: boolea
     const value = preferences[input.name as keyof PetPreferences];
     input.checked = input.type === 'radio' ? input.value === String(value) : value === true;
   }
+  pawSupportInput.checked = preferences.pawSupport !== false;
   savedLegacyHeadphones = preferences.headphones === true;
   savedAccessories = { ...(preferences.accessories ?? {}) };
   savedRestReminder = preferences.restReminder ?? defaultRestReminder;
   displayRestReminder(savedRestReminder);
+  updateProjectionHeightEnabled();
 }
 
 function showError(message: string, error?: unknown): void {
@@ -767,13 +802,18 @@ function preferenceFor(input: EventTarget | null): PreferenceChange | undefined 
   if (input === keyboardLayout && isKeyboardLayout(keyboardLayout.value)) {
     return { kind: 'keyboardLayout', value: keyboardLayout.value };
   }
+  if (input === gazePriority && isGazePriority(gazePriority.value)) {
+    return { kind: 'gazePriority', value: gazePriority.value };
+  }
   if (!(input instanceof HTMLInputElement)) return;
   switch (input.name) {
     case 'character':
       return { kind: 'character', value: input.value === '布布' ? '布布' : '一二' };
     case 'alwaysOnTop':
     case 'keyProjection':
+    case 'sweatWipe':
     case 'powerSaving':
+    case 'pawSupport':
     case 'overFullscreen':
       return { kind: input.name, value: input.checked };
   }
@@ -832,11 +872,12 @@ async function savePreference(change: PreferenceChange): Promise<boolean> {
   }
 }
 
-for (const { kind, input, output } of ranges) {
+for (const range of ranges) {
+  const { kind, input } = range;
   let pending: number | undefined;
   let queued = false;
   input.addEventListener('input', () => {
-    displayPercentage(input, output);
+    displayRange(range);
     pending = input.valueAsNumber;
     if (queued) return;
     queued = true;
@@ -903,6 +944,7 @@ form.addEventListener('change', (event) => {
   }
   const change = preferenceFor(event.target);
   if (!change) return;
+  if (change.kind === 'keyProjection') updateProjectionHeightEnabled();
   if (change.kind === 'character') {
     const target = legacyCharacterToRef(change.value);
     if (!sameCharacterRef(displayedSelection(), target)) {

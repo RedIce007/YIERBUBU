@@ -15,6 +15,9 @@ use crate::character_packs::{
 
 pub(super) const SCALE_RANGE: std::ops::RangeInclusive<u16> = 25..=150;
 pub(super) const OPACITY_RANGE: std::ops::RangeInclusive<u16> = 10..=100;
+pub(super) const SWEAT_RATE_RANGE: std::ops::RangeInclusive<u16> = 1..=15;
+pub(super) const SWEAT_DELAY_RANGE: std::ops::RangeInclusive<u16> = 500..=10000;
+pub(super) const PROJECTION_HEIGHT_RANGE: std::ops::RangeInclusive<u16> = 30..=160;
 pub(super) const BUILTIN_AIRPODS_MAX_ID: &str = "airpodsMax";
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
@@ -54,8 +57,8 @@ impl Character {
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 pub enum KeyboardLayout {
-    #[serde(rename = "63")]
-    Layout63,
+    #[serde(rename = "87")]
+    Layout87,
     #[serde(rename = "98")]
     Layout98,
     #[serde(rename = "104")]
@@ -63,8 +66,16 @@ pub enum KeyboardLayout {
     #[serde(rename = "108")]
     Layout108,
     #[default]
-    #[serde(rename = "87", other)]
-    Layout87,
+    #[serde(rename = "63", other)]
+    Layout63,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GazePriority {
+    #[default]
+    Keyboard,
+    Mouse,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
@@ -152,14 +163,20 @@ pub(super) struct Preferences {
     pub(super) opacity: u16,
     pub(super) always_on_top: bool,
     pub(super) key_projection: bool,
+    pub(super) projection_height: u16,
+    pub(super) paw_support: bool,
     #[cfg(windows)]
     pub(super) power_saving: bool,
     pub(super) headphones: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) accessories: BTreeMap<String, SavedAccessoryState>,
     pub(super) devices_face_pet: bool,
+    pub(super) sweat_rate_per_sec: u16,
+    pub(super) sweat_delay_ms: u16,
+    pub(super) sweat_wipe: bool,
     pub(super) keyboard_layout: KeyboardLayout,
     pub(super) update_mode: UpdateMode,
+    pub(super) gaze_priority: GazePriority,
     pub(super) rest_reminder: RestReminder,
 }
 
@@ -173,13 +190,19 @@ impl Default for Preferences {
             opacity: 100,
             always_on_top: true,
             key_projection: false,
+            projection_height: 80,
+            paw_support: true,
             #[cfg(windows)]
             power_saving: false,
             headphones: false,
             accessories: BTreeMap::new(),
             devices_face_pet: false,
+            sweat_rate_per_sec: 4,
+            sweat_delay_ms: 3000,
+            sweat_wipe: false,
             keyboard_layout: KeyboardLayout::default(),
             update_mode: UpdateMode::Manual,
+            gaze_priority: GazePriority::Keyboard,
             rest_reminder: RestReminder::default(),
         }
     }
@@ -195,12 +218,18 @@ pub enum PreferenceChange {
     Opacity(u16),
     AlwaysOnTop(bool),
     KeyProjection(bool),
+    ProjectionHeight(u16),
+    PawSupport(bool),
     #[cfg(windows)]
     PowerSaving(bool),
     Accessory(AccessoryPreferenceChange),
     DevicesFacePet(bool),
+    SweatRatePerSec(u16),
+    SweatDelayMs(u16),
+    SweatWipe(bool),
     KeyboardLayout(KeyboardLayout),
     UpdateMode(UpdateMode),
+    GazePriority(GazePriority),
     RestReminder(RestReminder),
     #[cfg(target_os = "macos")]
     OverFullscreen(bool),
@@ -400,6 +429,15 @@ impl SettingsFile {
         }
         if !OPACITY_RANGE.contains(&saved.preferences.opacity) {
             saved.preferences.opacity = 100;
+        }
+        if !SWEAT_RATE_RANGE.contains(&saved.preferences.sweat_rate_per_sec) {
+            saved.preferences.sweat_rate_per_sec = 4;
+        }
+        if !SWEAT_DELAY_RANGE.contains(&saved.preferences.sweat_delay_ms) {
+            saved.preferences.sweat_delay_ms = 3000;
+        }
+        if !PROJECTION_HEIGHT_RANGE.contains(&saved.preferences.projection_height) {
+            saved.preferences.projection_height = 80;
         }
         if saved.preferences.rest_reminder.minutes == 0 {
             saved.preferences.rest_reminder.minutes = RestReminder::default().minutes;

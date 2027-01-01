@@ -8,6 +8,7 @@ export interface BuiltinCollaborationPose {
   readonly snapshot: TeamSnapshot;
   readonly liveActive: boolean;
   readonly liveBlend: number;
+  readonly lockPairCamera: boolean;
 }
 
 export function startBuiltinCollaboration(
@@ -19,7 +20,8 @@ export function startBuiltinCollaboration(
   if (!guest) return;
   let lastFrameAt = startedAt;
   let liveBlend = 0;
-  const session = new TeamSession(guest, startedAt, actionId === 'partnerHelp' ? manualHelpSchedule : undefined);
+  const partnerHelp = actionId === 'partnerHelp';
+  const session = new TeamSession(guest, startedAt, partnerHelp ? manualHelpSchedule : undefined);
   return {
     get isStopping() { return session.isStopping; },
     get isFinishing() { return session.isHighFivePendingOrPlaying; },
@@ -41,7 +43,7 @@ export function startBuiltinCollaboration(
       const seconds = Math.min(50, Math.max(0, now - lastFrameAt)) / 1000;
       lastFrameAt = now;
       liveBlend = approach(liveBlend, liveActive || recent ? 1 : 0, 1 - Math.exp(-8 * seconds), 0.01);
-      const pose: BuiltinCollaborationPose = { snapshot, liveActive, liveBlend };
+      const pose: BuiltinCollaborationPose = { snapshot, liveActive, liveBlend, lockPairCamera: partnerHelp };
       const rawHoldUntil = holdUntil(snapshot, startedAt);
       const nextDue = session.nextScheduledAt();
       const clampedHoldUntil = Number.isFinite(nextDue) && rawHoldUntil > nextDue ? nextDue : rawHoldUntil;
