@@ -5,8 +5,8 @@ import type { DeviceThemePreset } from './characters/types';
 type KeyColor = 'base' | 'primary' | 'secondary' | 'accent';
 export type Hand = 'left' | 'right';
 export type Facing = 'left' | 'center' | 'right';
-export type KeyboardLayout = '61' | '63' | '87' | '98' | '104' | '108';
-export const defaultKeyboardLayout: KeyboardLayout = '61';
+export type KeyboardLayout = '63' | '87' | '98' | '104' | '108';
+export const defaultKeyboardLayout: KeyboardLayout = '63';
 
 interface KeySpec {
   label: string;
@@ -39,12 +39,6 @@ interface LayoutSpec {
   leftSplitU?: readonly number[];
   rows: readonly (readonly RowItem[])[];
   aliases?: Readonly<Record<string, string>>;
-  // 经典 60% 键盘没有 F 区，行距与旧版保持一致。
-  firstRowGap?: number;
-  capDepthOffset?: number;
-  // 按每行键序划分左右手（不依赖键宽），反向时用 rightHandKeysPerRow。
-  leftHandKeysPerRow?: readonly number[];
-  rightHandKeysPerRow?: readonly number[];
 }
 
 interface BuiltLayout {
@@ -230,50 +224,9 @@ const fullSizeLowerRows: readonly (readonly RowItem[])[] = [
   ],
 ];
 
-// 经典 60% 键盘（61 键）：旧版默认键盘，无 F 区和数字区，对应实体键盘的主键区。
-const classicRow0: readonly RowItem[] = [
-  { label: 'Esc', code: 'Escape', fill: 'primary' }, ...keys('1234567890-='),
-  { label: 'Backspace', code: 'Backspace', units: 2 },
-];
-const classicRow3: readonly RowItem[] = [
-  { label: 'Shift', code: 'ShiftLeft', units: 2.25, fill: 'primary' }, ...keys('ZXCVBNM,./'),
-  { label: 'Shift', code: 'ShiftRight', units: 1.75 }, { label: '↑', code: 'ArrowUp', fill: 'secondary' },
-];
-const classicRow4: readonly RowItem[] = [
-  { label: 'Ctrl', code: 'ControlLeft', units: 1.25 }, { label: 'Win', code: 'MetaLeft', units: 1.25 },
-  { label: 'Alt', code: 'AltLeft', units: 1.25 }, { label: '空格', code: 'Space', units: 6.25, fill: 'primary' },
-  { label: 'Alt', code: 'AltRight', units: 1.25 }, { label: 'Fn', code: 'Fn', units: 0.75 },
-  { label: '←', code: 'ArrowLeft', fill: 'secondary' }, { label: '↓', code: 'ArrowDown', fill: 'secondary' },
-  { label: '→', code: 'ArrowRight', fill: 'secondary' },
-];
-
-// 经典键盘每行按固定键序划分左右手（与旧版一致），其余配列按键宽单位划分。
-const classicLeftHandKeys = [7, 6, 6, 6, 4];
-const classicRightHandKeys = [8, 7, 7, 7, 4];
-
-// 键盘配列（61 经典 / 63 紧凑 / 87 / 98 / 104 / 108），按标准键宽单位（u）排布，
+// 五种配列（63 紧凑 + 87 / 98 / 104 / 108 机械配列），按标准键宽单位（u）排布，
 // 后沿统一贴在 y = 350 + (x - 328) * 0.047 透视线上，且视觉中心固定对齐小熊正中（keyboardCenterX）。
 const layoutSpecs: Record<KeyboardLayout, LayoutSpec> = {
-  '61': {
-    totalUnits: 15,
-    scale: 0.8,
-    rows: [
-      classicRow0,
-      qwertyRowMain,
-      homeRowMain,
-      classicRow3,
-      classicRow4,
-    ],
-    firstRowGap: 0,
-    capDepthOffset: 0,
-    leftHandKeysPerRow: classicLeftHandKeys,
-    rightHandKeysPerRow: classicRightHandKeys,
-    aliases: {
-      ControlRight: 'ControlLeft',
-      MetaRight: 'MetaLeft',
-      NumpadEnter: 'Enter',
-    },
-  },
   '63': {
     totalUnits: 15,
     scale: 0.8,
@@ -433,7 +386,7 @@ function facingAt(screenX: number): Facing {
 function buildLayout(spec: LayoutSpec): BuiltLayout {
   const deckWidth = spec.totalUnits * unitWidth - keyGap + padding * 2;
   const rowCount = spec.rows.length;
-  const rowGap = spec.fRowGap ?? spec.firstRowGap ?? fRowGap;
+  const rowGap = spec.fRowGap ?? fRowGap;
   const splitU = spec.leftSplitU ?? normalLeftSplitU;
   const deckHeight = (rowCount - 1) * rowPitch + rowGap + keyHeight + capDepth + padding * 2;
   const anchorX = keyboardCenterX - spec.scale * skewMatrix.c * (deckHeight / 2);
@@ -444,14 +397,11 @@ function buildLayout(spec: LayoutSpec): BuiltLayout {
     .multiply(skewMatrix)
     .translate(-deckWidth / 2, 0);
   const sceneToKeyboard = projection.inverse();
-  const capDepthOffset = spec.capDepthOffset ?? 0;
-  const splitByKeyCount = spec.leftHandKeysPerRow !== undefined;
 
   const positions: KeyPlacement[] = spec.rows.flatMap((row, rowIndex) => {
     let cursorU = 0;
     const rowY = padding + rowIndex * rowPitch + (rowIndex > 0 ? rowGap : 0);
     const placements: KeyPlacement[] = [];
-    let keyIndex = 0;
     for (const item of row) {
       if (isGap(item)) {
         cursorU += item.gap;
@@ -465,7 +415,7 @@ function buildLayout(spec: LayoutSpec): BuiltLayout {
       const leftHand = cursorU + units / 2 < splitU[rowIndex];
       const normalScreenX = projection.transformPoint({ x: startX + width / 2, y: rowY + height / 2 }).x;
       const reversedX = deckWidth - startX - width;
-      const reversedY = deckHeight - rowY - height - capDepth + capDepthOffset;
+      const reversedY = deckHeight - rowY - height - capDepth;
       const reversedScreenX = projection.transformPoint({ x: reversedX + width / 2, y: reversedY + height / 2 }).x;
       placements.push({
         ...key,
@@ -474,21 +424,17 @@ function buildLayout(spec: LayoutSpec): BuiltLayout {
         normal: {
           x: startX,
           y: rowY,
-          hand: splitByKeyCount ? (keyIndex < spec.leftHandKeysPerRow![rowIndex] ? 'left' : 'right')
-            : leftHand ? 'left' : 'right',
+          hand: leftHand ? 'left' : 'right',
           facing: facingAt(normalScreenX),
         },
         reversed: {
           x: reversedX,
           y: reversedY,
-          hand: key.code === 'Space' ? 'right'
-            : splitByKeyCount ? (keyIndex < spec.rightHandKeysPerRow![rowIndex] ? 'right' : 'left')
-            : leftHand ? 'right' : 'left',
+          hand: leftHand ? 'right' : 'left',
           facing: facingAt(reversedScreenX),
         },
       });
       cursorU += units;
-      keyIndex += 1;
     }
     return placements;
   });

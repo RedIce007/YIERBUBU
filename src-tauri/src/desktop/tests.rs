@@ -114,12 +114,12 @@ fn paw_support_defaults_on_and_survives_reload() {
 }
 
 #[test]
-fn keyboard_layout_63_round_trips_with_default_61() {
+fn keyboard_layout_63_round_trips_with_default_63() {
     let legacy: Preferences = serde_json::from_str("{}").unwrap();
-    assert_eq!(legacy.keyboard_layout, KeyboardLayout::Layout61);
+    assert_eq!(legacy.keyboard_layout, KeyboardLayout::Layout63);
     let unknown: Preferences =
-        serde_json::from_str(r#"{"opacity":60,"keyboardLayout":"unknown"}"#).unwrap();
-    assert_eq!(unknown.keyboard_layout, KeyboardLayout::Layout61);
+        serde_json::from_str(r#"{"opacity":60,"keyboardLayout":"61"}"#).unwrap();
+    assert_eq!(unknown.keyboard_layout, KeyboardLayout::Layout63);
     assert_eq!(unknown.opacity, 60);
     let change = serde_json::json!({"kind":"keyboardLayout","value":"63"});
     let PreferenceChange::KeyboardLayout(layout) = serde_json::from_value(change).unwrap() else {

@@ -57,8 +57,6 @@ impl Character {
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 pub enum KeyboardLayout {
-    #[serde(rename = "63")]
-    Layout63,
     #[serde(rename = "87")]
     Layout87,
     #[serde(rename = "98")]
@@ -68,8 +66,8 @@ pub enum KeyboardLayout {
     #[serde(rename = "108")]
     Layout108,
     #[default]
-    #[serde(rename = "61", other)]
-    Layout61,
+    #[serde(rename = "63", other)]
+    Layout63,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
