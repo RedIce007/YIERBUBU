@@ -199,6 +199,9 @@ pub fn remember_position(app: &AppHandle, at: PhysicalPosition<i32>) {
     let Some(desktop) = app.try_state::<Desktop>() else {
         return;
     };
+    if lock_unpoisoned(&desktop.partner_zoom).is_some() {
+        return;
+    }
     let Some(size) = app
         .get_webview_window("main")
         .and_then(|w| w.inner_size().ok())

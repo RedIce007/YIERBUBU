@@ -27,7 +27,8 @@ use std::sync::{
 use tauri::tray::TrayIcon;
 use tauri::{
     async_runtime::{self, JoinHandle},
-    App, AppHandle, Emitter, LogicalSize, Manager, State, WebviewWindow, WebviewWindowBuilder,
+    App, AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, WebviewWindow,
+    WebviewWindowBuilder,
 };
 
 pub use self::language::Language;
@@ -65,6 +66,11 @@ fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+struct SavedPartnerZoom {
+    size: LogicalSize<f64>,
+    position: PhysicalPosition<i32>,
+}
+
 pub struct Desktop {
     file: Mutex<SettingsFile>,
     pack_store: CharacterPackStore,
@@ -75,6 +81,7 @@ pub struct Desktop {
     selection_fallback_reason: Mutex<Option<String>>,
     exit_notify: std::sync::Arc<tokio::sync::Notify>,
     base_size: LogicalSize<f64>,
+    partner_zoom: Mutex<Option<SavedPartnerZoom>>,
     settings_window: Mutex<()>,
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     visible: AtomicBool,
@@ -331,6 +338,69 @@ pub fn hide_pet_window(window: WebviewWindow, desktop: State<'_, Desktop>) -> Re
     set_visible(&window, &desktop, false).map_err(|e| e.to_string())
 }
 
+/// 双人帮忙期间临时放大桌宠窗口以承载 2 倍双人画面；同伴离开后恢复原尺寸与位置。
+#[tauri::command]
+pub fn set_partner_zoom(
+    window: WebviewWindow,
+    desktop: State<'_, Desktop>,
+    active: bool,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("窗口无权调整双人放大尺寸".into());
+    }
+    if active {
+        if lock_unpoisoned(&desktop.partner_zoom).is_some() {
+            return Ok(());
+        }
+        let factor = window.scale_factor().map_err(|error| error.to_string())?;
+        let current_size = window.inner_size().map_err(|error| error.to_string())?;
+        let current_position = window.outer_position().map_err(|error| error.to_string())?;
+        let logical_size: LogicalSize<f64> = current_size.to_logical(factor);
+
+        let mut target_width = if width.is_finite() && width > 0.0 { width } else { logical_size.width * 2.0 };
+        let mut target_height = if height.is_finite() && height > 0.0 { height } else { logical_size.height * 1.3 };
+        if let Ok(Some(monitor)) = window.current_monitor() {
+            let area = monitor.work_area();
+            let max_w = area.size.width as f64 / monitor.scale_factor() - 16.0;
+            let max_h = area.size.height as f64 / monitor.scale_factor() - 16.0;
+            let shrink = (max_w / target_width).min(max_h / target_height).min(1.0);
+            target_width *= shrink;
+            target_height *= shrink;
+        }
+
+        lock_unpoisoned(&desktop.partner_zoom).replace(SavedPartnerZoom {
+            size: logical_size,
+            position: current_position,
+        });
+
+        let new_physical_w = target_width * factor;
+        let new_physical_h = target_height * factor;
+        let center_x = current_position.x as f64 + current_size.width as f64 / 2.0;
+        let center_y = current_position.y as f64 + current_size.height as f64 / 2.0;
+        let desired = PhysicalPosition::new(
+            (center_x - new_physical_w / 2.0).round() as i32,
+            (center_y - new_physical_h / 2.0).round() as i32,
+        );
+        window
+            .set_position(desired)
+            .map_err(|error| error.to_string())?;
+        positioning::resize_window(&window, LogicalSize::new(target_width, target_height))
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    } else {
+        let Some(saved) = lock_unpoisoned(&desktop.partner_zoom).take() else {
+            return Ok(());
+        };
+        positioning::resize_window(&window, saved.size).map_err(|error| error.to_string())?;
+        window
+            .set_position(saved.position)
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+}
+
 #[tauri::command]
 pub async fn open_pet_settings(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
     if !matches!(window.label(), "main" | "pet-menu" | "settings") {
@@ -487,6 +557,7 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         selection_fallback_reason: Mutex::new(resolution.fallback_reason),
         exit_notify: std::sync::Arc::new(tokio::sync::Notify::new()),
         base_size: LogicalSize::new(config.width, config.height),
+        partner_zoom: Mutex::new(None),
         settings_window: Mutex::new(()),
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         visible: AtomicBool::new(true),

@@ -96,6 +96,8 @@ function applySweatSettings(prefs: {
 }
 const passThroughHoverOpacity = 50;
 const passThroughHoverRecheckMs = 100;
+// 双人帮忙时把双人取景区域映射到放大后的窗口：镜头比例从原双人 0.56 放大 2 倍到约 1.12（相对画布映射）。
+const PAIR_ZOOM_VIEW = { width: 568, height: 392, centerX: 296, centerY: 286 } as const;
 const setLanguage = bindPageLanguage();
 
 type PetAction =
@@ -835,8 +837,9 @@ async function startBearScene(
   }
 
   function clearScene(): void {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(sceneToCanvas);
-    ctx.clearRect(0, -sceneTop, scene.width, scene.height + sceneTop);
   }
 
   // 注视优先级为「鼠标」且最近有鼠标输入时，视线转向系统光标所在位置；
@@ -1176,7 +1179,38 @@ async function startBearScene(
     updateSceneLabel();
   }
 
+  let pairZoomActive = false;
+  let pairZoomRequested = false;
+
+  function syncPartnerZoom(): void {
+    if (!tauri) return;
+    const want = teamSession !== null && teamSource === 'manual'
+      && !isHidden() && exitStartedAt === null && !pendingExit;
+    if (want === pairZoomRequested) return;
+    pairZoomRequested = want;
+    if (want) {
+      pairZoomActive = true;
+      const baseWidth = stage.clientWidth || window.innerWidth || scene.width;
+      const pairKCss = 2 * baseWidth / scene.width;
+      void tauri.core.invoke('set_partner_zoom', {
+        active: true,
+        width: PAIR_ZOOM_VIEW.width * pairKCss,
+        height: PAIR_ZOOM_VIEW.height * pairKCss,
+      }).catch((error: unknown) => {
+        console.error('放大双人帮忙窗口失败', error);
+        pairZoomActive = false;
+        pairZoomRequested = false;
+        resizeCanvas();
+      });
+    } else {
+      pairZoomActive = false;
+      void tauri.core.invoke('set_partner_zoom', { active: false, width: 0, height: 0 })
+        .catch((error: unknown) => console.error('恢复双人帮忙窗口失败', error));
+    }
+  }
+
   function syncTeamActive(): void {
+    syncPartnerZoom();
     const active = pendingPartnerHelp
       || (teamSession !== null && !teamSession.isStopping && !teamSession.isFinishing);
     const present = pendingPartnerHelp || teamSession !== null;
@@ -1741,14 +1775,25 @@ async function startBearScene(
       gesture.sample = undefined;
     }
     const box = canvas.getBoundingClientRect();
-    mouseScaleX = scene.width / Math.max(1, canvas.clientWidth) * 0.18;
-    mouseScaleY = scene.height / Math.max(1, stage.clientHeight) * 0.18;
     const scale = Math.min(window.devicePixelRatio || 1, 2);
     const width = Math.max(1, Math.round(box.width * scale));
     const height = Math.max(1, Math.round(box.height * scale));
-    sceneToCanvas.a = width / scene.width;
-    sceneToCanvas.d = height / (scene.height + sceneTop);
-    sceneToCanvas.f = sceneTop * sceneToCanvas.d;
+    sceneToCanvas.b = 0;
+    sceneToCanvas.c = 0;
+    if (pairZoomActive && tauri) {
+      const k = width / PAIR_ZOOM_VIEW.width;
+      sceneToCanvas.a = k;
+      sceneToCanvas.d = k;
+      sceneToCanvas.e = width / 2 - PAIR_ZOOM_VIEW.centerX * k;
+      sceneToCanvas.f = height / 2 - PAIR_ZOOM_VIEW.centerY * k;
+    } else {
+      sceneToCanvas.a = width / scene.width;
+      sceneToCanvas.d = height / (scene.height + sceneTop);
+      sceneToCanvas.e = 0;
+      sceneToCanvas.f = sceneTop * sceneToCanvas.d;
+    }
+    mouseScaleX = scale / sceneToCanvas.a * 0.18;
+    mouseScaleY = scale / sceneToCanvas.d * 0.18;
     if (canvas.width !== width) canvas.width = width;
     if (canvas.height !== height) canvas.height = height;
     if (nativePresenter) {
@@ -2178,21 +2223,30 @@ async function startBearScene(
   });
 
   function scenePoint(
-    { clientX, clientY }: Pick<PointerEvent, 'clientX' | 'clientY'>, box = stage.getBoundingClientRect(),
+    { clientX, clientY }: Pick<PointerEvent, 'clientX' | 'clientY'>,
+    box = stage.getBoundingClientRect(),
   ): MousePosition {
-    return {
-      x: (clientX - box.left) * scene.width / box.width,
-      y: (clientY - box.top) * scene.height / box.height,
-    };
+    if (!pairZoomActive || !tauri) {
+      return {
+        x: (clientX - box.left) * scene.width / box.width,
+        y: (clientY - box.top) * scene.height / box.height,
+      };
+    }
+    const canvasBox = canvas.getBoundingClientRect();
+    const point = sceneToCanvas.inverse().transformPoint({
+      x: (clientX - canvasBox.left) * canvas.width / Math.max(1, canvasBox.width),
+      y: (clientY - canvasBox.top) * canvas.height / Math.max(1, canvasBox.height),
+    });
+    return { x: point.x, y: point.y };
   }
 
   function updateGestureOffset(gesture: HeadRubGesture | null): boolean {
     if (!gesture?.sample?.pending) return false;
     const sample = gesture.sample;
     sample.pending = false;
-    const box = sample.bounds;
-    const dx = (sample.clientX - box.left) * scene.width / box.width - gesture.start.x;
-    const dy = (sample.clientY - box.top) * scene.height / box.height - gesture.start.y;
+    const point = scenePoint({ clientX: sample.clientX, clientY: sample.clientY }, sample.bounds);
+    const dx = point.x - gesture.start.x;
+    const dy = point.y - gesture.start.y;
     // 保留鼠标移动方向，限制拖出头部后颈部的摆幅。
     const scale = Math.max(1, Math.hypot(dx, dy) / headRubRadius);
     const x = dx / scale;
@@ -2816,6 +2870,7 @@ async function startBearScene(
   }
   let hiddenLayerTimer: number | undefined;
   function syncVisibility(): void {
+    syncPartnerZoom();
     window.clearTimeout(hiddenLayerTimer);
     hiddenLayerTimer = undefined;
     if (isHidden()) {

@@ -348,7 +348,11 @@ pub fn set_pet_preference(
             if scale == lock_unpoisoned(&desktop.file).saved.preferences.scale {
                 return Ok(());
             }
-            resize_window(&main_window, desktop.size(scale)).map_err(|error| error.to_string())?;
+            let next_size = desktop.size(scale);
+            resize_window(&main_window, next_size).map_err(|error| error.to_string())?;
+            if let Some(saved) = lock_unpoisoned(&desktop.partner_zoom).as_mut() {
+                saved.size = next_size;
+            }
         }
         PreferenceChange::AlwaysOnTop(value) => {
             main_window
